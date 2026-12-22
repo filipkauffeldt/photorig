@@ -98,13 +98,6 @@ impl State {
         hot_code_rows(self.metadata_tools.codes().set(), &context)
     }
 
-    pub(crate) fn code_viewer(&self) -> Option<&CodeViewer> {
-        match &self.overlay.top {
-            Overlay::CodeViewer(viewer) => Some(viewer),
-            _ => None,
-        }
-    }
-
     pub(crate) fn code_search_mut(&mut self) -> Option<&mut TextEdit> {
         match &mut self.overlay.top {
             Overlay::CodeViewer(viewer) => Some(&mut viewer.search),
@@ -113,12 +106,13 @@ impl State {
     }
 
     pub(crate) fn code_viewer_keeps_the_draft_of(&self, field: Field) -> bool {
-        self.code_viewer()
+        self.overlay
+            .code_viewer()
             .is_some_and(|viewer| field == Field::Keywords && viewer.paste_into == Some(field))
     }
 
     pub(crate) fn code_sections_shown(&self) -> Option<Arc<ShownCodes>> {
-        let viewer = self.code_viewer()?;
+        let viewer = self.overlay.code_viewer()?;
         Some(viewer.shown_codes(self.metadata_tools.codes()))
     }
 

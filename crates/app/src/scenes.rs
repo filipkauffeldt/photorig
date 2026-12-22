@@ -496,7 +496,7 @@ fn show_about(state: &mut State) {
 
 fn show_filtered_licences(state: &mut State) {
     state.open_settings(SettingsTab::About);
-    if let Some(window) = state.settings_window_mut() {
+    if let Some(window) = state.overlay.settings_window_mut() {
         window.about.filter = TextEdit::new("serde");
     }
     let serde = (crate::notices::third_party_parts().iter()).position(|part| part.name == "serde");
@@ -970,7 +970,7 @@ fn show_template_editor(state: &mut State) {
             None,
         )));
     state.edit_template(EditorStep::New, &mut Tx::default());
-    if let Some(editor) = state.template_editor_mut() {
+    if let Some(editor) = state.overlay.template_editor_mut() {
         editor.show_as_read_from(
             &match_day_template(),
             "/home/alex/templates/match-day.xmp".into(),
@@ -1181,7 +1181,7 @@ fn show_upload_dialog(state: &mut State) {
         upload_log_folder: Some("/home/photographer/logs".into()),
         ..crate::send::SendOptions::default()
     };
-    if let Some(dialog) = state.upload_dialog_mut() {
+    if let Some(dialog) = state.overlay.upload_dialog_mut() {
         dialog.use_options(&options);
     }
 }
@@ -1206,7 +1206,7 @@ fn show_upload_watermark(state: &mut State) {
         metadata_template: Some("/home/photographer/templates/agency.toml".into()),
         ..crate::send::SendOptions::default()
     };
-    if let Some(dialog) = state.upload_dialog_mut() {
+    if let Some(dialog) = state.overlay.upload_dialog_mut() {
         dialog.use_options(&options);
     }
 }

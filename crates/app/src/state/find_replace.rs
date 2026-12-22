@@ -221,13 +221,6 @@ impl State {
         }
     }
 
-    fn find_dialog(&self) -> Option<&FindReplace> {
-        match &self.overlay.top {
-            Overlay::FindReplace(dialog) => Some(dialog),
-            _ => None,
-        }
-    }
-
     fn write_find_resume_at(&mut self, resume_at: Place) {
         if let Overlay::FindReplace(dialog) = &mut self.overlay.top {
             dialog.resume_at = resume_at;
@@ -235,7 +228,7 @@ impl State {
     }
 
     pub(crate) fn find_inputs_changed(&mut self, transaction: &mut Tx) {
-        if self.find_dialog().is_none() {
+        if self.overlay.find_dialog().is_none() {
             return;
         }
         self.read_unknown_photos_in_background();
@@ -288,7 +281,7 @@ impl State {
 
     pub(crate) fn replace_every_match(&mut self, transaction: &mut Tx) {
         self.commit_typing();
-        let Some(find) = self.find_dialog() else {
+        let Some(find) = self.overlay.find_dialog() else {
             return;
         };
         let report = self.find_report(find);
@@ -341,7 +334,7 @@ impl State {
     }
 
     pub(crate) fn find_overview(&self) -> FindOverview {
-        let Some(find) = self.find_dialog() else {
+        let Some(find) = self.overlay.find_dialog() else {
             return FindOverview::default();
         };
         let report = self.find_report(find);
@@ -463,14 +456,14 @@ impl State {
     }
 
     fn current_match_position(&self) -> Option<(Place, usize)> {
-        let find = self.find_dialog()?;
+        let find = self.overlay.find_dialog()?;
         let report = self.find_report(find);
         let current = report.current_match()?;
         Some((current.place, current.record))
     }
 
     fn current_match_to_replace(&self) -> Option<MatchToReplace> {
-        let find = self.find_dialog()?;
+        let find = self.overlay.find_dialog()?;
         let report = self.find_report(find);
         let current = report.current_match()?;
         Some(MatchToReplace {
@@ -482,7 +475,7 @@ impl State {
     }
 
     fn place_after_the_current_match(&self) -> Option<Place> {
-        let find = self.find_dialog()?;
+        let find = self.overlay.find_dialog()?;
         let report = self.find_report(find);
         let current = report.current_match()?;
         Some(Place {
@@ -625,7 +618,7 @@ mod tests {
     }
 
     fn report_of(state: &State) -> Arc<FindReport> {
-        state.find_report(state.find_dialog().unwrap())
+        state.find_report(state.overlay.find_dialog().unwrap())
     }
 
     fn state_finding_doh_in(captions: &[&str]) -> State {

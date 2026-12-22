@@ -58,7 +58,7 @@ impl State {
     }
 
     fn is_already_reviewing(&self, destination_name: &str) -> bool {
-        let in_the_open_window = self.settings_window().is_some_and(|window| {
+        let in_the_open_window = self.overlay.settings_window().is_some_and(|window| {
             reviewed_draft(window).is_some_and(|draft| {
                 draft.original_name.as_deref() == Some(destination_name)
                     && matches!(draft.test, ConnectionTest::Untrusted(_))

@@ -25,6 +25,7 @@ fn application_field(window: &SettingsWindow) -> El {
         .width(None)
         .on_edit_opt(|state: &mut State| {
             state
+                .overlay
                 .settings_window_mut()
                 .map(|window| &mut window.editor_command)
         })
@@ -73,6 +74,7 @@ fn arguments_field(window: &SettingsWindow) -> El {
         .width(None)
         .on_edit_opt(|state: &mut State| {
             state
+                .overlay
                 .settings_window_mut()
                 .map(|window| &mut window.editor_arguments)
         })

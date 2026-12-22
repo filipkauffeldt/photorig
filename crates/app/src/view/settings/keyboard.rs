@@ -49,6 +49,7 @@ fn toolbar(window: &SettingsWindow) -> El {
         .width(None)
         .on_edit_opt(|state: &mut State| {
             state
+                .overlay
                 .settings_window_mut()
                 .map(|window| &mut window.action_search)
         })

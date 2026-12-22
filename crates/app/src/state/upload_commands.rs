@@ -222,7 +222,7 @@ impl State {
     }
 
     pub(crate) fn send_from_upload_dialog(&mut self) {
-        let Some(dialog) = self.upload_dialog() else {
+        let Some(dialog) = self.overlay.upload_dialog() else {
             return;
         };
         let Some(preset_name) = dialog.destination.clone() else {
@@ -406,7 +406,7 @@ impl State {
     }
 
     pub(crate) fn run_export(&mut self) {
-        let Some(dialog) = self.export_dialog() else {
+        let Some(dialog) = self.overlay.export_dialog() else {
             return;
         };
         let Some(folder) = dialog.folder.clone() else {
@@ -481,14 +481,14 @@ impl State {
     }
 
     fn show_in_the_preset_editor(&mut self, draft: super::PresetDraft) {
-        if let Some(window) = self.settings_window_mut() {
+        if let Some(window) = self.overlay.settings_window_mut() {
             window.upload.draft = draft;
             window.upload.editing = true;
         }
     }
 
     pub(crate) fn cancel_preset_draft(&mut self) {
-        if let Some(window) = self.settings_window_mut() {
+        if let Some(window) = self.overlay.settings_window_mut() {
             window.upload.editing = false;
             window.upload.draft.forget_the_typed_secrets();
         }
@@ -670,7 +670,7 @@ impl State {
     }
 
     fn record_connection_test(&mut self, preset: String, outcome: TestOutcome) {
-        let Some(window) = self.settings_window_mut() else {
+        let Some(window) = self.overlay.settings_window_mut() else {
             self.uploads_ui
                 .note_the_test_of_a_closed_review(&preset, &outcome);
             return;

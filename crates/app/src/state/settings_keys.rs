@@ -98,17 +98,19 @@ impl State {
     }
 
     fn settings_keys(&self) -> Option<SettingsKeys> {
-        self.settings_window().map(|window| window.keys.clone())
+        self.overlay
+            .settings_window()
+            .map(|window| window.keys.clone())
     }
 
     fn keep_the_settings_keys_on(&mut self, keys: SettingsKeys) {
-        if let Some(window) = self.settings_window_mut() {
+        if let Some(window) = self.overlay.settings_window_mut() {
             window.keys = keys;
         }
     }
 
     fn shown_settings_tab(&self) -> Option<SettingsTab> {
-        self.settings_window().map(|window| window.tab)
+        self.overlay.settings_window().map(|window| window.tab)
     }
 
     fn step_through_the_tabs(

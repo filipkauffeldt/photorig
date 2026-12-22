@@ -49,7 +49,7 @@ fn about_shows_the_version_the_copyright_and_the_gpl_first() {
     assert!(app.shows_text("Copyright © 2026 Filip Kauffeldt"));
     assert!(app.shows_text("Licensed under GPL-3.0-or-later"));
     assert_eq!(
-        app.state().settings_window().unwrap().about.shown,
+        app.state().overlay.settings_window().unwrap().about.shown,
         ShownLicence::PhotoRig
     );
     assert_eq!(text_of(&app, "shown-licence-title"), "PhotoRig");
@@ -119,7 +119,7 @@ fn about_is_the_last_tab_and_down_reaches_it() {
     }
 
     assert_eq!(
-        app.state().settings_window().unwrap().tab,
+        app.state().overlay.settings_window().unwrap().tab,
         SettingsTab::About
     );
 }
@@ -150,7 +150,7 @@ fn the_filter_narrows_the_list_and_a_click_shows_that_licence() {
     assert!(!lists(&app, "licence-heading-fonts"));
     assert!(lists(&app, "licence-heading-libraries"));
     assert_eq!(
-        app.state().settings_window().unwrap().about.shown,
+        app.state().overlay.settings_window().unwrap().about.shown,
         ShownLicence::ThirdParty(serde_json)
     );
     assert_eq!(

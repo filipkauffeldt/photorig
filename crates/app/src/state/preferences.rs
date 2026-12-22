@@ -110,13 +110,13 @@ impl State {
     }
 
     pub(crate) fn toggle_multiple_folders_menu(&mut self) {
-        if let Some(window) = self.settings_window_mut() {
+        if let Some(window) = self.overlay.settings_window_mut() {
             window.multiple_folders_open = !window.multiple_folders_open;
         }
     }
 
     pub(crate) fn close_multiple_folders_menu(&mut self) {
-        if let Some(window) = self.settings_window_mut() {
+        if let Some(window) = self.overlay.settings_window_mut() {
             window.multiple_folders_open = false;
         }
     }
@@ -128,6 +128,7 @@ impl State {
 
     pub(crate) fn apply_the_typed_switcher_limit(&mut self) {
         let typed = self
+            .overlay
             .settings_window()
             .and_then(|window| SwitcherLimit::typed(&window.switcher_limit.text));
         if let Some(limit) = typed {
@@ -141,7 +142,7 @@ impl State {
     }
 
     fn show_the_switcher_limit(&mut self, limit: SwitcherLimit) {
-        if let Some(window) = self.settings_window_mut() {
+        if let Some(window) = self.overlay.settings_window_mut() {
             window.switcher_limit = TextEdit::new(limit.name());
         }
     }
@@ -162,7 +163,7 @@ impl State {
     }
 
     pub(crate) fn toggle_truncation_menu(&mut self, names: NameKind) {
-        let Some(window) = self.settings_window_mut() else {
+        let Some(window) = self.overlay.settings_window_mut() else {
             return;
         };
         window.truncation_menu = match window.truncation_menu {
@@ -172,7 +173,7 @@ impl State {
     }
 
     pub(crate) fn close_truncation_menu(&mut self) {
-        if let Some(window) = self.settings_window_mut() {
+        if let Some(window) = self.overlay.settings_window_mut() {
             window.truncation_menu = None;
         }
     }
@@ -188,17 +189,19 @@ impl State {
     }
 
     pub(crate) fn typed_editor_command(&self) -> Option<String> {
-        self.settings_window()
+        self.overlay
+            .settings_window()
             .map(|window| window.editor_command.text.clone())
     }
 
     pub(crate) fn typed_editor_arguments(&self) -> Option<String> {
-        self.settings_window()
+        self.overlay
+            .settings_window()
             .map(|window| window.editor_arguments.text.clone())
     }
 
     pub(crate) fn show_the_editor_command(&mut self, command: &str) {
-        if let Some(window) = self.settings_window_mut() {
+        if let Some(window) = self.overlay.settings_window_mut() {
             window.editor_command = TextEdit::new(command);
         }
     }

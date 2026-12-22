@@ -51,6 +51,7 @@ fn limit_box(window: &SettingsWindow) -> El {
         .leading(el().w(offset_that_centres(&window.switcher_limit.text)))
         .on_edit_opt(|state: &mut State| {
             state
+                .overlay
                 .settings_window_mut()
                 .map(|window| &mut window.switcher_limit)
         })

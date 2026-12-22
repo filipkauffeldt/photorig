@@ -149,7 +149,7 @@ impl State {
             true => self.cards_the_switcher_would_show_now(),
             false => Vec::new(),
         };
-        if let Some(window) = self.settings_window_mut() {
+        if let Some(window) = self.overlay.settings_window_mut() {
             window.switcher_preview = cards;
         }
     }

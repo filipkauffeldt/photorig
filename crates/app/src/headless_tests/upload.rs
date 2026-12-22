@@ -197,7 +197,12 @@ fn choosing_the_jpeg_of_a_pair_sends_the_companion_without_a_sidecar() {
     app.select_photo(0);
     app.key_with(Key::Command('u'), alt_command());
     app.runtime.update(|state, _| {
-        state.upload_dialog_mut().unwrap().options.paired_files = crate::send::PairedFiles::JpegOnly
+        state
+            .overlay
+            .upload_dialog_mut()
+            .unwrap()
+            .options
+            .paired_files = crate::send::PairedFiles::JpegOnly
     });
     app.click("upload-send");
 
@@ -705,26 +710,45 @@ fn the_upload_dialog_resizes_nothing_until_the_resize_switch_is_turned_on() {
 
     app.key_with(Key::Command('u'), alt_command());
     app.runtime.update(|state, _| {
-        state.upload_dialog_mut().unwrap().options.transmit = crate::send::Transmit::SavedAsJpeg
+        state.overlay.upload_dialog_mut().unwrap().options.transmit =
+            crate::send::Transmit::SavedAsJpeg
     });
     app.settle();
     assert!(!app.shows("send-resize"));
     assert_eq!(
-        app.state().upload_dialog().unwrap().options.resize.pixels(),
+        app.state()
+            .overlay
+            .upload_dialog()
+            .unwrap()
+            .options
+            .resize
+            .pixels(),
         None
     );
 
     app.click("send-resize-toggle");
     assert!(app.shows("send-resize"));
     assert_eq!(
-        app.state().upload_dialog().unwrap().options.resize.pixels(),
+        app.state()
+            .overlay
+            .upload_dialog()
+            .unwrap()
+            .options
+            .resize
+            .pixels(),
         Some(2048)
     );
 
     app.click("send-resize-toggle");
     assert!(!app.shows("send-resize"));
     assert_eq!(
-        app.state().upload_dialog().unwrap().options.resize.pixels(),
+        app.state()
+            .overlay
+            .upload_dialog()
+            .unwrap()
+            .options
+            .resize
+            .pixels(),
         None
     );
 }
@@ -746,13 +770,15 @@ fn the_watermark_is_off_until_its_switch_is_turned_on_and_only_offered_for_jpeg(
     assert!(!app.shows("send-watermark-toggle"));
 
     app.runtime.update(|state, _| {
-        state.upload_dialog_mut().unwrap().options.transmit = crate::send::Transmit::SavedAsJpeg
+        state.overlay.upload_dialog_mut().unwrap().options.transmit =
+            crate::send::Transmit::SavedAsJpeg
     });
     app.settle();
     assert!(app.shows("send-watermark-toggle"));
     assert!(!app.shows("send-watermark-cell-0"));
     assert_eq!(
         app.state()
+            .overlay
             .upload_dialog()
             .unwrap()
             .options
@@ -764,7 +790,7 @@ fn the_watermark_is_off_until_its_switch_is_turned_on_and_only_offered_for_jpeg(
     app.click("send-watermark-toggle");
     app.click("send-watermark-kind");
     app.runtime.update(|state, _| {
-        let draft = &mut state.upload_dialog_mut().unwrap().options.watermark;
+        let draft = &mut state.overlay.upload_dialog_mut().unwrap().options.watermark;
         draft.kind = crate::state::MarkKind::Text;
         draft.text = rune::TextEdit::new("Alex Photo");
     });
@@ -773,6 +799,7 @@ fn the_watermark_is_off_until_its_switch_is_turned_on_and_only_offered_for_jpeg(
 
     let watermark = app
         .state()
+        .overlay
         .upload_dialog()
         .unwrap()
         .options
@@ -799,6 +826,7 @@ fn arrows_move_along_a_segmented_choice_without_picking_it_and_space_picks_it() 
     app.key_with(Key::Command('u'), alt_command());
     let transmit = |app: &Harness| {
         app.state()
+            .overlay
             .upload_dialog()
             .unwrap()
             .options
@@ -864,13 +892,25 @@ fn ctrl_u_resizes_only_for_a_destination_that_remembers_a_resize() {
     app.runtime
         .update(|state, _| state.choose_upload_destination("small"));
     assert_eq!(
-        app.state().upload_dialog().unwrap().options.resize.pixels(),
+        app.state()
+            .overlay
+            .upload_dialog()
+            .unwrap()
+            .options
+            .resize
+            .pixels(),
         Some(1280)
     );
     app.runtime
         .update(|state, _| state.choose_upload_destination("plain"));
     assert_eq!(
-        app.state().upload_dialog().unwrap().options.resize.pixels(),
+        app.state()
+            .overlay
+            .upload_dialog()
+            .unwrap()
+            .options
+            .resize
+            .pixels(),
         None
     );
 }
@@ -882,7 +922,10 @@ fn the_export_dialog_resizes_nothing_until_its_resize_switch_is_turned_on() {
 
     assert!(app.shows("export-resize-toggle"));
     assert!(!app.shows("export-resize"));
-    assert_eq!(app.state().export_dialog().unwrap().resize.pixels(), None);
+    assert_eq!(
+        app.state().overlay.export_dialog().unwrap().resize.pixels(),
+        None
+    );
 
     app.click("export-resize-toggle");
     assert!(app.shows("export-resize"));
@@ -893,7 +936,7 @@ fn closing_the_export_dialog_while_typing_the_size_drops_what_was_typed() {
     let mut app = synthetic(5);
     app.key_with(Key::Command('e'), shift_command());
     app.click("export-resize-toggle");
-    let untouched = app.state().export_dialog().unwrap().resize.pixels();
+    let untouched = app.state().overlay.export_dialog().unwrap().resize.pixels();
     app.click("export-resize");
     app.type_text("12");
 
@@ -902,7 +945,7 @@ fn closing_the_export_dialog_while_typing_the_size_drops_what_was_typed() {
     app.click("export-resize-toggle");
 
     assert_eq!(
-        app.state().export_dialog().unwrap().resize.pixels(),
+        app.state().overlay.export_dialog().unwrap().resize.pixels(),
         untouched
     );
 }
@@ -923,13 +966,17 @@ fn a_reopened_export_dialog_starts_from_nothing_chosen() {
         let mut left = None;
         app.runtime.update(|state, _| {
             left = state
+                .overlay
                 .export_dialog()
                 .map(|dialog| (dialog.folder.clone(), dialog.rename.text.clone()));
         });
         left
     };
     assert_eq!(chosen(&mut app), Some((None, String::new())));
-    assert_eq!(app.state().export_dialog().unwrap().resize.pixels(), None);
+    assert_eq!(
+        app.state().overlay.export_dialog().unwrap().resize.pixels(),
+        None
+    );
 }
 
 #[test]
@@ -1158,7 +1205,7 @@ fn the_upload_dialog_header_and_send_button_stay_inside_a_short_window() {
 fn the_upload_dialog_options_scroll_in_a_short_window() {
     let mut app = upload_dialog_in_a_short_window();
     app.runtime.update(|state, _| {
-        state.upload_dialog_mut().unwrap().options.transmit = Transmit::SavedAsJpeg;
+        state.overlay.upload_dialog_mut().unwrap().options.transmit = Transmit::SavedAsJpeg;
     });
     app.settle();
 
@@ -1436,7 +1483,7 @@ fn the_dialogs_options_are_saved_for_the_destination_and_ctrl_u_reuses_them() {
     });
     app.key_with(Key::Command('u'), alt_command());
     app.runtime.update(|state, _| {
-        let draft = &mut state.upload_dialog_mut().unwrap().options;
+        let draft = &mut state.overlay.upload_dialog_mut().unwrap().options;
         draft.if_exists = IfExists::Skip;
         draft.transmit = Transmit::SavedAsJpeg;
         draft.rename = rune::TextEdit::new("web-{seq}");

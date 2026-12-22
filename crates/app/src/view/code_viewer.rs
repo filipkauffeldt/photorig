@@ -148,7 +148,7 @@ fn virtual_lines(table: Rc<CodeTable>) -> El {
 }
 
 fn line_at(state: &State, table: &CodeTable, line: usize) -> El {
-    let Some(viewer) = state.code_viewer() else {
+    let Some(viewer) = state.overlay.code_viewer() else {
         return el();
     };
     match table.shown.lines[line] {

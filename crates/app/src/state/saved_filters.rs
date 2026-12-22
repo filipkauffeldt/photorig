@@ -102,13 +102,14 @@ impl State {
     }
 
     fn show_saved_filter_editor(&mut self, editor: SavedFilterEditor) {
-        if let Some(window) = self.settings_window_mut() {
+        if let Some(window) = self.overlay.settings_window_mut() {
             window.saved_filter_editor = editor;
         }
     }
 
     fn saved_filter_editor_mut(&mut self) -> Option<&mut SavedFilterEditor> {
-        self.settings_window_mut()
+        self.overlay
+            .settings_window_mut()
             .map(|window| &mut window.saved_filter_editor)
     }
 

@@ -283,6 +283,7 @@ fn name_field(window: &SettingsWindow) -> El {
         .width(None)
         .on_edit_opt(|state: &mut State| {
             state
+                .overlay
                 .settings_window_mut()
                 .map(|window| &mut window.saved_filter_editor.draft.name)
         })
@@ -297,6 +298,7 @@ fn search_field(window: &SettingsWindow) -> El {
         .width(None)
         .on_edit_opt(|state: &mut State| {
             state
+                .overlay
                 .settings_window_mut()
                 .map(|window| &mut window.saved_filter_editor.draft.search)
         })

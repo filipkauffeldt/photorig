@@ -677,7 +677,7 @@ fn whats_new_from_about_closes_back_to_about() {
 
     assert!(matches!(app.state().overlay.top, Overlay::Settings(_)));
     assert_eq!(
-        app.state().settings_window().unwrap().tab,
+        app.state().overlay.settings_window().unwrap().tab,
         SettingsTab::About
     );
 }
@@ -720,7 +720,7 @@ fn whats_new_over_the_editor_closes_back_to_the_editor_then_settings() {
     app.click("editor-close");
     assert!(matches!(app.state().overlay.top, Overlay::Settings(_)));
     assert_eq!(
-        app.state().settings_window().unwrap().tab,
+        app.state().overlay.settings_window().unwrap().tab,
         SettingsTab::Metadata
     );
 }

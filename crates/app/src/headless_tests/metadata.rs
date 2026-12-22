@@ -166,7 +166,7 @@ fn code_files_chosen_in_settings_apply_to_typing_at_once() {
     app.runtime.resolve_file_dialog(Some(codes)).unwrap();
     app.settle();
     assert_eq!(
-        app.state().settings_window().unwrap().tab,
+        app.state().overlay.settings_window().unwrap().tab,
         SettingsTab::Metadata
     );
     app.click("close-settings");

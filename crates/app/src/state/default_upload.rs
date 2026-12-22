@@ -27,7 +27,7 @@ impl State {
 
     pub(crate) fn choose_upload_destination(&mut self, name: &str) {
         let options = self.settings.saved_upload_options(Some(name));
-        if let Some(dialog) = self.upload_dialog_mut() {
+        if let Some(dialog) = self.overlay.upload_dialog_mut() {
             dialog.destination = Some(name.to_owned());
             dialog.use_options(&options);
         }

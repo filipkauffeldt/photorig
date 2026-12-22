@@ -30,8 +30,7 @@ impl State {
 
     fn close_the_batch_jobs_popover(&mut self) {
         self.overlay
-            .beneath
-            .retain(|dialog| !matches!(dialog, Overlay::BatchJobs));
+            .remove_beneath(|dialog| matches!(dialog, Overlay::BatchJobs));
         if matches!(self.overlay.top, Overlay::BatchJobs) {
             self.close_overlay();
         }

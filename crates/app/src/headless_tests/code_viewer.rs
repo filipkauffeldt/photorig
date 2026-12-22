@@ -26,6 +26,7 @@ fn show_codes(app: &mut Harness) {
 
 fn selected_cell(app: &Harness) -> Option<(usize, usize)> {
     app.state()
+        .overlay
         .code_viewer()
         .map(|viewer| (viewer.row, viewer.column))
 }
@@ -107,11 +108,11 @@ fn a_reopened_codes_window_starts_from_an_empty_search() {
 
     app.press(Key::Escape);
 
-    assert!(app.state().code_viewer().is_none());
+    assert!(app.state().overlay.code_viewer().is_none());
 
     show_codes(&mut app);
 
-    let viewer = app.state().code_viewer().unwrap();
+    let viewer = app.state().overlay.code_viewer().unwrap();
     assert_eq!(viewer.search.text, "");
     assert_eq!((viewer.row, viewer.column), (0, 1));
 }
@@ -238,7 +239,7 @@ fn the_arrows_move_the_cell_while_the_search_keeps_the_text_focus() {
     assert_eq!(selected_cell(&app), Some((0, 0)));
     app.type_text("j");
     assert_eq!(
-        app.state().code_viewer().unwrap().search.text,
+        app.state().overlay.code_viewer().unwrap().search.text,
         "j".to_owned()
     );
 }
@@ -450,7 +451,7 @@ fn six_variations_scroll_and_right_to_the_sixth_brings_it_into_view() {
     }
     app.settle();
 
-    assert_eq!(app.state().code_viewer().unwrap().column, 6);
+    assert_eq!(app.state().overlay.code_viewer().unwrap().column, 6);
     assert!(fully_visible(&app, &code_cell_key(0, 6)));
     assert!(fully_visible(&app, &code_cell_key(0, 0)));
     assert!(left_edge(&app, &code_cell_key(0, 6)) >= right_edge(&app, &code_cell_key(0, 0)) - 0.5);
@@ -471,7 +472,7 @@ fn the_code_column_stays_pinned_and_left_brings_the_first_variation_back_beside_
     }
     app.settle();
 
-    assert_eq!(app.state().code_viewer().unwrap().column, 1);
+    assert_eq!(app.state().overlay.code_viewer().unwrap().column, 1);
     assert!(fully_visible(&app, &code_cell_key(0, 0)));
     assert!(left_edge(&app, &code_cell_key(0, 1)) >= right_edge(&app, &code_cell_key(0, 0)) - 0.5);
     assert!(fully_visible(&app, &code_cell_key(0, 1)));

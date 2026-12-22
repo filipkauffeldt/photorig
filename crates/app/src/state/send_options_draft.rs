@@ -18,7 +18,10 @@ pub(crate) enum DraftSlot {
 impl State {
     pub(crate) fn send_draft_mut(&mut self, slot: DraftSlot) -> Option<&mut SendOptionsDraft> {
         match slot {
-            DraftSlot::UploadDialog => self.upload_dialog_mut().map(|dialog| &mut dialog.options),
+            DraftSlot::UploadDialog => self
+                .overlay
+                .upload_dialog_mut()
+                .map(|dialog| &mut dialog.options),
             DraftSlot::PresetEditor => self.preset_draft_mut().map(|draft| &mut draft.options),
         }
     }
