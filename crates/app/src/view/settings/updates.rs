@@ -47,18 +47,15 @@ fn check_row(state: &State) -> El {
 }
 
 fn check_now_button(state: &State) -> El {
-    let button = Button::new("Check for updates")
+    Button::new("Check for updates")
         .variant(ButtonVariant::Neutral)
+        .disabled(state.updates.status.is_busy())
         .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.check_for_updates_now();
         })
         .build(kit())
-        .key("check-for-updates");
-    match state.updates.status.is_busy() {
-        true => button.inert().opacity(size::DISABLED),
-        false => button,
-    }
+        .key("check-for-updates")
 }
 
 fn startup_switch(state: &State) -> El {

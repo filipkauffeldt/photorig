@@ -186,6 +186,7 @@ fn a_reopened_shift_dialog_starts_from_zero_again() {
     app.settle();
 
     assert_eq!(seconds_text(&mut app), Some("0".to_owned()));
+    assert!(app.is_disabled("confirm-shift"));
     app.click("shift-seconds");
     app.type_text("30");
     app.click_view("−");

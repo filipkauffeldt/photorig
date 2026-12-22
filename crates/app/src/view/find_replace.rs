@@ -200,14 +200,11 @@ fn buttons(overview: &FindOverview) -> El {
 }
 
 fn acting_when(button: Button, active: bool, act: fn(&mut State, &mut Tx)) -> El {
-    let button = match active {
-        true => button.on_press(move |state: &mut State, transaction: &mut Tx| {
+    button
+        .disabled(!active)
+        .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             act(state, transaction);
-        }),
-        false => button,
-    };
-    button
+        })
         .build(kit())
-        .opacity(if active { 1.0 } else { size::DISABLED })
 }

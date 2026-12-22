@@ -286,14 +286,15 @@ fn shift_footer(state: &State, window: &ShiftWindow) -> El {
         1 => "1 photo".to_owned(),
         count => format!("{count} photos"),
     };
-    let mut confirm = Button::new(format!("Shift {count}")).variant(ButtonVariant::Contrast);
-    if can_shift {
-        confirm = confirm.on_press(|state: &mut State, transaction: &mut Tx| {
+    let confirm = Button::new(format!("Shift {count}"))
+        .variant(ButtonVariant::Contrast)
+        .disabled(!can_shift)
+        .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.apply_shift_capture_time(transaction);
-        });
-    }
-    let confirm = confirm.build(kit()).key("confirm-shift");
+        })
+        .build(kit())
+        .key("confirm-shift");
     let cancel = Button::new("Cancel")
         .variant(ButtonVariant::Neutral)
         .on_press(|state: &mut State, transaction: &mut Tx| {
@@ -309,7 +310,7 @@ fn shift_footer(state: &State, window: &ShiftWindow) -> El {
         .center_y()
         .child(spacer())
         .child(cancel)
-        .child(confirm.opacity(if can_shift { 1.0 } else { size::DISABLED }))
+        .child(confirm)
 }
 
 fn title_row(title: &'static str, close_key: &'static str) -> El {

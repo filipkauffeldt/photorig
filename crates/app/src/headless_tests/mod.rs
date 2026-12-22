@@ -363,6 +363,14 @@ impl Harness {
         self.click_at(self.position(key));
     }
 
+    fn is_disabled(&self, key: &str) -> bool {
+        self.runtime
+            .elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some(key))
+            .is_some_and(|element| element.disabled)
+    }
+
     fn middle_click(&mut self, key: &str) {
         let (x, y) = self.position(key);
         self.runtime.pointer_move(x, y);
