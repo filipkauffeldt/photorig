@@ -156,8 +156,14 @@ fn overlay(state: &State, popups: &mut Vec<El>) -> Option<El> {
         .key("scrim")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .fill(colors().scrim)
+        .padding(size::INSET)
         .center()
-        .child(dialog.child(dialog_corner()).modal_tx(true, dismiss_dialog));
+        .child(
+            dialog
+                .max_h_full()
+                .child(dialog_corner())
+                .modal_tx(true, dismiss_dialog),
+        );
     Some(scrim)
 }
 

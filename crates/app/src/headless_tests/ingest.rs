@@ -1486,3 +1486,20 @@ fn an_ingest_without_failures_offers_no_details() {
     assert!(app.shows("ingest-summary"));
     assert!(!app.shows("ingest-summary-details"));
 }
+
+#[test]
+fn the_ingest_sheet_stays_inside_a_short_window() {
+    let options = Options {
+        synthetic_count: 5,
+        ..Options::default()
+    };
+    let mut app = launch_in_a_window(options, tempfile::tempdir().unwrap(), SHORT_WINDOW);
+    app.runtime.update(|state, transaction| {
+        state.apply(Action::Ingest, transaction);
+    });
+    app.settle();
+
+    for key in ["ingest-sheet", "start-ingest"] {
+        assert_inside_window(key, rect_of(&app, key));
+    }
+}

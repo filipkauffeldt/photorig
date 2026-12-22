@@ -1130,6 +1130,75 @@ fn an_upload_mark_stays_with_its_photo_when_another_folder_opens() {
 }
 
 #[test]
+fn the_upload_dialog_header_and_send_button_stay_inside_a_short_window() {
+    let app = upload_dialog_in_a_short_window();
+
+    let title = app
+        .runtime
+        .elements()
+        .into_iter()
+        .find(|element| element.text.as_deref() == Some("Upload"))
+        .expect("the upload dialog title");
+    for (name, rect) in [
+        ("upload-dialog", rect_of(&app, "upload-dialog")),
+        ("title", title.rect),
+        ("upload-send", rect_of(&app, "upload-send")),
+    ] {
+        assert_inside_window(name, rect);
+    }
+}
+
+#[test]
+fn the_upload_dialog_options_scroll_in_a_short_window() {
+    let mut app = upload_dialog_in_a_short_window();
+    app.runtime.update(|state, _| {
+        state.upload_dialog_mut().unwrap().options.transmit = Transmit::SavedAsJpeg;
+    });
+    app.settle();
+
+    let (x, y) = app.position("upload-options");
+    app.runtime
+        .wheel_event(rune::WheelEvent::new(0.0, -1000.0).at(x, y).notch(true));
+    super::grid_scrollbar::advance(&mut app, 1.0);
+
+    let elements = app.runtime.elements();
+    let find = |key: &str| {
+        elements
+            .iter()
+            .find(|element| element.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("no element {key:?}"))
+    };
+    let options = find("upload-options");
+    let send_log = find("send-log");
+    let destination = elements
+        .iter()
+        .find(|element| element.text.as_deref() == Some("Destination"))
+        .expect("the first option");
+    let options_bottom = options.rect[1] + options.rect[3];
+    let send_log_bottom = send_log.rect[1] + send_log.rect[3];
+
+    assert!(options.scroll_axes[1]);
+    assert!(
+        send_log.rect[1] >= options.rect[1] - 0.5 && send_log_bottom <= options_bottom + 0.5,
+        "the last option is not visible after scrolling"
+    );
+    assert!(
+        destination.rect[1] + destination.rect[3] <= options.rect[1] + 0.5,
+        "the options did not scroll far enough"
+    );
+}
+
+fn upload_dialog_in_a_short_window() -> Harness {
+    let options = Options {
+        synthetic_count: 5,
+        ..Options::default()
+    };
+    let mut app = launch_in_a_window(options, tempfile::tempdir().unwrap(), SHORT_WINDOW);
+    app.key_with(Key::Command('u'), alt_command());
+    app
+}
+
+#[test]
 fn ctrl_u_opens_the_upload_dialog_when_there_is_no_preset_yet() {
     let mut app = synthetic(5);
 

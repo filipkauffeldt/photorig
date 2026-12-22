@@ -25,12 +25,44 @@ fn grid_arrow(index: usize) -> String {
     format!("upload-arrow{index}")
 }
 
+fn grid_failed(index: usize) -> String {
+    format!("upload-failed{index}")
+}
+
 fn strip_spinner(index: usize) -> String {
     format!("strip-upload-spinner{index}")
 }
 
 fn strip_arrow(index: usize) -> String {
     format!("strip-upload-arrow{index}")
+}
+
+fn strip_failed(index: usize) -> String {
+    format!("strip-upload-failed{index}")
+}
+
+fn painted_icon(app: &mut Harness, key: &str) -> (String, Option<rune::Color>, f32) {
+    let snapshot = app.runtime.frame_snapshot(1.0 / 60.0).snapshot;
+    let elements = app.runtime.elements();
+    let index = elements
+        .iter()
+        .position(|element| element.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("no element {key:?}"));
+    let opacity = elements[index].opacity;
+    let (name, tint) = snapshot
+        .commands
+        .into_iter()
+        .find_map(|command| match command {
+            rune::PaintCommand::Icon {
+                element_index: Some(icon_index),
+                name,
+                tint,
+                ..
+            } if icon_index == index => Some((name.into_owned(), tint)),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no icon painted for {key:?}"));
+    (name, tint, opacity)
 }
 
 fn marked_grid() -> Harness {
@@ -62,11 +94,19 @@ fn a_sent_photo_keeps_the_arrow() {
 }
 
 #[test]
-fn a_failed_photo_keeps_the_arrow() {
-    let app = marked_grid();
-
-    assert!(app.shows(&grid_arrow(6)));
+fn a_failed_mark_and_a_sent_mark_draw_different_icons() {
+    let mut app = marked_grid();
+    assert!(app.shows(&grid_failed(6)));
+    assert!(!app.shows(&grid_arrow(6)));
     assert!(!app.shows(&grid_spinner(6)));
+
+    let sent = painted_icon(&mut app, &grid_arrow(5));
+    let failed = painted_icon(&mut app, &grid_failed(6));
+
+    assert_eq!(sent.0, "arrow-up");
+    assert_ne!(failed.0, sent.0);
+    assert_eq!(failed.1, sent.1);
+    assert_eq!(failed.2, sent.2);
 }
 
 #[test]
@@ -74,6 +114,7 @@ fn a_photo_without_an_upload_shows_neither() {
     let app = marked_grid();
 
     assert!(!app.shows(&grid_arrow(7)));
+    assert!(!app.shows(&grid_failed(7)));
     assert!(!app.shows(&grid_spinner(7)));
 }
 
@@ -98,32 +139,33 @@ fn the_filmstrip_shows_the_spinner_for_the_photo_that_is_uploading() {
     assert!(app.shows(&strip_spinner(1)));
     assert!(!app.shows(&strip_arrow(1)));
     assert!(app.shows(&strip_arrow(2)));
-    assert!(app.shows(&strip_arrow(3)));
+    assert!(app.shows(&strip_failed(3)));
+    assert!(!app.shows(&strip_arrow(3)));
 }
 
 #[test]
-fn the_spinner_takes_the_place_and_size_of_the_arrow_in_the_grid() {
+fn the_spinner_takes_the_place_and_size_of_the_mark_in_the_grid() {
     let mut app = synthetic(40);
     mark_photo(&mut app, 4, UploadMark::Failed);
-    let arrow = rect_of(&app, &grid_arrow(4));
+    let mark = rect_of(&app, &grid_failed(4));
     let marks_row = rect_of(&app, "marks4");
     mark_photo(&mut app, 4, UploadMark::Sending);
 
-    assert_eq!(rect_of(&app, &grid_spinner(4)), arrow);
+    assert_eq!(rect_of(&app, &grid_spinner(4)), mark);
     assert_eq!(rect_of(&app, "marks4"), marks_row);
 }
 
 #[test]
-fn the_spinner_takes_the_place_and_size_of_the_arrow_in_the_filmstrip() {
+fn the_spinner_takes_the_place_and_size_of_the_mark_in_the_filmstrip() {
     let mut app = synthetic(40);
     mark_photo(&mut app, 0, UploadMark::Failed);
     app.type_text("e");
     app.wait_for_the_strip_pictures();
-    let arrow = rect_of(&app, &strip_arrow(0));
+    let mark = rect_of(&app, &strip_failed(0));
     let tag = rect_of(&app, "tag0");
     mark_photo(&mut app, 0, UploadMark::Sending);
 
-    assert_eq!(rect_of(&app, &strip_spinner(0)), arrow);
+    assert_eq!(rect_of(&app, &strip_spinner(0)), mark);
     assert_eq!(rect_of(&app, "tag0"), tag);
 }
 

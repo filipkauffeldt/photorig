@@ -72,7 +72,9 @@ fn sent_and_failed_marks_survive_a_restart_and_show_on_their_cells() {
     );
     assert_eq!(mark_of(&app, &photo_in(&folder, "c.jpg")), None);
     let sent_cell = index_of(&app, &photo_in(&folder, "a.jpg"));
+    let failed_cell = index_of(&app, &photo_in(&folder, "b.jpg"));
     assert!(app.shows(&format!("upload-arrow{sent_cell}")));
+    assert!(app.shows(&format!("upload-failed{failed_cell}")));
 }
 
 #[test]

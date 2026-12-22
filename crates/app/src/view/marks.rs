@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use photorig_core::ColorLabel;
-use rune::{Color, El, Icon, TextStyle, Tx, el, icon, row, text};
+use rune::{El, Icon, TextStyle, Tx, el, icon, row, text};
 use rune_kit::Loader;
 use rune_theme_opencode::icons;
 
@@ -74,19 +74,19 @@ fn upload_mark<'a>(
     key_prefix: &str,
     index: usize,
 ) -> El {
-    let arrow = |ink| {
-        let arrow = upload_arrow(side, ink, key_prefix, index);
-        sends_newest_first.fold(arrow, with_send_in_its_card)
+    let (glyph, key_name) = match mark {
+        UploadMark::Sending => {
+            return Loader::new()
+                .size(side)
+                .color(colors().text)
+                .build(kit())
+                .key(format!("{key_prefix}upload-spinner{index}"));
+        }
+        UploadMark::Sent => (&icons::ARROW_UP, "arrow"),
+        UploadMark::Failed => (&icons::CIRCLE_X, "failed"),
     };
-    match mark {
-        UploadMark::Sending => Loader::new()
-            .size(side)
-            .color(colors().text)
-            .build(kit())
-            .key(format!("{key_prefix}upload-spinner{index}")),
-        UploadMark::Sent => arrow(colors().text),
-        UploadMark::Failed => arrow(colors().dim),
-    }
+    let mark = upload_glyph(glyph, side, key_prefix, key_name, index);
+    sends_newest_first.fold(mark, with_send_in_its_card)
 }
 
 fn with_send_in_its_card(arrow: El, attempt: &SendAttempt) -> El {
@@ -105,10 +105,16 @@ fn with_send_in_its_card(arrow: El, attempt: &SendAttempt) -> El {
     }
 }
 
-fn upload_arrow(side: f32, ink: Color, key_prefix: &str, index: usize) -> El {
-    icon(&icons::ARROW_UP, side)
-        .color(ink)
-        .key(format!("{key_prefix}upload-arrow{index}"))
+fn upload_glyph(
+    glyph: &'static Icon,
+    side: f32,
+    key_prefix: &str,
+    key_name: &str,
+    index: usize,
+) -> El {
+    icon(glyph, side)
+        .color(colors().text)
+        .key(format!("{key_prefix}upload-{key_name}{index}"))
 }
 
 pub(super) fn upload_mark_of(

@@ -18,6 +18,7 @@ pub(super) fn upload_dialog(state: &State, dialog: &UploadDialog, popups: &mut V
         .w_full()
         .grow(1.0)
         .min_h(0.0)
+        .pr(size::HAIRLINE)
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
