@@ -33,13 +33,14 @@ fn folder_of_photos_with_their_files() -> TempDir {
     folder
 }
 
-fn open_without_waiting_for_facts(folder: &TempDir) -> Harness {
+// b.NEF never gets a capture time, so the facts that arrive move it behind the other photos.
+fn open_once_the_order_has_settled(folder: &TempDir) -> Harness {
     let mut app = launch(Options {
         folder: Some(folder.path().to_owned()),
         ..Options::default()
     });
-    app.wait_until("every photo listed", |state| {
-        state.photos.image_count() == 4
+    app.wait_until("every photo listed in its final order", |state| {
+        state.photos.image_count() == 4 && state.photos.has_read_every_capture_fact()
     });
     app
 }
@@ -98,7 +99,7 @@ fn carried_paths(item: Option<rune::DragItem>) -> Vec<PathBuf> {
 #[test]
 fn dragging_a_selected_thumbnail_carries_every_selected_photo_with_its_companions_and_sidecars() {
     let folder = folder_of_photos_with_their_files();
-    let mut app = open_without_waiting_for_facts(&folder);
+    let mut app = open_once_the_order_has_settled(&folder);
     app.click(&cell_of(&app, PHOTO_WITH_SIDECAR));
     app.click_holding(&cell_of(&app, RAW_WITH_JPEG_AND_SIDECAR), command());
     let grabbed = index_of(&app, RAW_WITH_JPEG_AND_SIDECAR);
@@ -115,7 +116,7 @@ fn dragging_a_selected_thumbnail_carries_every_selected_photo_with_its_companion
 #[test]
 fn a_raw_photo_is_carried_before_its_companion_jpeg_and_sidecar() {
     let folder = folder_of_photos_with_their_files();
-    let app = open_without_waiting_for_facts(&folder);
+    let app = open_once_the_order_has_settled(&folder);
 
     let carried = carried_paths(
         app.state()
@@ -128,7 +129,7 @@ fn a_raw_photo_is_carried_before_its_companion_jpeg_and_sidecar() {
 #[test]
 fn dragging_an_unselected_thumbnail_carries_only_that_photo() {
     let folder = folder_of_photos_with_their_files();
-    let mut app = open_without_waiting_for_facts(&folder);
+    let mut app = open_once_the_order_has_settled(&folder);
     app.click(&cell_of(&app, PHOTO_WITH_SIDECAR));
     let grabbed = index_of(&app, PLAIN_PHOTO);
 
@@ -140,7 +141,7 @@ fn dragging_an_unselected_thumbnail_carries_only_that_photo() {
 #[test]
 fn a_photo_without_companions_carries_just_its_file() {
     let folder = folder_of_photos_with_their_files();
-    let app = open_without_waiting_for_facts(&folder);
+    let app = open_once_the_order_has_settled(&folder);
 
     let carried = carried_paths(app.state().drag_out_of_photo(index_of(&app, PLAIN_PHOTO)));
 
@@ -150,7 +151,7 @@ fn a_photo_without_companions_carries_just_its_file() {
 #[test]
 fn the_drag_offers_only_a_copy() {
     let folder = folder_of_photos_with_their_files();
-    let app = open_without_waiting_for_facts(&folder);
+    let app = open_once_the_order_has_settled(&folder);
 
     let item = app
         .state()
@@ -166,7 +167,7 @@ fn the_drag_offers_only_a_copy() {
 #[test]
 fn a_photo_whose_files_are_gone_offers_no_drag() {
     let folder = folder_of_photos_with_their_files();
-    let app = open_without_waiting_for_facts(&folder);
+    let app = open_once_the_order_has_settled(&folder);
     let vanished = index_of(&app, PLAIN_PHOTO);
     std::fs::remove_file(folder.path().join(PLAIN_PHOTO)).unwrap();
 
@@ -176,7 +177,7 @@ fn a_photo_whose_files_are_gone_offers_no_drag() {
 #[test]
 fn pulling_a_thumbnail_away_starts_a_drag_and_leaves_the_selection_alone() {
     let folder = folder_of_photos_with_their_files();
-    let mut app = open_without_waiting_for_facts(&folder);
+    let mut app = open_once_the_order_has_settled(&folder);
     app.click(&cell_of(&app, PHOTO_WITH_SIDECAR));
     let selected_before = app.selected();
     let cursor_before = app.state().browsing.cursor();
@@ -194,7 +195,7 @@ fn pulling_a_thumbnail_away_starts_a_drag_and_leaves_the_selection_alone() {
 #[test]
 fn a_short_press_on_a_thumbnail_still_selects_it() {
     let folder = folder_of_photos_with_their_files();
-    let mut app = open_without_waiting_for_facts(&folder);
+    let mut app = open_once_the_order_has_settled(&folder);
     let cell = cell_of(&app, PLAIN_PHOTO);
 
     app.click(&cell);
@@ -206,7 +207,7 @@ fn a_short_press_on_a_thumbnail_still_selects_it() {
 #[test]
 fn shift_click_and_command_click_still_extend_the_selection() {
     let folder = folder_of_photos_with_their_files();
-    let mut app = open_without_waiting_for_facts(&folder);
+    let mut app = open_once_the_order_has_settled(&folder);
     let visible = app.state().browsing.order().visible().to_vec();
     let first = format!("c{}", visible[0]);
     let last = format!("c{}", visible[visible.len() - 1]);
@@ -221,7 +222,7 @@ fn shift_click_and_command_click_still_extend_the_selection() {
 #[test]
 fn pulling_a_filmstrip_frame_away_starts_a_drag() {
     let folder = folder_of_photos_with_their_files();
-    let mut app = open_without_waiting_for_facts(&folder);
+    let mut app = open_once_the_order_has_settled(&folder);
     app.type_text("e");
     let frame = format!("s{}", app.state().browsing.cursor());
 
@@ -235,7 +236,7 @@ fn pulling_a_filmstrip_frame_away_starts_a_drag() {
 #[test]
 fn a_filmstrip_frame_in_the_selection_carries_the_whole_selection() {
     let folder = folder_of_photos_with_their_files();
-    let mut app = open_without_waiting_for_facts(&folder);
+    let mut app = open_once_the_order_has_settled(&folder);
     app.click(&cell_of(&app, PLAIN_PHOTO));
     app.click_holding(&cell_of(&app, ANOTHER_PLAIN_PHOTO), command());
 
@@ -250,7 +251,7 @@ fn a_filmstrip_frame_in_the_selection_carries_the_whole_selection() {
 #[test]
 fn pulling_a_compare_pane_away_starts_a_drag_of_that_pane_alone() {
     let folder = folder_of_photos_with_their_files();
-    let mut app = open_without_waiting_for_facts(&folder);
+    let mut app = open_once_the_order_has_settled(&folder);
     app.click(&cell_of(&app, PHOTO_WITH_SIDECAR));
     app.click_holding(&cell_of(&app, PLAIN_PHOTO), command());
     app.type_text("v");
