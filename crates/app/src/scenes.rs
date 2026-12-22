@@ -579,7 +579,7 @@ fn stage_keyword_suggestions(state: &mut State) {
 
 fn show_every_group_open(state: &mut State) {
     show_single_view(state);
-    state.sidebar_layout.open_groups = FoldedGroup::ALL.into_iter().collect();
+    state.sidebar_layout.current.open_groups = FoldedGroup::ALL.into_iter().collect();
     state.focus_field(Field::Headline);
 }
 

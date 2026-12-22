@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -11,6 +11,12 @@ use crate::metadata::FoldedGroup;
 #[serde(default)]
 pub(crate) struct SidebarLayout {
     pub(crate) open_groups: BTreeSet<FoldedGroup>,
+}
+
+#[derive(Default)]
+pub(crate) struct SavedSidebarLayout {
+    pub(crate) current: SidebarLayout,
+    pub(crate) file: Option<PathBuf>,
 }
 
 pub(crate) fn load_or_default(path: &Path) -> SidebarLayout {

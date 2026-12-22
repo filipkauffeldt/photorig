@@ -102,7 +102,6 @@ mod wheel_travel;
 mod window;
 mod zoom;
 
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use photorig_core::ImageId;
@@ -115,7 +114,7 @@ use crate::library::{FilesNotShown, Item};
 use crate::loader::{Loader, LoaderEvent, ReadFacts, ThumbnailCache};
 use crate::metadata::{EditedPhotos, MemoryStore};
 use crate::settings::Settings;
-use crate::sidebar_layout::SidebarLayout;
+use crate::sidebar_layout::SavedSidebarLayout;
 use crate::voice_memo::VoiceMemos;
 use crate::work_gate::WorkGate;
 
@@ -243,8 +242,7 @@ pub(crate) struct State {
     pub(crate) histograms: Histograms,
     pub(crate) uploads: Uploads,
     pub(crate) uploads_ui: UploadsUi,
-    pub(crate) sidebar_layout: SidebarLayout,
-    sidebar_layout_file: Option<PathBuf>,
+    pub(crate) sidebar_layout: SavedSidebarLayout,
     pub(crate) menus: Menus,
     pub(crate) file_history: FileHistory,
     pub(crate) updates: Updates,
@@ -291,8 +289,7 @@ impl State {
             histograms: Histograms::default(),
             uploads: Uploads::new(),
             uploads_ui: UploadsUi::new(),
-            sidebar_layout: SidebarLayout::default(),
-            sidebar_layout_file: None,
+            sidebar_layout: SavedSidebarLayout::default(),
             menus: Menus::new(),
             file_history: FileHistory::new(),
             updates: Updates::default(),

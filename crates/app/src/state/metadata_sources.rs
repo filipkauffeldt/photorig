@@ -266,12 +266,12 @@ impl State {
     }
 
     pub(crate) fn use_sidebar_layout_file(&mut self, file: PathBuf) {
-        self.sidebar_layout = sidebar_layout::load_or_default(&file);
-        self.sidebar_layout_file = Some(file);
+        self.sidebar_layout.current = sidebar_layout::load_or_default(&file);
+        self.sidebar_layout.file = Some(file);
     }
 
     pub(crate) fn toggle_group(&mut self, group: FoldedGroup) {
-        let open_groups = &mut self.sidebar_layout.open_groups;
+        let open_groups = &mut self.sidebar_layout.current.open_groups;
         if !open_groups.remove(&group) {
             open_groups.insert(group);
         }
@@ -279,10 +279,10 @@ impl State {
     }
 
     fn save_sidebar_layout(&self) {
-        let Some(file) = &self.sidebar_layout_file else {
+        let Some(file) = &self.sidebar_layout.file else {
             return;
         };
-        if let Err(error) = sidebar_layout::save(file, &self.sidebar_layout) {
+        if let Err(error) = sidebar_layout::save(file, &self.sidebar_layout.current) {
             eprintln!("sidebar layout: {}: {error}", file.display());
         }
     }

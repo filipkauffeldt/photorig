@@ -65,7 +65,7 @@ impl<'a> InspectorParts<'a> {
             browsing: &state.browsing,
             metadata: &state.metadata,
             inspector: &state.inspector,
-            sidebar_layout: &state.sidebar_layout,
+            sidebar_layout: &state.sidebar_layout.current,
             histograms: &state.histograms,
             hidden_info_rows: &state.settings.general.hidden_info_rows,
             voice_memos: &state.voice_memos,
