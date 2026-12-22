@@ -329,6 +329,39 @@ fn a_copy_into_the_open_folder_keeps_the_caption_being_typed() {
     assert_eq!(caption_of_file(&raw).as_deref(), Some("Fans arrive"));
 }
 
+fn start_shift_and_wait(app: &mut Harness) {
+    app.runtime.update(shift_by_an_hour);
+    wait_for_the_jobs(app);
+}
+
+#[test]
+fn a_time_shift_undo_keeps_the_files_it_could_not_rewrite_for_the_next_undo() {
+    let folder = photo_folder(&[
+        ("a.jpg", "NIKON Z 6", CAPTURED_AT),
+        ("b.jpg", "NIKON Z 6", CAPTURED_LATER),
+    ]);
+    let mut app = open(&folder);
+    app.command_key('a');
+    start_shift_and_wait(&mut app);
+    let second = folder.path().join("b.jpg");
+    let shifted = std::fs::read(&second).unwrap();
+    std::fs::write(&second, b"no jpeg any more").unwrap();
+    let shown_time = |app: &Harness, index: usize| {
+        let captured = app.state().photos.records()[index].capture_time.unwrap();
+        captured.to_string()
+    };
+
+    app.command_key('z');
+    wait_for_the_jobs(&mut app);
+
+    assert_eq!(shown_time(&app, 0), "2026-12-01 10:00:00");
+    assert_eq!(shown_time(&app, 1), "2026-12-01 11:00:01");
+    std::fs::write(&second, shifted).unwrap();
+    app.command_key('z');
+    wait_for_the_jobs(&mut app);
+    assert_eq!(shown_time(&app, 1), "2026-12-01 10:00:01");
+}
+
 #[test]
 fn a_refresh_that_listed_the_folder_before_a_rename_lists_no_photo_twice() {
     let folder = raw_folder(&["a.NEF", "b.NEF"]);

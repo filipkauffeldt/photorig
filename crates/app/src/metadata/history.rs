@@ -180,6 +180,21 @@ impl History {
         }
     }
 
+    // Part of the step was undone, so it can be both redone and undone again.
+    pub(crate) fn note_outside_partly_undone(&mut self, kind: OutsideStep) {
+        self.undone.push(Entry::Outside(kind));
+    }
+
+    pub(crate) fn note_outside_partly_redone(&mut self, kind: OutsideStep) {
+        self.done.push(Entry::Outside(kind));
+    }
+
+    pub(crate) fn forget_next_outside_redo(&mut self, kind: OutsideStep) {
+        if let Some(position) = self.undone.iter().rposition(|entry| entry.is_outside(kind)) {
+            self.undone.remove(position);
+        }
+    }
+
     pub(crate) fn forget_latest_outside(&mut self, kind: OutsideStep) {
         if let Some(position) = self.done.iter().rposition(|entry| entry.is_outside(kind)) {
             self.done.remove(position);

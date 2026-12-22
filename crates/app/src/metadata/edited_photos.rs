@@ -675,6 +675,18 @@ impl EditedPhotos {
         self.history.forget_latest_outside(step);
     }
 
+    pub(crate) fn note_outside_partly_undone(&mut self, step: OutsideStep) {
+        self.history.note_outside_partly_undone(step);
+    }
+
+    pub(crate) fn note_outside_partly_redone(&mut self, step: OutsideStep) {
+        self.history.note_outside_partly_redone(step);
+    }
+
+    pub(crate) fn forget_next_outside_redo(&mut self, step: OutsideStep) {
+        self.history.forget_next_outside_redo(step);
+    }
+
     pub(crate) fn continue_outside_history_of(&mut self, previous: &mut EditedPhotos) {
         self.history = std::mem::take(&mut previous.history).without_metadata_steps();
     }
