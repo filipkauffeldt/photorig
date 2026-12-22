@@ -17,9 +17,6 @@ const FILE_SIGNATURE: &[u8] = b"acsp";
 const RGB_COLOR_SPACE: &[u8] = b"RGB ";
 const D50: Xyz = [0.9642, 1.0, 0.8249];
 const D65_CHROMATICITY: (f64, f64) = (0.3127, 0.3290);
-const COLORANT_TOLERANCE: f64 = 0.003;
-const CURVE_TOLERANCE: f64 = 0.003;
-const CURVE_SAMPLES: usize = 33;
 // Bradford chromatic adaptation, from Lam's 1985 thesis.
 const BRADFORD: Matrix = [
     [0.8951, 0.2664, -0.1614],
@@ -39,27 +36,12 @@ const SCRIPT_CODE_BYTES: usize = 67;
 // ICC.1:2010 tag table entries are signature, offset and size; tag data is 4-byte aligned.
 const TAG_COUNT_BYTES: usize = 4;
 const TAG_TABLE_ENTRY_BYTES: usize = 12;
-const TAG_OFFSET_FIELD: usize = 4;
-const TAG_SIZE_FIELD: usize = 8;
 const TAG_DATA_ALIGNMENT_BYTES: usize = 4;
-// ICC.1:2010 XYZType: three s15Fixed16 numbers (4 bytes, 16 fraction bits) from byte 8.
-const XYZ_TYPE: &[u8] = b"XYZ ";
-const XYZ_NUMBER_OFFSET: usize = 8;
 const S15_FIXED16_BYTES: usize = 4;
 const S15_FIXED16_SCALE: f64 = 65536.0;
-// ICC.1:2010 curveType: an entry count, then u16 entries; a single entry is a u8Fixed8 gamma.
-const CURVE_COUNT_OFFSET: usize = 8;
-const CURVE_ENTRIES_OFFSET: usize = 12;
-const CURVE_ENTRY_BYTES: usize = 2;
+// ICC.1:2010 curveType: a single entry is a u8Fixed8 gamma.
 const U8_FIXED8_SCALE: f64 = 256.0;
-const CURVE_ENTRY_NORMALIZATION: f64 = 65535.0;
-// ICC.1:2010 parametricCurveType: the function type picks the formula and its parameter count.
-const PARAMETRIC_FUNCTION_OFFSET: usize = 8;
-const PARAMETRIC_PARAMETERS_OFFSET: usize = 12;
-const PARAMETER_COUNTS: [usize; 5] = [1, 3, 4, 5, 7];
-const GAMMA_ONLY: u16 = 0;
-const CIE_122_CURVE: u16 = 1;
-const IEC_61966_3_CURVE: u16 = 2;
+// ICC.1:2010 parametricCurveType function 3 is the piecewise curve sRGB uses.
 const SRGB_CURVE: u16 = 3;
 // IEC 61966-2-1 (sRGB): the piecewise transfer function's constants.
 const SRGB_LINEAR_CUTOFF: f64 = 0.04045;
@@ -91,8 +73,6 @@ pub(crate) const ADOBE_RGB_PRIMARIES: Primaries = Primaries {
 pub(crate) enum TransferCurve {
     Gamma(f64),
     Srgb,
-    #[cfg(test)]
-    SampledSrgb,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -119,227 +99,6 @@ pub fn srgb_compatible_profile() -> Vec<u8> {
         white_point: D65_CHROMATICITY,
         curve: TransferCurve::Srgb,
     })
-}
-
-pub fn icc_profile_is_srgb(profile: &[u8]) -> bool {
-    let Some(reading) = read_matrix_profile(profile) else {
-        return false;
-    };
-    let reference = colorants_in_d50(SRGB_PRIMARIES, D65_CHROMATICITY);
-    reading
-        .colorants
-        .iter()
-        .zip(reference)
-        .all(|(found, expected)| is_close(*found, expected, COLORANT_TOLERANCE))
-        && is_a_media_white_of_srgb(reading.white_point)
-        && reading.curves.iter().all(follows_the_srgb_curve)
-}
-
-fn is_a_media_white_of_srgb(white_point: Xyz) -> bool {
-    let device_white = xyz_of_chromaticity(D65_CHROMATICITY);
-    is_close(white_point, D50, COLORANT_TOLERANCE)
-        || is_close(white_point, device_white, COLORANT_TOLERANCE)
-}
-
-fn is_close(found: Xyz, expected: Xyz, tolerance: f64) -> bool {
-    found
-        .iter()
-        .zip(expected)
-        .all(|(found, expected)| (found - expected).abs() <= tolerance)
-}
-
-fn follows_the_srgb_curve(curve: &Curve) -> bool {
-    (0..CURVE_SAMPLES).all(|step| {
-        let encoded = step as f64 / (CURVE_SAMPLES - 1) as f64;
-        (curve.linear_value(encoded) - srgb_linear_value(encoded)).abs() <= CURVE_TOLERANCE
-    })
-}
-
-fn srgb_linear_value(encoded: f64) -> f64 {
-    match encoded <= SRGB_LINEAR_CUTOFF {
-        true => encoded / SRGB_LINEAR_SLOPE,
-        false => ((encoded + SRGB_EXPONENTIAL_OFFSET) / SRGB_EXPONENTIAL_SCALE).powf(SRGB_EXPONENT),
-    }
-}
-
-struct MatrixProfileReading {
-    colorants: [Xyz; 3],
-    white_point: Xyz,
-    curves: [Curve; 3],
-}
-
-fn read_matrix_profile(profile: &[u8]) -> Option<MatrixProfileReading> {
-    let is_rgb_profile = profile
-        .get(FILE_SIGNATURE_OFFSET..FILE_SIGNATURE_OFFSET + FILE_SIGNATURE.len())
-        == Some(FILE_SIGNATURE)
-        && profile.get(COLOR_SPACE_OFFSET..COLOR_SPACE_OFFSET + RGB_COLOR_SPACE.len())
-            == Some(RGB_COLOR_SPACE);
-    if !is_rgb_profile {
-        return None;
-    }
-    let tag = |signature: &[u8; 4]| tag_data(profile, signature);
-    Some(MatrixProfileReading {
-        colorants: [
-            xyz_of(tag(b"rXYZ")?)?,
-            xyz_of(tag(b"gXYZ")?)?,
-            xyz_of(tag(b"bXYZ")?)?,
-        ],
-        white_point: xyz_of(tag(b"wtpt")?)?,
-        curves: [
-            Curve::read(tag(b"rTRC")?)?,
-            Curve::read(tag(b"gTRC")?)?,
-            Curve::read(tag(b"bTRC")?)?,
-        ],
-    })
-}
-
-fn tag_data<'a>(profile: &'a [u8], wanted: &[u8; 4]) -> Option<&'a [u8]> {
-    let declared_tag_count = big_endian_u32(profile, PROFILE_HEADER_BYTES)? as usize;
-    let entries_start = PROFILE_HEADER_BYTES + TAG_COUNT_BYTES;
-    let available_entries = profile.len().checked_sub(entries_start)? / TAG_TABLE_ENTRY_BYTES;
-    let tag_count = declared_tag_count.min(available_entries);
-    (0..tag_count)
-        .map(|index| entries_start + index * TAG_TABLE_ENTRY_BYTES)
-        .find(|entry| profile.get(*entry..entry + wanted.len()) == Some(wanted.as_slice()))
-        .and_then(|entry| {
-            let offset = big_endian_u32(profile, entry + TAG_OFFSET_FIELD)? as usize;
-            let length = big_endian_u32(profile, entry + TAG_SIZE_FIELD)? as usize;
-            profile.get(offset..offset.checked_add(length)?)
-        })
-}
-
-fn xyz_of(data: &[u8]) -> Option<Xyz> {
-    if data.get(..XYZ_TYPE.len())? != XYZ_TYPE {
-        return None;
-    }
-    Some([
-        s15_fixed16(data, XYZ_NUMBER_OFFSET)?,
-        s15_fixed16(data, XYZ_NUMBER_OFFSET + S15_FIXED16_BYTES)?,
-        s15_fixed16(data, XYZ_NUMBER_OFFSET + 2 * S15_FIXED16_BYTES)?,
-    ])
-}
-
-fn big_endian_u32(bytes: &[u8], offset: usize) -> Option<u32> {
-    let word = bytes.get(offset..offset.checked_add(4)?)?;
-    Some(u32::from_be_bytes(word.try_into().ok()?))
-}
-
-fn s15_fixed16(bytes: &[u8], offset: usize) -> Option<f64> {
-    big_endian_u32(bytes, offset).map(|word| f64::from(word as i32) / S15_FIXED16_SCALE)
-}
-
-enum Curve {
-    Table(Vec<f64>),
-    Gamma(f64),
-    Parametric { function: u16, parameters: Vec<f64> },
-}
-
-impl Curve {
-    fn read(data: &[u8]) -> Option<Self> {
-        match data.get(..4)? {
-            b"curv" => Self::read_sampled(data),
-            b"para" => Self::read_parametric(data),
-            _ => None,
-        }
-    }
-
-    fn read_sampled(data: &[u8]) -> Option<Self> {
-        let count = big_endian_u32(data, CURVE_COUNT_OFFSET)? as usize;
-        match count {
-            0 => Some(Self::Gamma(1.0)),
-            1 => {
-                let gamma = u16::from_be_bytes([
-                    *data.get(CURVE_ENTRIES_OFFSET)?,
-                    *data.get(CURVE_ENTRIES_OFFSET + 1)?,
-                ]);
-                Some(Self::Gamma(f64::from(gamma) / U8_FIXED8_SCALE))
-            }
-            _ => {
-                let entries = data.get(
-                    CURVE_ENTRIES_OFFSET
-                        ..CURVE_ENTRIES_OFFSET
-                            .checked_add(count.checked_mul(CURVE_ENTRY_BYTES)?)?,
-                )?;
-                let table = entries
-                    .as_chunks::<2>()
-                    .0
-                    .iter()
-                    .map(|entry| f64::from(u16::from_be_bytes(*entry)) / CURVE_ENTRY_NORMALIZATION)
-                    .collect();
-                Some(Self::Table(table))
-            }
-        }
-    }
-
-    fn read_parametric(data: &[u8]) -> Option<Self> {
-        let function = u16::from_be_bytes([
-            *data.get(PARAMETRIC_FUNCTION_OFFSET)?,
-            *data.get(PARAMETRIC_FUNCTION_OFFSET + 1)?,
-        ]);
-        let count = *PARAMETER_COUNTS.get(usize::from(function))?;
-        let parameters = (0..count)
-            .map(|index| {
-                s15_fixed16(
-                    data,
-                    PARAMETRIC_PARAMETERS_OFFSET + index * S15_FIXED16_BYTES,
-                )
-            })
-            .collect::<Option<Vec<f64>>>()?;
-        Some(Self::Parametric {
-            function,
-            parameters,
-        })
-    }
-
-    fn linear_value(&self, encoded: f64) -> f64 {
-        match self {
-            Self::Gamma(gamma) => encoded.powf(*gamma),
-            Self::Table(table) => interpolated(table, encoded),
-            Self::Parametric {
-                function,
-                parameters,
-            } => parametric_value(*function, parameters, encoded),
-        }
-    }
-}
-
-fn interpolated(table: &[f64], encoded: f64) -> f64 {
-    let position = encoded.clamp(0.0, 1.0) * (table.len() - 1) as f64;
-    let below = position.floor() as usize;
-    let above = (below + 1).min(table.len() - 1);
-    let fraction = position - below as f64;
-    table[below] * (1.0 - fraction) + table[above] * fraction
-}
-
-fn parametric_value(function: u16, parameters: &[f64], encoded: f64) -> f64 {
-    debug_assert!(usize::from(function) < PARAMETER_COUNTS.len());
-    let parameter = |index: usize| parameters.get(index).copied().unwrap_or(0.0);
-    let (gamma, a, b) = (
-        parameter(0),
-        parameters.get(1).copied().unwrap_or(1.0),
-        parameter(2),
-    );
-    let curved = (a * encoded + b).max(0.0).powf(gamma);
-    match function {
-        GAMMA_ONLY => encoded.powf(gamma),
-        CIE_122_CURVE => match encoded >= -b / a {
-            true => curved,
-            false => 0.0,
-        },
-        IEC_61966_3_CURVE => match encoded >= -b / a {
-            true => curved + parameter(3),
-            false => parameter(3),
-        },
-        SRGB_CURVE => match encoded >= parameter(4) {
-            true => curved,
-            false => parameter(3) * encoded,
-        },
-        // The reader rejects every function type beyond the five ICC defines, so this is type 4.
-        _ => match encoded >= parameter(4) {
-            true => curved + parameter(5),
-            false => parameter(3) * encoded + parameter(6),
-        },
-    }
 }
 
 pub(crate) fn colorants_in_d50(primaries: Primaries, white_point: (f64, f64)) -> [Xyz; 3] {
@@ -503,16 +262,6 @@ fn curve_tag(curve: TransferCurve) -> Vec<u8> {
             data.extend(1u32.to_be_bytes());
             data.extend(((gamma * U8_FIXED8_SCALE).round() as u16).to_be_bytes());
             data.extend([0u8; 2]);
-            data
-        }
-        #[cfg(test)]
-        TransferCurve::SampledSrgb => {
-            let mut data = b"curv\0\0\0\0".to_vec();
-            data.extend(1024u32.to_be_bytes());
-            for step in 0..1024 {
-                let linear = srgb_linear_value(step as f64 / 1023.0);
-                data.extend(((linear * CURVE_ENTRY_NORMALIZATION).round() as u16).to_be_bytes());
-            }
             data
         }
         TransferCurve::Srgb => {

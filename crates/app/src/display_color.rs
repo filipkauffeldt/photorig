@@ -6,17 +6,21 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use moxcms::{
-    ColorProfile, DataColorSpace, Layout, RenderingIntent, Transform8BitExecutor, TransformOptions,
+    ColorProfile, DataColorSpace, Layout, ParsingOptions, RenderingIntent, ToneReprCurve,
+    Transform8BitExecutor, TransformOptions, WHITE_POINT_D50, Xyzd,
 };
-use photorig_meta::{
-    JpegSegments, adobe_rgb_1998_compatible_profile, icc_profile_is_srgb, read_jpeg_segments,
-};
+use photorig_meta::{JpegSegments, adobe_rgb_1998_compatible_profile, read_jpeg_segments};
 use photorig_preview::{CameraColorSpace, Preview, PreviewFormat, RawInfo, RgbaImage};
 use rune::Pixels;
 
 use crate::facts::is_jpeg;
 use crate::library::Item;
 
+const SRGB_COLORANT_TOLERANCE: f64 = 0.003;
+const SRGB_CURVE_TOLERANCE: f32 = 0.003;
+const SRGB_CURVE_SAMPLES: u16 = 33;
+// A sampled curve can hold one entry per 16-bit value, more than moxcms reads by default.
+const MOST_CURVE_ENTRIES: usize = 1 << 16;
 const CONVERTED_AT_ONCE: usize = 16 * 1024;
 const MOST_CACHED_PROFILES: usize = 32;
 const FNV_128_OFFSET_BASIS: u128 = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;
@@ -145,12 +149,67 @@ fn fingerprint_of(profile: &[u8]) -> u128 {
     })
 }
 
+pub(crate) fn icc_profile_is_srgb(profile: &[u8]) -> bool {
+    parsed_profile(profile).is_some_and(|profile| is_srgb(&profile))
+}
+
+fn parsed_profile(profile: &[u8]) -> Option<ColorProfile> {
+    let options = ParsingOptions {
+        max_allowed_trc_size: MOST_CURVE_ENTRIES,
+        ..ParsingOptions::default()
+    };
+    ColorProfile::new_from_slice_with_options(profile, options).ok()
+}
+
+fn is_srgb(profile: &ColorProfile) -> bool {
+    let srgb = ColorProfile::new_srgb();
+    let colorants = [
+        (profile.red_colorant, srgb.red_colorant),
+        (profile.green_colorant, srgb.green_colorant),
+        (profile.blue_colorant, srgb.blue_colorant),
+    ];
+    // Version 2 profiles record the device's white, version 4 profiles the D50 connection space's.
+    let is_srgb_media_white = |white: Xyzd| {
+        [srgb.media_white_point, Some(WHITE_POINT_D50.to_xyzd())]
+            .into_iter()
+            .flatten()
+            .any(|expected| is_close(white, expected))
+    };
+    profile.color_space == DataColorSpace::Rgb
+        && colorants
+            .into_iter()
+            .all(|(found, expected)| is_close(found, expected))
+        && profile.media_white_point.is_some_and(is_srgb_media_white)
+        && [&profile.red_trc, &profile.green_trc, &profile.blue_trc]
+            .into_iter()
+            .all(|curve| follows_curve_of(curve.as_ref(), srgb.red_trc.as_ref()))
+}
+
+fn is_close(found: Xyzd, expected: Xyzd) -> bool {
+    [
+        found.x - expected.x,
+        found.y - expected.y,
+        found.z - expected.z,
+    ]
+    .iter()
+    .all(|difference| difference.abs() <= SRGB_COLORANT_TOLERANCE)
+}
+
+fn follows_curve_of(found: Option<&ToneReprCurve>, expected: Option<&ToneReprCurve>) -> bool {
+    let evaluator = |curve: Option<&ToneReprCurve>| curve?.make_linear_evaluator().ok();
+    let (Some(found), Some(expected)) = (evaluator(found), evaluator(expected)) else {
+        return false;
+    };
+    (0..SRGB_CURVE_SAMPLES).all(|step| {
+        let encoded = f32::from(step) / f32::from(SRGB_CURVE_SAMPLES - 1);
+        let difference = found.evaluate_value(encoded) - expected.evaluate_value(encoded);
+        difference.abs() <= SRGB_CURVE_TOLERANCE
+    })
+}
+
 fn build_transform_to_srgb(profile: &[u8]) -> SharedTransform {
-    if icc_profile_is_srgb(profile) {
-        return None;
-    }
-    let source = ColorProfile::new_from_slice(profile).ok()?;
-    if source.color_space != DataColorSpace::Rgb {
+    let source = parsed_profile(profile)?;
+    if source.color_space != DataColorSpace::Rgb || is_srgb(&source) {
         return None;
     }
     let options = TransformOptions {
@@ -180,6 +239,7 @@ fn convert_in_place(transform: &Arc<Transform8BitExecutor>, rgba: &mut [u8]) {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use moxcms::curve_from_gamma;
     use photorig_meta::{
         ExifByteOrder, ExifColorSpace, ExifFacts, encode_exif_tiff, srgb_compatible_profile,
     };
@@ -343,6 +403,118 @@ pub(crate) mod tests {
 
         assert!(!DisplayColors::of(&photo).changes_pixels());
         assert_close_to(&shown(&photo), STORED);
+    }
+
+    fn encoded(change: impl FnOnce(&mut ColorProfile)) -> Vec<u8> {
+        let mut profile = ColorProfile::new_srgb();
+        profile.cicp = None;
+        change(&mut profile);
+        profile.encode().unwrap()
+    }
+
+    fn with_curve(curve: ToneReprCurve) -> Vec<u8> {
+        encoded(|profile| {
+            profile.red_trc = Some(curve.clone());
+            profile.green_trc = Some(curve.clone());
+            profile.blue_trc = Some(curve);
+        })
+    }
+
+    fn sampled_srgb_curve(entries: u32) -> ToneReprCurve {
+        let curve = ColorProfile::new_srgb().red_trc.unwrap();
+        let srgb = curve.make_linear_evaluator().unwrap();
+        let sample = |step| srgb.evaluate_value(step as f32 / (entries - 1) as f32);
+        ToneReprCurve::Lut(
+            (0..entries)
+                .map(|step| (sample(step) * 65535.0).round() as u16)
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn accepts_the_srgb_profile_the_app_generates() {
+        assert!(icc_profile_is_srgb(&srgb_compatible_profile()));
+    }
+
+    #[test]
+    fn accepts_an_srgb_profile_whose_media_white_is_d50() {
+        let profile =
+            encoded(|profile| profile.media_white_point = Some(WHITE_POINT_D50.to_xyzd()));
+
+        assert!(icc_profile_is_srgb(&profile));
+    }
+
+    #[test]
+    fn accepts_sampled_srgb_curves_up_to_one_entry_per_16_bit_value() {
+        for entries in [1024, 1 << 16] {
+            let profile = with_curve(sampled_srgb_curve(entries));
+
+            assert!(icc_profile_is_srgb(&profile), "{entries} entries");
+        }
+    }
+
+    #[test]
+    fn refuses_other_colorants_whatever_the_profile_is_called() {
+        let profile = encoded(|profile| {
+            let adobe = ColorProfile::new_adobe_rgb();
+            profile.green_colorant = adobe.green_colorant;
+        });
+
+        assert!(!icc_profile_is_srgb(&profile));
+    }
+
+    #[test]
+    fn refuses_a_plain_gamma_curve() {
+        assert!(!icc_profile_is_srgb(&with_curve(curve_from_gamma(2.2))));
+    }
+
+    #[test]
+    fn refuses_some_other_media_white() {
+        let profile = encoded(|profile| {
+            profile.media_white_point = Some(Xyzd::new(1.05, 1.0, 1.089));
+        });
+
+        assert!(!icc_profile_is_srgb(&profile));
+    }
+
+    #[test]
+    fn refuses_bytes_that_are_not_a_readable_rgb_matrix_profile() {
+        let srgb = srgb_compatible_profile();
+        let mut grey = srgb.clone();
+        grey[16..20].copy_from_slice(b"GRAY");
+        let mut endless_tag_table = srgb.clone();
+        endless_tag_table[128..132].copy_from_slice(&u32::MAX.to_be_bytes());
+        let mut without_red_colorant = srgb.clone();
+        let red_colorant = srgb.windows(4).position(|name| name == b"rXYZ").unwrap();
+        without_red_colorant[red_colorant..red_colorant + 4].copy_from_slice(b"none");
+
+        for bytes in [
+            &grey,
+            &endless_tag_table,
+            &without_red_colorant,
+            &srgb[..srgb.len() / 2],
+            b"not a profile",
+            &[],
+        ] {
+            assert!(!icc_profile_is_srgb(bytes), "{} bytes", bytes.len());
+        }
+    }
+
+    #[test]
+    fn the_generated_adobe_rgb_profile_reads_as_published() {
+        let profile = parsed_profile(&adobe_rgb_1998_compatible_profile()).unwrap();
+        let published = ColorProfile::new_adobe_rgb();
+
+        assert!(is_close(profile.red_colorant, published.red_colorant));
+        assert!(is_close(profile.green_colorant, published.green_colorant));
+        assert!(is_close(profile.blue_colorant, published.blue_colorant));
+        assert!(is_close(
+            profile.media_white_point.unwrap(),
+            Xyzd::new(0.9505, 1.0, 1.0890)
+        ));
+        for curve in [profile.red_trc, profile.green_trc, profile.blue_trc] {
+            assert_eq!(curve, Some(ToneReprCurve::Lut(vec![563])));
+        }
     }
 
     #[test]
