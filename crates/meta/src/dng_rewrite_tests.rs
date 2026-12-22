@@ -302,6 +302,19 @@ fn refuses_what_it_cannot_change_safely_and_leaves_the_file_alone() {
 }
 
 #[test]
+fn refuses_a_packet_whose_length_its_entry_type_cannot_count() {
+    let eight_byte_values = 5;
+    let original = tiff_holding(
+        Endian::Little,
+        &[(XMP_TAG, eight_byte_values, b"<a/>    ".to_vec())],
+    );
+
+    let refused = rewritten_dng(&original, |_| Ok(turned_and_relabelled()));
+
+    assert!(matches!(refused, Err(MetaError::DngDirectoryDamaged)));
+}
+
+#[test]
 fn refuses_a_read_only_file() {
     let original = a_dng(Endian::Little);
     let (_folder, path) = dng_beside(&original, None);

@@ -292,6 +292,9 @@ fn point_entry_at(
     let entry = &mut entries[position];
     let type_code = [entry[ENTRY_TYPE_POSITION], entry[ENTRY_TYPE_POSITION + 1]];
     let bytes_each = type_bytes(byte_order.u16_from(type_code)).unwrap_or(1);
+    if !(length as u64).is_multiple_of(bytes_each) {
+        return Err(MetaError::DngDirectoryDamaged);
+    }
     let count = u32::try_from(length as u64 / bytes_each).map_err(|_| MetaError::DngTooLarge)?;
     let offset = u32::try_from(offset).map_err(|_| MetaError::DngTooLarge)?;
     entry[ENTRY_VALUE_COUNT_POSITION..ENTRY_VALUE_POSITION]
