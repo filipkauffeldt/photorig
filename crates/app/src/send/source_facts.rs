@@ -5,14 +5,14 @@ use std::path::Path;
 
 use chrono::NaiveDateTime;
 use photorig_meta::{
-    ExifByteOrder, ExifColorSpace, ExifFacts, encode_exif_tiff, icc_profile_is_srgb,
-    read_jpeg_segments, sidecar_capture_time,
+    ExifByteOrder, ExifColorSpace, ExifFacts, encode_exif_tiff, read_jpeg_segments,
+    sidecar_capture_time,
 };
 use photorig_preview::{CameraColorSpace, Preview, PreviewFormat, RawFile, RawInfo};
 
 use super::error::SendError;
 use crate::build_info::VERSION;
-use crate::display_color::source_profile;
+use crate::display_color::{icc_profile_is_srgb, source_profile};
 use crate::facts::is_jpeg;
 
 #[derive(Debug, Clone, Default, PartialEq)]
