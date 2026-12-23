@@ -51,21 +51,37 @@ pub(crate) enum Change {
     SidebarLayout(SidebarLayout),
 }
 
-// The lists as last read or written, to tell what has changed since.
 #[derive(Default)]
-pub(super) struct KnownLists {
+pub(super) struct ListsAsLastSaved {
     folder_history: FolderHistoryRows,
     templates: TemplateRows,
 }
 
+impl Change {
+    pub(super) fn on_top_of(self, older: Change) -> Change {
+        match (older, self) {
+            (Change::FolderViews(mut views), Change::FolderViews(newer)) => {
+                views.retain(|kept| {
+                    let is_replaced =
+                        |view: &SavedFolderView| view.viewed_folders() == kept.viewed_folders();
+                    !newer.iter().any(is_replaced)
+                });
+                views.extend(newer);
+                Change::FolderViews(views)
+            }
+            (_, newer) => newer,
+        }
+    }
+}
+
 pub(super) struct Records {
     database: StateDatabase,
-    known: KnownLists,
+    known: ListsAsLastSaved,
 }
 
 impl Records {
     pub(super) fn load(database: StateDatabase) -> Result<(Self, SavedState), StateError> {
-        let known = KnownLists {
+        let known = ListsAsLastSaved {
             folder_history: database.folder_history()?,
             templates: database.templates()?,
         };
@@ -94,7 +110,7 @@ impl Records {
     }
 }
 
-impl KnownLists {
+impl ListsAsLastSaved {
     fn note(&mut self, change: &Change) -> Result<(), toml::ser::Error> {
         match change {
             Change::FolderHistory(history) => self.folder_history = folder_history_rows(history)?,
@@ -108,7 +124,7 @@ impl KnownLists {
 pub(super) fn write(
     writing: &Writing<'_>,
     change: &Change,
-    known: &KnownLists,
+    known: &ListsAsLastSaved,
 ) -> Result<(), SaveError> {
     match change {
         Change::FolderHistory(history) => {

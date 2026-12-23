@@ -1,3 +1,4 @@
+use std::mem::discriminant;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::JoinHandle;
 
@@ -9,10 +10,9 @@ use crate::inbox::{Inbox, Post};
 
 enum Work {
     Save(Change),
-    Answer(Sender<()>),
+    RetryThenAnswer(Sender<()>),
 }
 
-// The default has no database behind it and saves nothing.
 #[derive(Default)]
 pub(crate) struct StateWriter {
     work: Option<Sender<Work>>,
@@ -51,8 +51,7 @@ impl StateWriter {
 
     pub(crate) fn wait_until_written(&self) {
         let (answer, answered) = mpsc::channel();
-        self.send(Work::Answer(answer));
-        // Fails at once when there is no writer to answer.
+        self.send(Work::RetryThenAnswer(answer));
         answered.recv().ok();
     }
 
@@ -85,33 +84,66 @@ fn save_what_arrives(
     mut save: impl FnMut(&Change) -> Result<(), SaveError>,
     report: &Post<SaveError>,
 ) {
-    let mut has_reported_a_failure = false;
+    let mut unsaved = Unsaved::default();
     for work in received {
         match work {
             Work::Save(change) => {
-                let saved =
-                    contain_a_panic(|| save(&change)).unwrap_or(Err(SaveError::WriterStopped));
-                match saved {
-                    Ok(()) => has_reported_a_failure = false,
-                    Err(failure) => {
-                        eprintln!("saved state: {failure}");
-                        if !has_reported_a_failure {
-                            report.send(failure);
-                        }
-                        has_reported_a_failure = true;
-                    }
-                }
+                unsaved.add(change);
+                unsaved.save_until_one_fails(&mut save, report);
             }
-            Work::Answer(answer) => {
+            Work::RetryThenAnswer(answer) => {
+                unsaved.save_until_one_fails(&mut save, report);
                 answer.send(()).ok();
             }
         }
     }
 }
 
+#[derive(Default)]
+struct Unsaved {
+    oldest_first: Vec<Change>,
+    has_reported_a_failure: bool,
+}
+
+impl Unsaved {
+    fn add(&mut self, change: Change) {
+        let older_of_its_kind = (self.oldest_first.iter())
+            .position(|unsaved| discriminant(unsaved) == discriminant(&change));
+        let change = match older_of_its_kind {
+            Some(position) => change.on_top_of(self.oldest_first.remove(position)),
+            None => change,
+        };
+        self.oldest_first.push(change);
+    }
+
+    fn save_until_one_fails(
+        &mut self,
+        save: &mut impl FnMut(&Change) -> Result<(), SaveError>,
+        report: &Post<SaveError>,
+    ) {
+        while let Some(change) = self.oldest_first.first() {
+            let saved = contain_a_panic(|| save(change)).unwrap_or(Err(SaveError::WriterStopped));
+            if let Err(failure) = saved {
+                eprintln!("saved state: {failure}");
+                if !self.has_reported_a_failure {
+                    report.send(failure);
+                }
+                self.has_reported_a_failure = true;
+                return;
+            }
+            self.has_reported_a_failure = false;
+            self.oldest_first.remove(0);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
+    use crate::saved_folder_view::SavedFolderView;
+    use crate::saved_state::saved_in;
 
     #[test]
     fn a_failing_save_is_reported_once_until_a_save_succeeds() {
@@ -128,5 +160,32 @@ mod tests {
         writer.wait_until_written();
 
         assert_eq!(writer.take_failures().len(), 2);
+    }
+
+    #[test]
+    fn a_change_that_failed_to_save_is_saved_along_with_the_next() {
+        let folder = tempfile::tempdir().unwrap();
+        let database = folder.path().join("state.sqlite");
+        let opened = photorig_state::open_or_start_over(&database).unwrap();
+        let (mut records, _) = Records::load(opened.database).unwrap();
+        let mut is_first = true;
+        let writer =
+            StateWriter::start_saving_with(move |change| match std::mem::take(&mut is_first) {
+                true => Err(SaveError::WriterStopped),
+                false => records.save(change),
+            })
+            .unwrap();
+        let view_of = |path: &str| -> SavedFolderView {
+            toml::from_str(&format!("path = {path:?}")).unwrap()
+        };
+
+        writer.save(Change::FolderViews(vec![view_of("/first")]));
+        writer.save(Change::FolderViews(vec![view_of("/second")]));
+        writer.wait_until_written();
+
+        let saved: Vec<PathBuf> = (saved_in(&database).folder_views_oldest_first.into_iter())
+            .map(|view| view.path)
+            .collect();
+        assert_eq!(saved, ["/first", "/second"].map(PathBuf::from));
     }
 }

@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use photorig_state::{StateDatabase, Writing};
 use serde::Deserialize;
 
-use super::records::{Change, KnownLists, SaveError, write};
+use super::records::{Change, ListsAsLastSaved, SaveError, write};
 use crate::config_files;
 use crate::folder_history::FolderHistory;
 use crate::folder_identity::{FolderSet, ViewedFolders};
@@ -212,7 +212,7 @@ fn import_source(
         return Ok(None);
     };
     for change in &found.changes {
-        write(writing, change, &KnownLists::default())?;
+        write(writing, change, &ListsAsLastSaved::default())?;
     }
     writing.record_import(source.recorded_name())?;
     Ok(found.file_to_delete)
