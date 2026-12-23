@@ -152,7 +152,7 @@ fn zooming_in_on_a_video_asks_for_no_full_picture_and_keeps_its_large_one() {
     let video = index_of(&app, "clip.MOV");
     app.click(&format!("c{video}"));
     app.type_text("e");
-    app.settle();
+    app.wait_for_the_shown_picture();
 
     for action in [Action::ZoomActualSize, Action::ZoomIn] {
         app.runtime.update(move |state, _| {
