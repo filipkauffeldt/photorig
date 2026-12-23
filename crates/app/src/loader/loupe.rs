@@ -5,6 +5,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use photorig_preview::RgbaImage;
 use rune::Pixels;
 
+use super::forgettings::{Asked, Forgettings};
 use super::peaking::{MarksJob, MarksPriority, MarksWanted, PeakingMarks};
 use super::{LoaderEvent, Shared, lock};
 use crate::contained_panic::contain_a_panic;
@@ -81,7 +82,7 @@ struct DecodedFull {
 
 #[derive(Default)]
 struct Pending {
-    in_priority_order: Vec<LoupeRequest>,
+    in_priority_order: Vec<(Asked, LoupeRequest)>,
     latest_wanted: HashMap<usize, LoupeResolution>,
     decoded_full: HashMap<usize, DecodedFull>,
     marks: MarksWanted,
@@ -105,7 +106,7 @@ impl Pending {
     }
 
     fn next_marks_job(&self) -> Option<MarksJob> {
-        let waiting = self.in_priority_order.iter().map(|request| request.index);
+        let waiting = self.in_priority_order.iter().map(|(asked, _)| asked.index);
         self.marks
             .next_job(self.being_decoded.iter().copied().chain(waiting))
     }
@@ -126,17 +127,20 @@ pub(super) struct Queue {
 }
 
 impl Queue {
-    pub(super) fn replace(&self, requests: &[LoupeRequest]) {
+    pub(super) fn replace(&self, requests: &[LoupeRequest], forgettings: &Forgettings) {
+        let asked_now: Vec<(Asked, LoupeRequest)> = requests
+            .iter()
+            .map(|request| (forgettings.asked_now(request.index), request.clone()))
+            .collect();
         let mut pending = lock(&self.pending);
         let not_started: HashSet<usize> = pending
             .in_priority_order
             .iter()
-            .map(|request| request.index)
+            .map(|(asked, _)| asked.index)
             .collect();
-        pending.in_priority_order = requests
-            .iter()
-            .filter(|request| request.is_new || not_started.contains(&request.index))
-            .cloned()
+        pending.in_priority_order = asked_now
+            .into_iter()
+            .filter(|(_, request)| request.is_new || not_started.contains(&request.index))
             .collect();
         let evicted = pending.want(requests);
         drop(pending);
@@ -177,16 +181,16 @@ impl Queue {
         lock(&self.compare_decoding)
     }
 
-    fn take_first(&self) -> Option<LoupeRequest> {
+    fn take_first(&self) -> Option<(Asked, LoupeRequest)> {
         let mut pending = lock(&self.pending);
         loop {
             if pending.closed {
                 return None;
             }
             if !pending.in_priority_order.is_empty() {
-                let request = pending.in_priority_order.remove(0);
+                let (asked, request) = pending.in_priority_order.remove(0);
                 pending.being_decoded.push(request.index);
-                return Some(request);
+                return Some((asked, request));
             }
             pending = self
                 .ready
@@ -257,15 +261,15 @@ impl Queue {
 }
 
 pub(super) fn work(shared: &Shared) {
-    while let Some(request) = shared.loupe.take_first() {
-        if let Err(stopped) = contain_a_panic(|| decode_into(shared, &request)) {
-            shared.report_a_stopped_decode(request.index, stopped);
+    while let Some((asked, request)) = shared.loupe.take_first() {
+        if let Err(stopped) = contain_a_panic(|| decode_into(shared, asked, &request)) {
+            shared.report_a_stopped_decode(asked, stopped);
         }
         shared.loupe.finish_decoding(request.index);
     }
 }
 
-pub(super) fn decode_into(shared: &Shared, request: &LoupeRequest) {
+pub(super) fn decode_into(shared: &Shared, asked: Asked, request: &LoupeRequest) {
     let index = request.index;
     let Some(item) = (shared.item(index)).filter(|item| !item.has_no_full_picture()) else {
         return;
@@ -274,36 +278,37 @@ pub(super) fn decode_into(shared: &Shared, request: &LoupeRequest) {
         LoupeResolution::Screen => {
             let _one_compare_decode_at_a_time = lock(&shared.loupe.compare_decoding);
             let outcome = show_screen_size(&item, &request.textures).map(|()| Shown::Preview);
-            publish_outcome(shared, index, outcome);
+            publish_outcome(shared, asked, outcome);
         }
         LoupeResolution::Stage => {
             let outcome = show_stage_size(shared, request, &item).map(|()| Shown::Preview);
-            publish_outcome(shared, index, outcome);
+            publish_outcome(shared, asked, outcome);
         }
         LoupeResolution::Detail(region) => {
             let _one_compare_decode_at_a_time = lock(&shared.loupe.compare_decoding);
             if shared.loupe.a_newer_request_replaced(request) {
                 return;
             }
-            let outcome = show_detail(shared, index, &item, &request.textures, &region);
-            publish_outcome(shared, index, outcome);
+            let outcome = show_detail(shared, asked, &item, &request.textures, &region);
+            publish_outcome(shared, asked, outcome);
         }
     }
 }
 
-fn publish_outcome(shared: &Shared, index: usize, outcome: Result<Shown, AppError>) {
+fn publish_outcome(shared: &Shared, asked: Asked, outcome: Result<Shown, AppError>) {
+    let index = asked.index;
     match outcome {
-        Ok(Shown::Detail { full_size, bounds }) => shared.publish(LoaderEvent::DetailDecoded {
-            index,
-            full_size,
-            bounds,
-        }),
+        Ok(Shown::Detail { full_size, bounds }) => shared.publish_unless_forgotten(
+            asked,
+            LoaderEvent::DetailDecoded {
+                index,
+                full_size,
+                bounds,
+            },
+        ),
         Ok(Shown::Preview) => shared.publish(LoaderEvent::PictureShapeChanged),
-        Err(error) if error.is_hevc_picture() => shared.mark_hevc_picture(index),
-        Err(error) => shared.publish(LoaderEvent::Failed {
-            index,
-            reason: describe(&error),
-        }),
+        Err(error) if error.is_hevc_picture() => shared.mark_hevc_picture(asked),
+        Err(error) => shared.report_failure(asked, describe(&error)),
     }
 }
 
@@ -367,12 +372,12 @@ fn show_screen_size(item: &Item, textures: &LoupeTextures) -> Result<(), AppErro
 
 fn show_detail(
     shared: &Shared,
-    index: usize,
+    asked: Asked,
     item: &Item,
     textures: &LoupeTextures,
     region: &Region,
 ) -> Result<Shown, AppError> {
-    let decoded = decoded_full_picture(shared, index, item)?;
+    let decoded = decoded_full_picture(shared, asked, item)?;
     if !textures.holds_the_screen_picture() {
         let screen = decode::scaled_copy(&decoded.picture, SCREEN_EDGE)?;
         textures.show_screen(&decoded.colors, screen);
@@ -387,10 +392,10 @@ fn show_detail(
 
 fn decoded_full_picture(
     shared: &Shared,
-    index: usize,
+    asked: Asked,
     item: &Item,
 ) -> Result<DecodedFull, AppError> {
-    if let Some(decoded) = shared.loupe.decoded_full_of(index, item) {
+    if let Some(decoded) = shared.loupe.decoded_full_of(asked.index, item) {
         return Ok(decoded);
     }
     let decoded = DecodedFull {
@@ -398,17 +403,20 @@ fn decoded_full_picture(
         picture: Arc::new(item.full()?),
         colors: DisplayColors::of(item),
     };
-    keep_while_zoomed_in(shared, index, &decoded);
+    keep_while_zoomed_in(shared, asked, &decoded);
     Ok(decoded)
 }
 
-fn keep_while_zoomed_in(shared: &Shared, index: usize, decoded: &DecodedFull) {
-    let mut pending = lock(&shared.loupe.pending);
-    let has_room = pending.decoded_full.len() < MOST_CACHED_FULL_PICTURES;
-    let still_the_photo_at_index = shared.item(index).as_ref() == Some(&decoded.item);
-    if pending.wants_detail_of(index) && has_room && still_the_photo_at_index {
-        pending.decoded_full.insert(index, decoded.clone());
-    }
+fn keep_while_zoomed_in(shared: &Shared, asked: Asked, decoded: &DecodedFull) {
+    let index = asked.index;
+    shared.forgettings.unless_forgotten_since(asked, || {
+        let mut pending = lock(&shared.loupe.pending);
+        let has_room = pending.decoded_full.len() < MOST_CACHED_FULL_PICTURES;
+        let still_the_photo_at_index = shared.item(index).as_ref() == Some(&decoded.item);
+        if pending.wants_detail_of(index) && has_room && still_the_photo_at_index {
+            pending.decoded_full.insert(index, decoded.clone());
+        }
+    });
 }
 
 #[cfg(test)]
@@ -488,7 +496,7 @@ mod tests {
         let queue = Queue::default();
         let (shown, shown_textures) = want_marked(0, MarksPriority::UnderCursor);
         let (prefetched, _) = want_marked(1, MarksPriority::Prefetched);
-        queue.replace(&[shown.clone(), prefetched]);
+        queue.replace(&[shown.clone(), prefetched], &Forgettings::default());
         assert!(queue.next_marks_job().is_none());
         queue.take_first().unwrap();
         give_a_screen_picture(&shown_textures);
@@ -503,13 +511,14 @@ mod tests {
     fn marks_of_a_photo_that_was_left_are_not_kept() {
         let queue = Queue::default();
         let (left, textures) = want_marked(0, MarksPriority::UnderCursor);
-        queue.replace(std::slice::from_ref(&left));
+        queue.replace(std::slice::from_ref(&left), &Forgettings::default());
         queue.take_first().unwrap();
         give_a_screen_picture(&textures);
         queue.finish_decoding(0);
         let job = queue.next_marks_job().unwrap();
 
-        queue.replace(&[want_marked(1, MarksPriority::UnderCursor).0]);
+        let next = want_marked(1, MarksPriority::UnderCursor).0;
+        queue.replace(&[next], &Forgettings::default());
 
         assert!(!queue.while_still_wanted(&job, || panic!("kept")));
     }
@@ -633,9 +642,10 @@ mod tests {
             is_new: true,
             marks: None,
         };
-        loader.shared.loupe.replace(&[detail_of(0.5)]);
+        let forgettings = &loader.shared.forgettings;
+        loader.shared.loupe.replace(&[detail_of(0.5)], forgettings);
 
-        decode_into(&loader.shared, &detail_of(0.0));
+        decode_into(&loader.shared, forgettings.asked_now(0), &detail_of(0.0));
 
         assert_eq!(textures.full.size(), (0, 0));
         assert!(!loader.take_events().iter().any(finishes_a_loupe_decode));
@@ -973,7 +983,8 @@ mod tests {
         loader.shared.loupe.note_wanted(&[stage_request]);
 
         let textures = LoupeTextures::default();
-        show_detail(&loader.shared, 0, &photo, &textures, &half_at(0.0)).unwrap();
+        let asked = loader.shared.forgettings.asked_now(0);
+        show_detail(&loader.shared, asked, &photo, &textures, &half_at(0.0)).unwrap();
 
         assert_eq!(cached_pictures(&loader), 0);
     }
@@ -998,5 +1009,28 @@ mod tests {
         let panned = zoom_into(&loader, 0, whole_picture);
 
         assert_shows_adobe_rgb_in_srgb(&panned.full);
+    }
+
+    #[test]
+    fn a_zoom_asked_for_before_the_photo_was_forgotten_keeps_no_picture_for_the_next_one() {
+        let folder = tempfile::tempdir().unwrap();
+        let photo = wide_jpeg_in(folder.path(), 3200, 200);
+        let loader = Loader::new(vec![photo.clone()].into(), false);
+        let zoomed_decodes = loader.hold_compare_and_zoom_decodes();
+        let asked_before = zoom_into(&loader, 0, half_at(0.0));
+        wait_until("a worker to take the detail", || {
+            loader.loupe_requests_not_started() == 0
+        });
+
+        loader.forget(0);
+        drop(zoomed_decodes);
+        wait_until("the crop asked for before", || {
+            asked_before.full.size().0 > 0
+        });
+        repaint(&photo, LIGHT_GREY);
+        let asked_after = zoom_into(&loader, 0, half_at(0.0));
+
+        wait_until("the crop asked for after", || asked_after.full.size().0 > 0);
+        assert!(first_grey(&asked_after).abs_diff(LIGHT_GREY) <= 3);
     }
 }

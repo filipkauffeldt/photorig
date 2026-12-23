@@ -85,6 +85,7 @@ impl Photos {
         self.index_every_path();
         self.forget_all_shooting_info();
         self.facts_awaited = facts_awaited;
+        self.reread_since_listed.clear();
     }
 
     fn orientations_by_path(&self) -> HashMap<PathBuf, Orientation> {

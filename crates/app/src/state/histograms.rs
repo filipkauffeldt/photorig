@@ -162,18 +162,68 @@ fn fineness_of(request: &HistogramRequest) -> Fineness {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use photorig_core::Action;
+    use photorig_preview::RgbaImage;
     use rune::Tx;
 
     use super::*;
+    use crate::library::Item;
     use crate::loader::SCREEN_EDGE;
     use crate::loader::tests::wait_until;
+    use crate::state::reading_without_blocking_tests::state_over;
     use crate::state::tests::five_column_state;
 
     fn grey_histogram(pixel_count: usize, level: u8) -> Box<Histogram> {
         Box::new(Histogram::of_rgba_luminance(
             &[level, level, level, 255].repeat(pixel_count),
         ))
+    }
+
+    #[test]
+    fn a_histogram_still_on_its_way_when_its_file_changed_is_not_kept() {
+        let folder = tempfile::tempdir().unwrap();
+        write_grey_jpeg(&folder.path().join("a.jpg"), (640, 480), 40);
+        let mut state = state_over(folder.path(), true);
+        state.apply(Action::OpenLoupe, &mut Tx::default());
+        state.want_histogram_of_cursor();
+
+        write_grey_jpeg(&folder.path().join("a.jpg"), (64, 48), 220);
+        refresh_and_wait(&mut state);
+        state.apply_loader_events(&mut Tx::default());
+        state.want_histogram_of_cursor();
+        state.apply_loader_events(&mut Tx::default());
+
+        let photo = state.current_photo().unwrap();
+        let shown = state.histograms.of_photo(photo).unwrap();
+        assert_eq!(*shown, histogram_of_file(&folder.path().join("a.jpg")));
+    }
+
+    fn write_grey_jpeg(path: &Path, (width, height): (u32, u32), grey: u8) {
+        let picture = RgbaImage {
+            width,
+            height,
+            pixels: [grey, grey, grey, 255].repeat((width * height) as usize),
+        };
+        std::fs::write(path, photorig_preview::encode_jpeg(&picture, 90).unwrap()).unwrap();
+    }
+
+    fn histogram_of_file(path: &Path) -> Histogram {
+        let photo = Item::File {
+            path: path.to_owned(),
+            companion: None,
+            voice_memo: None,
+        };
+        Histogram::of_luminance(&photo.thumbnail(SCREEN_EDGE).unwrap())
+    }
+
+    fn refresh_and_wait(state: &mut State) {
+        state.rescan_in_background();
+        wait_until("the refresh", || {
+            state.apply_refresh_messages(&mut Tx::default());
+            !state.refresh.is_running()
+        });
     }
 
     #[test]

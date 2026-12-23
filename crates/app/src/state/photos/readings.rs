@@ -36,6 +36,9 @@ impl Photos {
     pub(in crate::state) fn record_capture_facts(&mut self, facts: Vec<ReadFacts>) {
         self.facts_awaited = self.facts_awaited.saturating_sub(facts.len());
         for read in facts {
+            if self.reread_since_listed.contains(&read.index) {
+                continue;
+            }
             if let Some(record) = self.records.get_mut(read.index) {
                 read.facts.apply_to(record);
                 record.file_size = read.file_size;

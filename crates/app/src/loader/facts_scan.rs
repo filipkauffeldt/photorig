@@ -25,12 +25,13 @@ fn read_and_report(shared: &Shared) {
         let Some(Item::File { path, .. }) = items_when_opened.get(index) else {
             continue;
         };
+        let asked = shared.forgettings.asked_now(index);
         let facts = contain_a_panic(|| {
             shared.facts_gate.wait_while_held();
             read_capture_facts(path)
         })
         .unwrap_or_else(|_| {
-            shared.show_as_unreadable(index);
+            shared.show_as_unreadable(asked);
             CaptureFacts::default()
         });
         unreported.push(ReadFacts {
