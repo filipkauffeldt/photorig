@@ -75,7 +75,11 @@ impl State {
             .path
             .parent()
             .is_some_and(|folder| folder != destination);
-        self.browsing.awaits_arrivals_at_the_top() && shows_destination && received_below_it
+        // A folder still being listed is one the person chose after the destination.
+        !self.folder_listing.is_listing()
+            && self.browsing.awaits_arrivals_at_the_top()
+            && shows_destination
+            && received_below_it
     }
 
     fn follow_into_the_receiving_folder(
