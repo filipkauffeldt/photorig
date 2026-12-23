@@ -41,6 +41,8 @@ pub(crate) fn build(options: &Options) -> Result<App<State>, AppError> {
         .init(move || initial_state(&options, &items))
         .on_placement(note_full_screen)
         .on_key_capture(dispatch_key)
+        .on_field_menu(view::field_menu::show_field_menu)
+        .on_popup_menu(view::field_menu::show_popup_menu)
         .modifier_keys()
         .on_close_request(ask_before_closing)
         .on_quit_request_with_reason(ask_before_quitting)

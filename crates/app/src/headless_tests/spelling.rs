@@ -7,7 +7,7 @@ use crate::state::SettingsTab;
 const CAPTION: &str = "goal {seqn} =ab= [player] wrnog";
 const HOT_CODES: &str = "//##\tplayer\nbackup\tSam Spare\nln\tLinus Nordqvist\n";
 
-fn marks_every_word(text: &str) -> Vec<(usize, usize)> {
+pub(super) fn marks_every_word(text: &str) -> Vec<(usize, usize)> {
     text.split(|character: char| !character.is_alphabetic())
         .filter(|word| word.len() > 1)
         .map(|word| {
@@ -35,7 +35,7 @@ fn restart_synthetic(mut app: Harness) -> Harness {
     synthetic_with_config(2, config)
 }
 
-fn type_into(app: &mut Harness, key: &str, typed: &str) {
+pub(super) fn type_into(app: &mut Harness, key: &str, typed: &str) {
     app.click(key);
     app.type_text(typed);
 }
@@ -174,9 +174,10 @@ fn added_words_and_chosen_languages_are_kept_and_given_to_the_checker_again() {
     let _checker = rune::spell::with_test_misspelled(marks_every_word);
     let mut app = synthetic(2);
     type_into(&mut app, "field-description", "wrnog");
+    app.runtime.set_in_window_popup_menus(true);
     open_menu_at(&mut app, Field::Description, "wrnog");
     app.press(Key::ContextMenu);
-    app.runtime.resolve_popup(Some("add-word:wrnog")).unwrap();
+    app.click("field-menu-item-add-word:wrnog");
     app.runtime
         .update(|state, _| state.keep_spelling_languages(vec!["sv-SE".into()]));
     let learned_before = rune::spell::thread_learn_count();

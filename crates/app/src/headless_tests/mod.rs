@@ -18,6 +18,7 @@ mod drag_out;
 mod durable_uploads;
 mod empty_library;
 mod failed_saves;
+mod field_menu;
 mod filmstrip;
 mod filmstrip_scrollbar;
 mod filmstrip_scrolling;

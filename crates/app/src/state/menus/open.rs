@@ -1,4 +1,4 @@
-use rune::PointerPress;
+use rune::{PointerPress, PopupMenuRequest};
 
 use super::{FolderMenu, FolderMenuTarget, Menus, OpenMenu};
 
@@ -74,11 +74,32 @@ impl Menus {
         }
     }
 
+    pub(crate) fn open_field_menu(&mut self, request: PopupMenuRequest) {
+        self.open = Some(OpenMenu::Field(Box::new(request)));
+    }
+
+    // why: Rune dismisses its own menus, as when the window loses focus, without telling the app.
+    pub(crate) fn field_menu(&self) -> Option<&PopupMenuRequest> {
+        match &self.open {
+            Some(OpenMenu::Field(request)) if request.is_open() => Some(request),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn close_field_menu(&mut self) {
+        if matches!(self.open, Some(OpenMenu::Field(_))) {
+            self.open = None;
+        }
+    }
+
     pub(in crate::state) fn close_all(&mut self) {
         self.open = None;
     }
 
     pub(in crate::state) fn has_an_open_menu(&self) -> bool {
-        self.open.is_some()
+        match &self.open {
+            Some(OpenMenu::Field(_)) => self.field_menu().is_some(),
+            other => other.is_some(),
+        }
     }
 }

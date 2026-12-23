@@ -520,7 +520,9 @@ impl State {
     }
 
     pub(crate) fn leave_template_field(&mut self, field: Field) {
-        if field.takes_a_list()
+        // why: the drawn field menu takes the focus, which a native menu leaves in the field.
+        if self.menus.field_menu().is_none()
+            && field.takes_a_list()
             && let Some(draft) = self.template_draft_mut()
         {
             draft.row_mut(field).add_typed_items();
