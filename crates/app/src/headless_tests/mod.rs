@@ -84,6 +84,7 @@ mod updates;
 mod upload;
 mod upload_marks;
 mod upload_spinner;
+mod uploads_follow;
 mod videos;
 mod views;
 mod zoom;
