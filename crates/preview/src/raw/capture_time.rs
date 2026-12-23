@@ -1,13 +1,20 @@
 use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
 
+use super::maker_note::VendorNote;
 use super::{Directories, tag};
 use crate::Result;
-use crate::tiff::{Ifd, Source, Tiff};
+use crate::tiff::{Ifd, Source, Tiff, none_if_damaged};
 
 const NANOSECOND_DIGITS: usize = 9;
 // CIPA DC-008: OffsetTimeOriginal is "±HH:MM".
 const UTC_OFFSET_SIGN_BYTES: usize = 1;
 const UTC_OFFSET_FIELD_DIGITS: usize = 2;
+// https://exiftool.org/TagNames/Canon.html#TimeInfo: the block's size in bytes, then the zone in
+// minutes from UTC with daylight saving already in it, its city (0 for none) and the daylight
+// saving, four bytes each.
+const CANON_TIME_INFO_BYTES: u32 = 16;
+const CANON_NO_TIME_ZONE_CITY: u32 = 0;
+const WIDEST_UTC_OFFSET_MINUTES: u32 = 14 * 60;
 
 pub(super) fn read_capture_time(
     source: &mut impl Source,
@@ -49,6 +56,13 @@ pub(super) fn read_capture_offset(
     source: &mut impl Source,
     directories: &Directories,
 ) -> Result<Option<String>> {
+    match read_exif_offset(source, directories)? {
+        Some(offset) => Ok(Some(offset)),
+        None => read_canon_offset(source, directories),
+    }
+}
+
+fn read_exif_offset(source: &mut impl Source, directories: &Directories) -> Result<Option<String>> {
     let Some(exif) = &directories.exif else {
         return Ok(None);
     };
@@ -56,6 +70,35 @@ pub(super) fn read_capture_offset(
         .tiff
         .read_text(source, &exif.ifd, tag::OFFSET_TIME_ORIGINAL)?;
     Ok(offset.filter(|offset| is_utc_offset(offset)))
+}
+
+// Canon DSLRs write no OffsetTimeOriginal; the zone the camera was set to is in its maker note.
+fn read_canon_offset(
+    source: &mut impl Source,
+    directories: &Directories,
+) -> Result<Option<String>> {
+    let Some(VendorNote::Canon(note)) = &directories.vendor_note else {
+        return Ok(None);
+    };
+    let Some(entry) = note.ifd.entry(tag::CANON_TIME_INFO) else {
+        return Ok(None);
+    };
+    let words = none_if_damaged(note.tiff.read_unsigned_values(source, entry))?;
+    Ok(words.and_then(|words| utc_offset_of_canon_time_info(&words)))
+}
+
+fn utc_offset_of_canon_time_info(words: &[u32]) -> Option<String> {
+    let &[CANON_TIME_INFO_BYTES, zone, city, _] = words else {
+        return None;
+    };
+    // The zone is signed.
+    let minutes = zone as i32;
+    if city == CANON_NO_TIME_ZONE_CITY || minutes.unsigned_abs() > WIDEST_UTC_OFFSET_MINUTES {
+        return None;
+    }
+    let sign = if minutes < 0 { '-' } else { '+' };
+    let (hours, minutes) = (minutes.unsigned_abs() / 60, minutes.unsigned_abs() % 60);
+    Some(format!("{sign}{hours:02}:{minutes:02}"))
 }
 
 fn is_utc_offset(text: &str) -> bool {

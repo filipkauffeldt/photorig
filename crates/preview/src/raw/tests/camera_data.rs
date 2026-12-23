@@ -290,19 +290,62 @@ fn a_file_without_af_info_has_no_focus_point() {
     assert!(!focus.is_known());
 }
 
+const SHORT_VALUES: u16 = 3;
+const LONG_VALUES: u16 = 4;
+
+fn canon_raw_with_time_info(words: [i32; 4]) -> Vec<u8> {
+    let value_bytes = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+    raw_with_maker_note_value("Canon", b"", 0x0035, (LONG_VALUES, 4, value_bytes))
+}
+
+#[test]
+fn reads_the_utc_offset_a_canon_dslr_notes_in_its_maker_note() {
+    // Size, zone, city and daylight saving as an EOS-1D X Mark II, a 5D Mark IV and a camera set
+    // to Kathmandu write them.
+    for (words, expected) in [
+        ([16, -300, 28, 60], "-05:00"),
+        ([16, 60, 19, 0], "+01:00"),
+        ([16, 345, 9, 0], "+05:45"),
+        ([16, 0, 20, 0], "+00:00"),
+    ] {
+        let info = RawInfo::from_bytes(&canon_raw_with_time_info(words)).unwrap();
+
+        assert_eq!(info.capture_offset.as_deref(), Some(expected), "{words:?}");
+    }
+}
+
+#[test]
+fn a_canon_time_zone_that_was_never_set_or_cannot_be_one_is_ignored() {
+    for words in [[16, 0, 0, 0], [16, 900, 19, 0], [12, 60, 19, 0]] {
+        let info = RawInfo::from_bytes(&canon_raw_with_time_info(words)).unwrap();
+
+        assert_eq!(info.capture_offset, None, "{words:?}");
+    }
+}
+
 fn raw_with_maker_note(
     make: &'static str,
     note_header: &[u8],
     note_tag: u16,
     words: &[u16],
 ) -> Vec<u8> {
-    let mut writer = TiffWriter::new(Little);
     let value_bytes: Vec<u8> = words.iter().flat_map(|&word| word.to_le_bytes()).collect();
+    let value = (SHORT_VALUES, words.len() as u32, value_bytes);
+    raw_with_maker_note_value(make, note_header, note_tag, value)
+}
+
+fn raw_with_maker_note_value(
+    make: &'static str,
+    note_header: &[u8],
+    note_tag: u16,
+    (value_type, count, value_bytes): (u16, u32, Vec<u8>),
+) -> Vec<u8> {
+    let mut writer = TiffWriter::new(Little);
     let value_offset = writer.append(&value_bytes);
     let note_offset = writer.append(note_header);
     let value = TagValue::Stored {
-        value_type: 3,
-        count: words.len() as u32,
+        value_type,
+        count,
         offset: value_offset,
     };
     writer.append_ifd(vec![(note_tag, value)], 0);
