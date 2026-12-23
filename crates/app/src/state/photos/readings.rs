@@ -40,7 +40,11 @@ impl Photos {
                 continue;
             }
             if let Some(record) = self.records.get_mut(read.index) {
-                read.facts.apply_to(record);
+                let mut facts = read.facts;
+                if self.shifted_since_listed.contains(&record.id) {
+                    facts.capture_time = record.capture_time;
+                }
+                facts.apply_to(record);
                 record.file_size = read.file_size;
             }
         }
@@ -111,6 +115,7 @@ impl Photos {
             .filter(|record| record.id == photo)
         {
             record.capture_time = Some(time);
+            self.shifted_since_listed.insert(photo);
         }
     }
 
