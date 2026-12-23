@@ -192,6 +192,9 @@ impl Uploads {
         let job_id = self.queue.reserve_job_id();
         // Where its file is now is not known, and its old path may hold another photo.
         if saved.moving {
+            if let Some(rendered_copy) = &upload.temporary_file {
+                std::fs::remove_file(rendered_copy).ok();
+            }
             let reason = Some(CLOSED_WHILE_MOVING.to_owned());
             self.show_in_the_list(job_id, &upload, UploadPhase::Unsendable, reason);
             return;
@@ -312,7 +315,12 @@ mod tests {
         let queue_path = folder.path().join("queue.toml");
         let mut before = Uploads::new();
         before.saved_queue.keep_the_queue_in(queue_path.clone());
-        before.enqueue(queued_send_of("/photos/1.NEF", "agency"));
+        let rendered_copy = folder.path().join("1.jpg");
+        std::fs::write(&rendered_copy, b"jpeg").unwrap();
+        let mut upload = queued_send_of("/photos/1.NEF", "agency");
+        upload.job.local_path = rendered_copy.clone();
+        upload.temporary_file = Some(rendered_copy.clone());
+        before.enqueue(upload);
         before.hold(&[PathBuf::from("/photos/1.NEF")]);
         before.save_that_held_photos_are_moving();
         let saved = queue_file::load(&queue_path).unwrap().unwrap();
@@ -326,6 +334,7 @@ mod tests {
         assert_eq!(job.phase, UploadPhase::Unsendable);
         assert_eq!(job.failure.as_deref(), Some(CLOSED_WHILE_MOVING));
         assert_eq!(after.marks.mark_of(Path::new("/photos/1.NEF")), None);
+        assert!(!rendered_copy.exists());
     }
 
     #[test]
