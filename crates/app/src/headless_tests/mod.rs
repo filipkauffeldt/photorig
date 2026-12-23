@@ -94,6 +94,7 @@ mod zoom;
 mod zoom_in_compare;
 
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use rune::{Env, Key, KeyEvent, Mods, PhysicalInput, Runtime};
 use tempfile::TempDir;
@@ -105,6 +106,8 @@ use crate::state::{State, UploadJobView, UploadPhase};
 
 const SIZE: (f32, f32) = (1440.0, 900.0);
 const SHORT_WINDOW: (f32, f32) = (1093.0, 614.0);
+// why: file work on a busy CI runner can take many times longer than on a desktop
+const LONGEST_WAIT: Duration = Duration::from_secs(60);
 
 struct Harness {
     runtime: Runtime<State>,
@@ -273,6 +276,11 @@ fn shift() -> Mods {
     }
 }
 
+pub(crate) fn attempts_until_given_up() -> impl Iterator<Item = ()> {
+    let deadline = Instant::now() + LONGEST_WAIT;
+    std::iter::from_fn(move || (Instant::now() < deadline).then_some(()))
+}
+
 impl Harness {
     fn state(&self) -> &State {
         &self.runtime.state
@@ -284,7 +292,7 @@ impl Harness {
             self.state().wait_for_the_state_to_be_written();
             self.run_three_frames();
         }
-        for _ in 0..2_000 {
+        for () in attempts_until_given_up() {
             if !self.state().folder_listing.is_listing() {
                 return;
             }
@@ -301,7 +309,7 @@ impl Harness {
     }
 
     fn wait_until(&mut self, awaited: &str, done: impl Fn(&State) -> bool) {
-        for _ in 0..2_000 {
+        for () in attempts_until_given_up() {
             self.settle();
             if done(&self.runtime.state) {
                 self.runtime.frame(1.0 / 60.0);
@@ -341,7 +349,7 @@ impl Harness {
     }
 
     fn wait_for_the_strip_pictures(&mut self) {
-        for _ in 0..2_000 {
+        for () in attempts_until_given_up() {
             self.settle();
             let layout = self.strip_frames();
             let state = &self.runtime.state;
