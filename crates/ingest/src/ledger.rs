@@ -5,6 +5,14 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, TransactionBehavior, params};
 
+#[allow(dead_code)]
+mod pairing;
+
+use pairing::{
+    PlacedShot, add_pairing_tables, files_recorded_at, forget_joined_files, join_files_under,
+    joined_files_at, record_placed_shot,
+};
+
 use crate::IngestError;
 use crate::listing::SourceFile;
 
@@ -60,6 +68,7 @@ fn open_existing_ledger(path: &Path) -> Result<Option<Connection>, IngestError> 
         keep_files_per_destination(&mut connection)?;
     }
     add_presence_columns(&mut connection)?;
+    add_pairing_tables(&connection)?;
     Ok(Some(connection))
 }
 
@@ -117,6 +126,13 @@ pub(crate) struct WrittenFile {
     pub(crate) backup_size: Option<u64>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NameUse<'a> {
+    // With the shot whose other half may come to stand beside it.
+    TakesItOver(Option<&'a PlacedShot>),
+    JoinsAPartner,
+}
+
 #[derive(Debug)]
 pub(crate) struct Ledger {
     connection: Mutex<Connection>,
@@ -139,6 +155,7 @@ impl Ledger {
         keep_files_per_destination(&mut connection)?;
         connection.execute_batch(SCHEMA)?;
         add_presence_columns(&mut connection)?;
+        add_pairing_tables(&connection)?;
         Ok(Self {
             connection: Mutex::new(connection),
             destination: destination.to_string_lossy().into_owned(),
@@ -206,14 +223,41 @@ impl Ledger {
         destination_stem: &str,
         files: &[WrittenFile],
     ) -> Result<(), IngestError> {
+        self.record_under(
+            NameUse::TakesItOver(None),
+            shot_keys,
+            destination_stem,
+            files,
+        )
+    }
+
+    /// Records files written beside the other half of their picture, which stays as it was.
+    #[allow(dead_code)]
+    pub(crate) fn record_joined(
+        &self,
+        shot_keys: &[FileKey],
+        destination_stem: &str,
+        files: &[WrittenFile],
+    ) -> Result<(), IngestError> {
+        self.record_under(NameUse::JoinsAPartner, shot_keys, destination_stem, files)
+    }
+
+    fn record_under(
+        &self,
+        name_use: NameUse,
+        shot_keys: &[FileKey],
+        destination_stem: &str,
+        files: &[WrittenFile],
+    ) -> Result<(), IngestError> {
         let mut connection = self.connection();
         let transaction = connection.transaction()?;
         let reaches_destination = files.iter().any(|file| file.to_destination);
-        if reaches_destination {
+        if reaches_destination && matches!(name_use, NameUse::TakesItOver(_)) {
             transaction.execute(
                 "UPDATE files SET displaced = 1 WHERE destination_stem = ?1",
                 [destination_stem],
             )?;
+            forget_joined_files(&transaction, destination_stem)?;
         }
         for file in files {
             let mut statement = transaction.prepare_cached(
@@ -250,34 +294,31 @@ impl Ledger {
                 ],
             )?;
         }
+        match name_use {
+            NameUse::TakesItOver(Some(shot)) => {
+                record_placed_shot(&transaction, &self.destination, shot)?;
+            }
+            NameUse::TakesItOver(None) => {}
+            NameUse::JoinsAPartner => join_files_under(&transaction, destination_stem)?,
+        }
         transaction.commit()?;
         Ok(())
     }
 
+    // The two halves of a picture share a name: neither is another file's to the other.
     pub(crate) fn is_stem_owned_by_other_files(
         &self,
         destination_stem: &str,
         own_files: &[FileKey],
     ) -> Result<bool, IngestError> {
         let connection = self.connection();
-        let mut statement = connection.prepare_cached(
-            "SELECT card, relative_path, size, modified_nanos FROM files
-             WHERE destination_stem = ?1 AND NOT displaced",
-        )?;
-        let owners = statement.query_map([destination_stem], |row| {
-            Ok(FileKey {
-                card: row.get(0)?,
-                relative_path: row.get(1)?,
-                size: row.get::<_, i64>(2)? as u64,
-                modified_nanos: row.get(3)?,
-            })
-        })?;
-        for owner in owners {
-            if !own_files.contains(&owner?) {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+        let joined = joined_files_at(&connection, destination_stem)?;
+        let is_one_of_the_joined = own_files.iter().any(|file| joined.contains(file));
+        let owners = files_recorded_at(&connection, destination_stem)?;
+        Ok(owners.iter().any(|owner| {
+            let is_partner = is_one_of_the_joined && joined.contains(owner);
+            !own_files.contains(owner) && !is_partner
+        }))
     }
 
     fn connection(&self) -> MutexGuard<'_, Connection> {
@@ -499,6 +540,7 @@ fn nanos_since_epoch(time: SystemTime) -> i64 {
 
 #[cfg(test)]
 mod tests {
+    use super::pairing::ShotPlace;
     use super::*;
 
     fn numbered(name: &str) -> ShotToEnlist {
@@ -531,6 +573,92 @@ mod tests {
 
     fn is_ingested(ledger: &Ledger, name: &str) -> bool {
         ledger.find_ingested(&key(name)).unwrap().is_some()
+    }
+
+    fn ledger_with(files: &[&str], folder: &Path) -> Ledger {
+        let ledger = Ledger::open(&folder.join("ledger.sqlite"), Path::new("/photos")).unwrap();
+        let shots: Vec<ShotToEnlist> = files.iter().map(|name| numbered(name)).collect();
+        ledger.enlist_shots(&shots, &mut None).unwrap();
+        ledger
+    }
+
+    fn record_joining(ledger: &Ledger, name: &str, destination_stem: &str) {
+        let file = WrittenFile {
+            key: key(name),
+            hash: 5,
+            to_destination: true,
+            backup_size: None,
+        };
+        ledger
+            .record_joined(&[key(name)], destination_stem, &[file])
+            .unwrap();
+    }
+
+    fn standing_of(ledger: &Ledger, name: &str) -> (bool, bool) {
+        let ingested = ledger.find_ingested(&key(name)).unwrap().unwrap();
+        let has_strangers = ledger
+            .is_stem_owned_by_other_files(&ingested.destination_stem, &[key(name)])
+            .unwrap();
+        (ingested.is_displaced, has_strangers)
+    }
+
+    #[test]
+    fn a_file_that_joins_its_partner_displaces_neither_and_neither_is_a_stranger() {
+        let folder = tempfile::tempdir().unwrap();
+        let ledger = ledger_with(&["a.cr3", "a.jpg"], folder.path());
+        record(&ledger, "a.cr3", "stem");
+
+        record_joining(&ledger, "a.jpg", "stem");
+
+        assert_eq!(standing_of(&ledger, "a.cr3"), (false, false));
+        assert_eq!(standing_of(&ledger, "a.jpg"), (false, false));
+        assert!(
+            ledger
+                .is_stem_owned_by_other_files("stem", &[key("b.cr3")])
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn a_later_file_under_a_joined_name_displaces_both_halves() {
+        let folder = tempfile::tempdir().unwrap();
+        let ledger = ledger_with(&["a.cr3", "a.jpg", "b.cr3"], folder.path());
+        record(&ledger, "a.cr3", "stem");
+        record_joining(&ledger, "a.jpg", "stem");
+
+        record(&ledger, "b.cr3", "stem");
+
+        assert_eq!(standing_of(&ledger, "a.cr3"), (true, true));
+        assert_eq!(standing_of(&ledger, "a.jpg"), (true, true));
+        assert_eq!(standing_of(&ledger, "b.cr3"), (false, false));
+    }
+
+    #[test]
+    fn a_shot_is_looked_up_by_its_card_name_and_time_in_its_destination_only() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("ledger.sqlite");
+        let ledger = Ledger::open(&path, Path::new("/photos")).unwrap();
+        let captured = chrono::NaiveDateTime::default();
+        let place = ShotPlace {
+            folder: ["2026", "09"].iter().collect(),
+            stem: "Final_0001".to_owned(),
+        };
+        let shot = PlacedShot {
+            card_stem: "_95a0528".to_owned(),
+            captured,
+            place: place.clone(),
+        };
+        ledger
+            .record_under(NameUse::TakesItOver(Some(&shot)), &[], "stem", &[])
+            .unwrap();
+        let elsewhere = Ledger::open(&path, Path::new("/other")).unwrap();
+
+        assert_eq!(
+            ledger.places_of_shots("_95a0528", captured).unwrap(),
+            [place]
+        );
+        assert_eq!(ledger.places_of_shots("_95a0529", captured).unwrap(), []);
+        assert_eq!(elsewhere.places_of_shots("_95a0528", captured).unwrap(), []);
     }
 
     #[test]
