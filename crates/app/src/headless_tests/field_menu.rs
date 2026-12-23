@@ -34,6 +34,20 @@ fn draws(app: &Harness, item: &str) -> bool {
     (app.runtime.elements().iter()).any(|element| element.key.as_deref() == Some(key.as_str()))
 }
 
+// An installed dictionary puts its corrections first, so the items are found by name.
+fn arrow_down_to(app: &mut Harness, item: &str) {
+    let key = format!("field-menu-item-{item}");
+    for _ in 0..20 {
+        app.press(Key::Down);
+        let highlighted = (app.runtime.elements().iter())
+            .any(|element| element.focused && element.key.as_deref() == Some(key.as_str()));
+        if highlighted {
+            return;
+        }
+    }
+    panic!("no {item} in the menu");
+}
+
 fn is_open(app: &Harness) -> bool {
     app.state().menus.field_menu().is_some()
 }
@@ -63,7 +77,7 @@ fn arrows_and_enter_add_the_word_and_give_the_field_back() {
     let mut app = with_a_caption_menu_open();
     let learned_before = rune::spell::thread_learn_count();
 
-    app.press(Key::Down);
+    arrow_down_to(&mut app, "add-word:wrnog");
     app.press(Key::Enter);
 
     assert_eq!(rune::spell::thread_learn_count(), learned_before + 1);
@@ -72,6 +86,17 @@ fn arrows_and_enter_add_the_word_and_give_the_field_back() {
     assert_eq!(caption(&app), CAPTION);
     app.type_text("fine");
     assert_eq!(caption(&app), "{seqn} fine goal");
+}
+
+#[test]
+fn an_item_picked_with_the_keyboard_edits_the_field() {
+    let _checker = rune::spell::with_test_misspelled(marks_every_word);
+    let mut app = with_a_caption_menu_open();
+
+    arrow_down_to(&mut app, "cut");
+    app.press(Key::Enter);
+
+    assert_eq!(caption(&app), "{seqn}  goal");
 }
 
 #[test]
