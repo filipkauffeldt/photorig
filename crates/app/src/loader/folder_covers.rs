@@ -285,6 +285,7 @@ fn first_photos_in_sort_order(
     Ok(photos
         .into_iter()
         .map(|(_, _, photo)| photo)
+        .take_while(|_| !is_cancelled())
         .filter(has_a_picture_for_a_tile)
         .take(TILES_PER_COVER)
         .collect())
