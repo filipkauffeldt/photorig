@@ -5,7 +5,7 @@ use rune::Waker;
 
 use super::State;
 use crate::metadata::FoldedGroup;
-use crate::saved_state::{Change, NotSaved, SavedState, StateWriter};
+use crate::saved_state::{Change, Report, SavedState, StateWriter};
 use crate::upload::queue_file::SavedJob;
 
 impl State {
@@ -15,6 +15,9 @@ impl State {
         self.metadata_tools.recent_templates = saved.recent_templates;
         self.dialog_folders = saved.dialog_folders;
         self.uploads_ui.last_destination = saved.last_destination;
+        self.uploads_ui.restore_destinations(saved.destinations);
+        self.uploads
+            .follow_the_destinations(&self.uploads_ui.presets().presets);
         self.window.panels = saved.panels;
         self.sidebar_layout = saved.sidebar_layout;
         self.ingest.options = saved.ingest_options;
@@ -85,17 +88,19 @@ impl State {
         self.state_writer.wait_until_written();
     }
 
-    pub(crate) fn apply_state_write_failures(&mut self) -> bool {
-        let failures = self.state_writer.take_failures();
-        let failed = !failures.is_empty();
-        for failure in failures {
-            let (summary, error) = match &failure {
-                NotSaved::UploadQueue(error) => ("Upload queue not saved", error),
-                NotSaved::State(error) => ("State not saved", error),
-            };
-            self.notices.report_problem(summary, error);
+    pub(crate) fn apply_state_write_reports(&mut self) -> bool {
+        let reports = self.state_writer.take_reports();
+        let has_reports = !reports.is_empty();
+        for report in reports {
+            match report {
+                Report::NotSaved(problem) => self.notices.show_failure(problem),
+                Report::Answered(save, Ok(())) => self.show_what_was_saved(*save),
+                Report::Answered(save, Err(failure)) => {
+                    self.show_what_was_not_saved(&save, &failure);
+                }
+            }
         }
-        failed
+        has_reports
     }
 
     pub(crate) fn wake_state_writes_through(&self, waker: Waker) {

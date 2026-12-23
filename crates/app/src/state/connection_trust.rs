@@ -1,6 +1,5 @@
-use photorig_transfer::{TransferError, known_hosts};
-
 use super::{ConnectionTest, PresetDraft, SettingsTab, SettingsWindow, State};
+use crate::saved_state::UserSave;
 use crate::upload::connection_test::TrustAction;
 
 impl State {
@@ -9,26 +8,31 @@ impl State {
         let Some(ConnectionTest::Untrusted(prompt)) = test else {
             return;
         };
-        let stored = match prompt.action {
+        let save = match prompt.action {
             TrustAction::PinCertificate => {
                 self.pin_certificate(prompt.identity.fingerprint);
-                Ok(())
-            }
-            TrustAction::RememberHostKey { host, port, key } => {
-                let store = self.config.known_hosts.as_deref();
-                known_hosts::remember_presented_key(store, &host, port, &key)
-            }
-            TrustAction::ReplaceHostKey { host, port, key } => {
-                let store = self.config.known_hosts.as_deref();
-                known_hosts::trust_presented_key(store, &host, port, &key)
-            }
-        };
-        match stored {
-            Ok(()) | Err(TransferError::OtherHostKeyRemembered { .. }) => {
                 self.test_preset_connection();
+                return;
             }
-            Err(error) => self.notices.report_problem("Host key not trusted", &error),
-        }
+            TrustAction::RememberHostKey { host, port, key } => UserSave::HostKey {
+                host,
+                port,
+                key,
+                replaced_fingerprint: None,
+            },
+            TrustAction::ReplaceHostKey {
+                host,
+                port,
+                key,
+                replaced_fingerprint,
+            } => UserSave::HostKey {
+                host,
+                port,
+                key,
+                replaced_fingerprint: Some(replaced_fingerprint),
+            },
+        };
+        self.state_writer.save_for_the_user(save);
     }
 
     pub(crate) fn forget_pinned_certificate(&mut self) {
@@ -85,19 +89,19 @@ impl State {
         let Some(saved_name) = draft.original_name.clone() else {
             return;
         };
-        let pinned_host = draft.pinned_host.clone();
-        let pinned_certificate = draft.pinned_certificate.clone();
-        if !self.uploads_ui.repin_saved_preset(
-            &saved_name,
-            &pinned_host,
-            pinned_certificate.as_deref(),
-        ) {
+        let Some(saved) = self.uploads_ui.presets().find(&saved_name) else {
+            return;
+        };
+        let certificate = draft.pinned_certificate.clone();
+        if saved.host != draft.pinned_host && certificate.is_some() {
             return;
         }
-        if let Err(error) = self.config.save_upload_presets(self.uploads_ui.presets()) {
-            self.notices
-                .report_problem("Upload presets not saved", &error);
-        }
+        self.state_writer
+            .save_for_the_user(UserSave::PinnedCertificate {
+                id: saved.id.clone(),
+                host: draft.pinned_host.clone(),
+                certificate,
+            });
     }
 }
 

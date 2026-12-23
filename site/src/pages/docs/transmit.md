@@ -30,8 +30,8 @@ Click **Test** to verify the connection before saving.
 
 ## Security and credentials
 
-- **Passwords and key passphrases** are saved in Windows Credential Manager, macOS Keychain, or the Linux Secret Service. A saved password is sent only to the server it was saved for: if the presets file is changed by hand to name another server, type the password again.
-- **SFTP host keys** are verified against PhotoRig's `known_hosts` file in your configuration directory. Before the first upload, click **Test** in the destination settings to inspect the server fingerprint and choose **Trust**. If a server later presents a different key, PhotoRig refuses the connection until you review and trust the new fingerprint.
+- **Passwords and key passphrases** are saved in Windows Credential Manager, macOS Keychain, or the Linux Secret Service. A saved password is sent only to the server it was saved for: a preset that comes to name another server needs the password typed again.
+- **SFTP host keys** are verified against the ones you have trusted, which PhotoRig keeps with its saved presets. Before the first upload, click **Test** in the destination settings to inspect the server fingerprint and choose **Trust**. If a server later presents a different key, PhotoRig refuses the connection until you review and trust the new fingerprint.
 - **FTPS certificates** can be pinned by SHA-256 fingerprint when connecting to servers with self-signed or private certificates.
 
 ## Key files and the SSH agent

@@ -25,6 +25,7 @@ pub use error::{Result, TransferError};
 pub use ftp::{ftps_certificate_fingerprint, ftps_server_identity};
 pub use identity::{ServerIdentity, TrustProblem, fingerprint_in_groups};
 pub use job::{IfExists, JobId, UploadEvent, UploadJob};
+pub use known_hosts::TrustedHostKeys;
 pub use placement::numbered_file_name;
 pub use preset::{
     AuthMethod, DestinationPreset, PresetFile, Protocol, fresh_preset_id, is_sha256_fingerprint,

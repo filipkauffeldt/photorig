@@ -93,13 +93,11 @@ pub enum TransferError {
         presented_fingerprint: String,
         presented_key: String,
     },
-    #[error("cannot read the known-hosts file {path}: {message}")]
-    KnownHostsUnreadable { path: String, message: String },
-    #[error("invalid known-hosts file {path}: {message}")]
-    KnownHostsInvalid { path: String, message: String },
-    #[error("cannot write the known-hosts file {path}: {message}")]
-    KnownHostsUnwritable { path: String, message: String },
-    #[error("cannot find the user config directory for the SFTP known-hosts store")]
+    #[error("cannot read the trusted host keys: {message}")]
+    KnownHostsUnreadable { message: String },
+    #[error("invalid known-hosts entry: {message}")]
+    KnownHostsInvalid { message: String },
+    #[error("there is no store of trusted host keys")]
     KnownHostsStoreUnavailable,
     #[error(
         "the server certificate for {host} does not match the pinned fingerprint SHA-256 {expected_fingerprint}"

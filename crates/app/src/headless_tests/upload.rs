@@ -101,9 +101,9 @@ fn upload_presets_are_added_edited_and_removed_and_persist() {
     scroll_upload_settings_down(&mut app);
     app.click("preset-save");
 
-    let saved = std::fs::read_to_string(app.config_file("upload-presets.toml")).unwrap();
-    assert!(saved.contains("ftp.example"), "{saved}");
-    assert!(saved.contains("protocol = \"ftp\""), "{saved}");
+    let saved = app.saved_state().destinations;
+    assert_eq!(saved[0].0.host, "ftp.example");
+    assert_eq!(saved[0].0.protocol, Protocol::Ftp);
 
     app.click("preset-edit0");
     app.click("preset-host");
@@ -863,11 +863,8 @@ fn sending_without_the_resize_switch_uploads_the_original_file_as_is() {
     app.command_key('u');
 
     assert_eq!(job_names(&mut app), ["a.jpg", "b.jpg"]);
-    assert!(
-        app.state().settings.uploads.options["agency"]
-            .resize_long_edge
-            .is_none()
-    );
+    let used = app.state().uploads_ui.send_options_for(Some("agency"));
+    assert!(used.resize_long_edge.is_none());
     assert_eq!(app.state().uploads.staged_file_count(), 0);
 }
 
@@ -880,8 +877,8 @@ fn ctrl_u_resizes_only_for_a_destination_that_remembers_a_resize() {
             ftp_preset("plain", "127.0.0.1", Some(1), false, false),
             ftp_preset("small", "127.0.0.1", Some(1), false, false),
         ]);
-        state.settings.uploads.options.insert(
-            "small".into(),
+        state.uploads_ui.stage_send_options(
+            "small-id",
             SendOptions {
                 resize_long_edge: Some(1280),
                 ..SendOptions::default()
@@ -1350,18 +1347,17 @@ fn ctrl_u_reuses_the_rename_and_resize_options_last_sent_from_the_dialog() {
 #[test]
 fn marking_a_preset_as_default_unmarks_the_previous_default() {
     let mut app = synthetic(5);
-    app.runtime.update(|state, _| {
-        state.uploads_ui.stage_presets(vec![
-            default_marked(ftp_preset("wire", "127.0.0.1", Some(1), false, false)),
-            ftp_preset("agency", "127.0.0.1", Some(1), false, false),
-        ]);
-    });
+    app.keep_destinations(vec![
+        default_marked(ftp_preset("wire", "127.0.0.1", Some(1), false, false)),
+        ftp_preset("agency", "127.0.0.1", Some(1), false, false),
+    ]);
 
     app.command_key(',');
     app.click("tab-upload");
     app.click("preset-edit1");
     app.runtime.update(|state, _| state.toggle_preset_default());
     app.runtime.update(|state, _| state.save_preset_draft());
+    app.settle();
 
     let defaults: Vec<&str> = app
         .state()
@@ -1373,8 +1369,11 @@ fn marking_a_preset_as_default_unmarks_the_previous_default() {
         .map(|preset| preset.name.as_str())
         .collect();
     assert_eq!(defaults, ["agency"]);
-    let saved = std::fs::read_to_string(app.config_file("upload-presets.toml")).unwrap();
-    assert!(saved.contains("default-destination = true"), "{saved}");
+    let saved = app.saved_state().destinations;
+    let saved_defaults = saved
+        .iter()
+        .filter(|(preset, _)| preset.default_destination);
+    assert_eq!(saved_defaults.count(), 1);
 }
 
 fn password_destination(address: std::net::SocketAddr) -> ResolvedDestination {
@@ -1420,6 +1419,13 @@ fn a_send_applies_the_options_saved_for_the_destination() {
         ..SendOptions::default()
     };
 
+    app.keep_destinations(vec![ftp_preset(
+        "agency",
+        "127.0.0.1",
+        Some(server.address.port()),
+        false,
+        false,
+    )]);
     app.runtime.update(|state, _| {
         state.select_several(vec![0, 1]);
         state.send_selection(
@@ -1461,12 +1467,8 @@ fn a_send_applies_the_options_saved_for_the_destination() {
     assert_eq!(lines.len(), 2, "{log}");
     assert!(lines[0].ends_with("\tagency\tmatch-005.jpg\tsent"), "{log}");
     assert!(lines[1].ends_with("\tagency\tmatch-006.jpg\tsent"), "{log}");
-    assert_eq!(
-        app.state().settings.uploads.options["agency"].next_sequence,
-        7
-    );
+    assert_eq!(app.saved_state().destinations[0].1.next_sequence, 7);
     assert_eq!(app.state().uploads.staged_file_count(), 0);
-    assert!(app.saved_settings().contains("next_sequence = 7"));
     assert_eq!(
         std::fs::read(folder.path().join("a.jpg")).unwrap(),
         jpeg_taken_with("NIKON Z 6", "2026:12:01 10:00:00", 1)
@@ -1477,15 +1479,13 @@ fn a_send_applies_the_options_saved_for_the_destination() {
 fn the_dialogs_options_are_saved_for_the_destination_and_ctrl_u_reuses_them() {
     let folder = two_photo_library();
     let mut app = open(&folder);
-    app.runtime.update(|state, _| {
-        state.uploads_ui.stage_presets(vec![ftp_preset(
-            "agency",
-            "127.0.0.1",
-            Some(1),
-            false,
-            false,
-        )]);
-    });
+    app.keep_destinations(vec![ftp_preset(
+        "agency",
+        "127.0.0.1",
+        Some(1),
+        false,
+        false,
+    )]);
     app.key_with(Key::Command('u'), alt_command());
     app.runtime.update(|state, _| {
         let draft = &mut state.overlay.upload_dialog_mut().unwrap().options;
@@ -1498,10 +1498,9 @@ fn the_dialogs_options_are_saved_for_the_destination_and_ctrl_u_reuses_them() {
 
     app.command_key('u');
 
-    let saved = &app.state().settings.uploads.options["agency"];
+    let saved = app.saved_state().destinations.remove(0).1;
     assert_eq!(saved.if_exists, IfExists::Skip);
     assert_eq!(saved.transmit, Transmit::SavedAsJpeg);
-    assert!(app.saved_settings().contains("if_exists = \"skip\""));
     app.wait_until("both prepared", |state| state.uploads.jobs().len() == 2);
     assert_eq!(job_names(&mut app), ["web-1.jpg", "web-2.jpg"]);
 }

@@ -12,7 +12,9 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 
-use photorig_transfer::{JobId, UploadEvent, UploadJob, UploadQueue};
+use photorig_transfer::{
+    JobId, QueueOptions, TrustedHostKeys, UploadEvent, UploadJob, UploadQueue,
+};
 use rune::Waker;
 
 pub(crate) use self::marks::{UploadMark, UploadMarks};
@@ -177,6 +179,22 @@ impl Uploads {
             waker: None,
             failed_uploads: Vec::new(),
         }
+    }
+
+    pub(crate) fn use_trusted_host_keys(&mut self, trusted_host_keys: Option<TrustedHostKeys>) {
+        debug_assert!(
+            self.recipes.is_empty(),
+            "queued jobs stay with the old queue"
+        );
+        let (events, queue_events) = mpsc::channel();
+        let options = QueueOptions {
+            trusted_host_keys,
+            ..QueueOptions::default()
+        };
+        let queue = UploadQueue::start_with(events, options);
+        self.shutdown_handle = Some(queue.clone());
+        self.queue = queue;
+        self.queue_events = Some(queue_events);
     }
 
     pub(crate) fn user_names(&self) -> Vec<String> {

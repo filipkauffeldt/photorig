@@ -12,10 +12,10 @@ use rune_kit::NumberFieldState;
 
 use super::uploads::{FailedUpload, Uploads};
 use super::{DialogPlace, Notices, State};
-use crate::error::describe;
 use crate::library;
 use crate::metadata::SaveCheck;
 use crate::problem::Problem;
+use crate::saved_state::{Change, UserSave};
 use crate::send::{
     LogLine, PlannedFile, SendOptions, append_to_upload_log, format_log_line, result_of,
 };
@@ -30,7 +30,6 @@ use crate::upload::work::{
 };
 use crate::view_text::counted;
 
-const UNREADABLE_PRESETS: &str = "Upload destinations could not be read";
 const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
 
 fn upload_failure(file_name: &str, reason: &str) -> Problem {
@@ -235,11 +234,7 @@ impl State {
         self.close_every_dialog();
         self.uploads_ui.last_destination = Some(preset_name.clone());
         self.save_last_destination();
-        self.settings
-            .uploads
-            .options
-            .insert(preset_name.clone(), options.clone());
-        self.save_settings();
+        self.keep_send_options(&preset_name, &options);
         let Some(preset) = self.uploads_ui.presets().find(&preset_name).cloned() else {
             return;
         };
@@ -277,7 +272,7 @@ impl State {
         }
         for preset in auto_send {
             let name = preset.name.clone();
-            let options = self.settings.saved_upload_options(Some(&name));
+            let options = self.uploads_ui.send_options_for(Some(&name));
             match preset.resolve() {
                 Ok(destination) => {
                     self.send_selection(destination, &name, options, preset.include_xmp_sidecar)
@@ -395,16 +390,16 @@ impl State {
     }
 
     fn remember_next_sequence(&mut self, destination_name: &str, first: u32, sent: usize) {
-        let next = first.saturating_add(sent as u32);
-        let saved = self
-            .settings
-            .uploads
-            .options
-            .entry(destination_name.to_owned())
-            .or_default();
-        if saved.next_sequence != next {
-            saved.next_sequence = next;
-            self.save_settings();
+        let mut options = self.uploads_ui.send_options_for(Some(destination_name));
+        options.next_sequence = first.saturating_add(sent as u32);
+        self.keep_send_options(destination_name, &options);
+    }
+
+    fn keep_send_options(&mut self, destination_name: &str, options: &SendOptions) {
+        let changed = self.uploads_ui.keep_send_options(destination_name, options);
+        if let Some(id) = changed {
+            let change = Change::SendOptions(vec![(id, options.clone())]);
+            self.state_writer.save(change);
         }
     }
 
@@ -488,7 +483,7 @@ impl State {
         let Some(preset) = self.uploads_ui.presets().presets.get(position).cloned() else {
             return;
         };
-        let options = self.settings.saved_upload_options(Some(&preset.name));
+        let options = self.uploads_ui.send_options_for(Some(&preset.name));
         self.show_in_the_preset_editor(super::PresetDraft::editing(&preset, &options));
     }
 
@@ -538,40 +533,11 @@ impl State {
         }
     }
 
-    pub(crate) fn restore_the_upload_presets(&mut self) {
-        match self.config.load_upload_presets() {
-            Ok(presets) => {
-                self.uploads.follow_the_destinations(&presets.presets);
-                self.uploads_ui.replace_presets(presets);
-            }
-            Err(failure) => self.report_unreadable_upload_presets(&failure),
-        }
-    }
-
-    fn report_unreadable_upload_presets(&mut self, failure: &photorig_transfer::TransferError) {
-        let set_aside = match failure {
-            photorig_transfer::TransferError::PresetFileInvalid { .. } => {
-                self.config.set_aside_unreadable_upload_presets()
-            }
-            _ => None,
-        };
-        let detail = match set_aside {
-            Some(Ok(bad)) => format!(
-                "{}. The file was kept as {}.",
-                describe(failure),
-                photorig_core::path::display_path(&bad)
-            ),
-            Some(Err(_)) | None => describe(failure),
-        };
-        self.notices
-            .show_failure(Problem::new(UNREADABLE_PRESETS, detail));
-    }
-
     pub(crate) fn save_preset_draft(&mut self) {
         let Some(draft) = self.preset_draft().cloned() else {
             return;
         };
-        let preset = preset_from_draft(&draft);
+        let preset = preset_from_draft(&draft).without_a_pasted_password();
         if let Err(error) = preset.validate() {
             self.notices
                 .show_failure(Problem::new("Preset not saved", error.to_string()));
@@ -579,59 +545,26 @@ impl State {
         }
         let moves_the_saved_password =
             draft.password.text.is_empty() && self.uploads_ui.names_another_host(&preset);
-        self.uploads_ui.save_preset(preset.clone());
-        self.uploads
-            .follow_the_destinations(&self.uploads_ui.presets().presets);
+        let mut as_it_will_be = self.uploads_ui.presets().clone();
+        as_it_will_be.upsert(preset.clone());
+        self.uploads.follow_the_destinations(&as_it_will_be.presets);
         store_draft_secret(&preset, &draft, &mut self.notices);
         if moves_the_saved_password {
             move_saved_password_to_the_new_host(&preset, &mut self.notices);
         }
-        self.store_draft_options(&preset.name, &draft);
-        if let Err(error) = self.config.save_upload_presets(self.uploads_ui.presets()) {
-            self.notices
-                .report_problem("Upload presets not saved", &error);
-        }
-        self.cancel_preset_draft();
-    }
-
-    fn store_draft_options(&mut self, preset_name: &str, draft: &super::PresetDraft) {
-        let options = draft.options.to_options();
-        let renamed_from = draft
-            .original_name
-            .as_deref()
-            .filter(|&original| original != preset_name);
-        if let Some(original) = renamed_from {
-            self.settings.uploads.options.remove(original);
-        }
-        self.settings
-            .uploads
-            .options
-            .insert(preset_name.to_owned(), options);
-        self.save_settings();
+        self.state_writer.save_for_the_user(UserSave::Destination {
+            preset,
+            options: draft.options.to_options(),
+            is_new: draft.original_name.is_none(),
+        });
     }
 
     pub(crate) fn remove_preset(&mut self, position: usize) {
-        let Some(preset) = self.uploads_ui.remove_preset_at(position) else {
+        let Some(preset) = self.uploads_ui.presets().presets.get(position).cloned() else {
             return;
         };
-        if let Err(error) = photorig_transfer::keychain::delete_password(preset.keychain_account())
-        {
-            self.notices.report_problem("Password not removed", &error);
-        }
-        if let Err(error) =
-            photorig_transfer::keychain::delete_passphrase(preset.keychain_account())
-        {
-            self.notices
-                .report_problem("Passphrase not removed", &error);
-        }
-        let name = preset.name;
-        if self.settings.uploads.options.remove(&name).is_some() {
-            self.save_settings();
-        }
-        if let Err(error) = self.config.save_upload_presets(self.uploads_ui.presets()) {
-            self.notices
-                .report_problem("Upload presets not saved", &error);
-        }
+        self.state_writer
+            .save_for_the_user(UserSave::RemovedDestination(preset));
     }
 
     pub(crate) fn test_preset_connection(&mut self) {
@@ -656,12 +589,12 @@ impl State {
         };
         self.show_connection_test(ConnectionTest::Running);
         let sink = self.uploads.sink();
-        let known_hosts = self.config.known_hosts.clone();
+        let trusted_host_keys = self.config.trusted_host_keys();
         let spawned = std::thread::Builder::new()
             .name("connection-test".into())
             .spawn(move || {
                 let outcome =
-                    run_connection_test(&destination, CONNECT_TIMEOUT, known_hosts.as_deref());
+                    run_connection_test(&destination, CONNECT_TIMEOUT, trusted_host_keys.as_ref());
                 sink.deliver(WorkNotice::ConnectionTested {
                     preset: name,
                     outcome,

@@ -3,11 +3,10 @@ use std::hash::{BuildHasher as _, Hasher as _};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use photorig_core::file_replacement::replace_file;
 use serde::{Deserialize, Serialize};
 
 use crate::destination::split_host_and_port;
-use crate::{Credential, KeyPassphrase, ResolvedDestination, Result, TransferError, keychain};
+use crate::{Credential, KeyPassphrase, ResolvedDestination, Result, TransferError};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -110,6 +109,14 @@ impl DestinationPreset {
         Ok(())
     }
 
+    /// The preset as it may be stored: a password pasted into the host field is left out.
+    pub fn without_a_pasted_password(&self) -> Self {
+        Self {
+            host: without_the_password(&self.host),
+            ..self.clone()
+        }
+    }
+
     fn user_name<'a>(&'a self, typed_host: &'a TypedHost) -> &'a str {
         match self.user.trim().is_empty() {
             true => &typed_host.user,
@@ -174,6 +181,24 @@ fn read_typed_host(typed: &str) -> TypedHost {
     }
 }
 
+fn without_the_password(typed: &str) -> String {
+    let authority_start = typed
+        .find("://")
+        .map_or(0, |scheme_end| scheme_end + "://".len());
+    let authority = typed[authority_start..]
+        .split('/')
+        .next()
+        .unwrap_or_default();
+    let Some((user_info, _)) = authority.rsplit_once('@') else {
+        return typed.to_owned();
+    };
+    let Some((user, _)) = user_info.split_once(':') else {
+        return typed.to_owned();
+    };
+    let after_the_user_info = &typed[authority_start + user_info.len()..];
+    format!("{}{user}{after_the_user_info}", &typed[..authority_start])
+}
+
 pub fn fresh_preset_id() -> String {
     let nanoseconds = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -200,7 +225,7 @@ fn expand_home_directory(path: &str) -> PathBuf {
     }
 }
 
-#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, PartialEq, Deserialize)]
 pub struct PresetFile {
     #[serde(rename = "preset", default)]
     pub presets: Vec<DestinationPreset>,
@@ -212,10 +237,6 @@ impl PresetFile {
             path: String::new(),
             message: failure.to_string(),
         })
-    }
-
-    pub fn to_toml(&self) -> String {
-        toml::to_string_pretty(self).expect("presets serialize")
     }
 
     pub fn load(path: &Path) -> Result<Self> {
@@ -231,40 +252,13 @@ impl PresetFile {
                 });
             }
         };
-        let mut file = Self::from_toml(&text).map_err(|failure| match failure {
+        Self::from_toml(&text).map_err(|failure| match failure {
             TransferError::PresetFileInvalid { message, .. } => TransferError::PresetFileInvalid {
                 path: path.display().to_string(),
                 message,
             },
             other => other,
-        })?;
-        if file.give_legacy_presets_ids() {
-            file.save(path)?;
-        }
-        Ok(file)
-    }
-
-    fn give_legacy_presets_ids(&mut self) -> bool {
-        let mut gave_any = false;
-        for preset in self
-            .presets
-            .iter_mut()
-            .filter(|preset| preset.id.is_empty())
-        {
-            preset.id = fresh_preset_id();
-            if let Err(failure) = keychain::move_password(&preset.name, &preset.id) {
-                eprintln!("preset {}: password not moved: {failure}", preset.name);
-            }
-            gave_any = true;
-        }
-        gave_any
-    }
-
-    pub fn save(&self, path: &Path) -> Result<()> {
-        let parent = path.parent().unwrap_or_else(|| Path::new("."));
-        std::fs::create_dir_all(parent)?;
-        replace_file(path, self.to_toml().as_bytes())?;
-        Ok(())
+        })
     }
 
     pub fn find(&self, name: &str) -> Option<&DestinationPreset> {
@@ -275,20 +269,6 @@ impl PresetFile {
         self.presets
             .retain(|existing| existing.id != preset.id && existing.name != preset.name);
         self.presets.push(preset);
-    }
-
-    pub fn remove(&mut self, name: &str) -> bool {
-        let before = self.presets.len();
-        self.presets.retain(|preset| preset.name != name);
-        self.presets.len() != before
-    }
-
-    pub fn in_config_directory() -> Option<PathBuf> {
-        dirs::config_dir().map(|config_directory| {
-            config_directory
-                .join("photorig")
-                .join("upload-presets.toml")
-        })
     }
 }
 
@@ -315,22 +295,21 @@ mod tests {
     }
 
     #[test]
-    fn presets_round_trip_through_toml() {
-        let file = PresetFile {
-            presets: vec![wire_preset()],
-        };
-        let reloaded = PresetFile::from_toml(&file.to_toml()).unwrap();
-        assert_eq!(reloaded, file);
-    }
+    fn reads_kebab_case_fields_and_lowercase_protocols() {
+        let text = r#"
+            [[preset]]
+            id = "acme-id"
+            name = "acme-ftp"
+            protocol = "ftp"
+            host = "ftp.acme.example"
+            user = "photographer"
+            remote-directory = "/incoming/{date}"
+        "#;
 
-    #[test]
-    fn toml_uses_kebab_case_fields_and_lowercase_protocols() {
-        let text = PresetFile {
-            presets: vec![wire_preset()],
-        }
-        .to_toml();
-        assert!(text.contains("protocol = \"ftp\""));
-        assert!(text.contains("remote-directory = \"/incoming/{date}\""));
+        assert_eq!(
+            PresetFile::from_toml(text).unwrap().presets,
+            [wire_preset()]
+        );
     }
 
     #[test]
@@ -383,72 +362,8 @@ mod tests {
     }
 
     #[test]
-    fn saving_presets_leaves_no_part_file_and_reads_back_the_same() {
-        let folder = tempfile::tempdir().unwrap();
-        let path = folder.path().join("nested/upload-presets.toml");
-        let file = PresetFile {
-            presets: vec![wire_preset()],
-        };
-
-        file.save(&path).unwrap();
-
-        assert_eq!(PresetFile::load(&path).unwrap(), file);
-        assert_eq!(
-            std::fs::read_dir(path.parent().unwrap()).unwrap().count(),
-            1
-        );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_failed_save_leaves_the_previous_presets_file_intact() {
-        use std::os::unix::fs::PermissionsExt;
-        let folder = tempfile::tempdir().unwrap();
-        let path = folder.path().join("upload-presets.toml");
-        let original = PresetFile {
-            presets: vec![wire_preset()],
-        };
-        original.save(&path).unwrap();
-        std::fs::set_permissions(folder.path(), std::fs::Permissions::from_mode(0o555)).unwrap();
-        let replacement = PresetFile::default();
-
-        let failure = replacement.save(&path);
-
-        std::fs::set_permissions(folder.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
-
-        assert!(failure.is_err());
-        assert_eq!(PresetFile::load(&path).unwrap(), original);
-    }
-
-    #[test]
     fn fresh_ids_differ() {
         assert_ne!(fresh_preset_id(), fresh_preset_id());
-    }
-
-    #[test]
-    fn loading_a_file_without_ids_gives_each_preset_an_id_and_moves_its_password() {
-        keychain::use_in_memory_store();
-        keychain::store_password("legacy-by-name", "secret").unwrap();
-        let folder = tempfile::tempdir().unwrap();
-        let path = folder.path().join("presets.toml");
-        let legacy = DestinationPreset {
-            id: String::new(),
-            name: "legacy-by-name".into(),
-            ..wire_preset()
-        };
-        PresetFile {
-            presets: vec![legacy],
-        }
-        .save(&path)
-        .unwrap();
-
-        let loaded = PresetFile::load(&path).unwrap();
-
-        let id = loaded.presets[0].id.clone();
-        assert!(!id.is_empty());
-        assert_eq!(keychain::password(&id).unwrap(), "secret");
-        assert!(keychain::password("legacy-by-name").is_err());
-        assert_eq!(PresetFile::load(&path).unwrap().presets[0].id, id);
     }
 
     #[test]
@@ -662,14 +577,10 @@ mod tests {
             auth: AuthMethod::SshAgent,
             ..wire_preset()
         };
-        let file = PresetFile {
-            presets: vec![preset.clone()],
-        };
+        let text = toml::to_string(&preset).unwrap();
 
-        let reloaded = PresetFile::from_toml(&file.to_toml()).unwrap();
-
-        assert!(file.to_toml().contains("type = \"ssh-agent\""));
-        assert_eq!(reloaded, file);
+        assert!(text.contains("type = \"ssh-agent\""));
+        assert_eq!(toml::from_str::<DestinationPreset>(&text).unwrap(), preset);
         assert_eq!(
             preset.resolve().unwrap().credential,
             Credential::Agent { socket: None }
@@ -748,34 +659,6 @@ mod tests {
 
     const SAMPLE_FINGERPRINT: &str =
         "a3f5c3e0d6c9f7b1e4a2d8c6b0a9d7e5f3c1b8a6d4c2e0f8a6b4d2c0e8f6a4b2";
-
-    #[test]
-    fn a_pinned_certificate_round_trips_through_toml_and_resolves() {
-        let preset = DestinationPreset {
-            pinned_certificate: Some(SAMPLE_FINGERPRINT.into()),
-            ..wire_preset()
-        };
-        let file = PresetFile {
-            presets: vec![preset],
-        };
-        let text = file.to_toml();
-        assert!(text.contains(&format!("pinned-certificate = \"{SAMPLE_FINGERPRINT}\"")));
-        assert_eq!(PresetFile::from_toml(&text).unwrap(), file);
-        let destination = file.presets[0].resolve().unwrap();
-        assert_eq!(
-            destination.pinned_certificate.as_deref(),
-            Some(SAMPLE_FINGERPRINT)
-        );
-    }
-
-    #[test]
-    fn an_unpinned_preset_omits_the_field_from_toml() {
-        let text = PresetFile {
-            presets: vec![wire_preset()],
-        }
-        .to_toml();
-        assert!(!text.contains("pinned-certificate"));
-    }
 
     #[test]
     fn an_invalid_pinned_fingerprint_is_rejected() {

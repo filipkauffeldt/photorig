@@ -3,7 +3,7 @@ use std::time::SystemTime;
 
 use photorig_core::file_replacement;
 pub(crate) use photorig_core::file_replacement::set_aside_as_bad;
-use photorig_transfer::PresetFile;
+use photorig_transfer::TrustedHostKeys;
 
 use crate::error::AppError;
 use crate::keymap_file::starter_keymap_toml;
@@ -100,22 +100,10 @@ impl ConfigFiles {
         Some(set_aside_as_bad(path))
     }
 
-    pub(crate) fn load_upload_presets(
-        &self,
-    ) -> Result<PresetFile, photorig_transfer::TransferError> {
-        match &self.upload_presets {
-            Some(path) => PresetFile::load(path),
-            None => Ok(PresetFile::default()),
-        }
-    }
-
-    pub(crate) fn set_aside_unreadable_upload_presets(&self) -> Option<std::io::Result<PathBuf>> {
-        let path = self.upload_presets.as_deref().filter(|_| self.writable)?;
-        Some(set_aside_as_bad(path))
-    }
-
-    pub(crate) fn save_upload_presets(&self, presets: &PresetFile) -> Result<(), AppError> {
-        self.write(self.upload_presets.as_deref(), &presets.to_toml())
+    pub(crate) fn trusted_host_keys(&self) -> Option<TrustedHostKeys> {
+        let database = self.state_database.clone().filter(|_| self.writable)?;
+        let trusted = photorig_state::trusted_host_keys(database, self.known_hosts.clone());
+        Some(trusted)
     }
 
     pub(crate) fn read_keymap(&self) -> Option<String> {

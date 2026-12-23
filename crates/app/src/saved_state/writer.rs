@@ -1,29 +1,33 @@
 use std::mem::discriminant;
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 
 use rune::Waker;
 
-use super::records::{Change, Records, SaveError};
+use super::records::{Change, Records, SaveError, UserSave};
 use crate::contained_panic::contain_a_panic;
+use crate::error::describe;
 use crate::inbox::{Inbox, Post};
+use crate::problem::Problem;
 
 enum Work {
     Save(Change),
+    SaveForTheUser(Box<UserSave>),
     RetryThenAnswer(Sender<()>),
 }
 
 #[derive(Debug)]
-pub(crate) enum NotSaved {
-    UploadQueue(SaveError),
-    State(SaveError),
+pub(crate) enum Report {
+    NotSaved(Problem),
+    Answered(Box<UserSave>, Result<(), SaveError>),
 }
 
 #[derive(Clone, Default)]
 pub(crate) struct StateWriter {
     thread: Option<Arc<WriterThread>>,
-    failures: Arc<Mutex<Inbox<NotSaved>>>,
+    reports: Arc<Mutex<Inbox<Report>>>,
+    why_nothing_can_be_saved: Option<String>,
 }
 
 struct WriterThread {
@@ -39,8 +43,8 @@ impl StateWriter {
     fn start_saving_with(
         save: impl FnMut(&Change) -> Result<(), SaveError> + Send + 'static,
     ) -> std::io::Result<Self> {
-        let failures = Inbox::default();
-        let report = failures.post();
+        let reports = Inbox::default();
+        let report = reports.post();
         let (work, received) = mpsc::channel();
         let thread = std::thread::Builder::new()
             .name("state-write".into())
@@ -51,8 +55,16 @@ impl StateWriter {
         };
         Ok(Self {
             thread: Some(Arc::new(thread)),
-            failures: Arc::new(Mutex::new(failures)),
+            reports: Arc::new(Mutex::new(reports)),
+            why_nothing_can_be_saved: None,
         })
+    }
+
+    pub(crate) fn that_cannot_save(why: String) -> Self {
+        Self {
+            why_nothing_can_be_saved: Some(why),
+            ..Self::default()
+        }
     }
 
     pub(crate) fn saves(&self) -> bool {
@@ -63,6 +75,19 @@ impl StateWriter {
         self.send(Work::Save(change));
     }
 
+    pub(crate) fn save_for_the_user(&self, save: UserSave) {
+        let save = Box::new(save);
+        if self.saves() {
+            self.send(Work::SaveForTheUser(save));
+            return;
+        }
+        let outcome = match &self.why_nothing_can_be_saved {
+            Some(why) => Err(SaveError::NothingCanBeSaved(why.clone())),
+            None => Ok(()),
+        };
+        self.inbox().post().send(Report::Answered(save, outcome));
+    }
+
     pub(crate) fn wait_until_written(&self) {
         let (answer, answered) = mpsc::channel();
         self.send(Work::RetryThenAnswer(answer));
@@ -70,15 +95,15 @@ impl StateWriter {
     }
 
     pub(crate) fn wake_through(&self, waker: Waker) {
-        let failures = self.failures.lock();
-        failures
-            .unwrap_or_else(PoisonError::into_inner)
-            .wake_through(waker);
+        self.inbox().wake_through(waker);
     }
 
-    pub(crate) fn take_failures(&self) -> Vec<NotSaved> {
-        let failures = self.failures.lock();
-        failures.unwrap_or_else(PoisonError::into_inner).take()
+    pub(crate) fn take_reports(&self) -> Vec<Report> {
+        self.inbox().take()
+    }
+
+    fn inbox(&self) -> MutexGuard<'_, Inbox<Report>> {
+        self.reports.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn send(&self, work: Work) {
@@ -100,20 +125,50 @@ impl Drop for WriterThread {
 fn save_what_arrives(
     received: Receiver<Work>,
     mut save: impl FnMut(&Change) -> Result<(), SaveError>,
-    report: &Post<NotSaved>,
+    report: &Post<Report>,
 ) {
     let mut unsaved = Unsaved::default();
     while let Ok(first) = received.recv() {
+        let mut for_the_user = Vec::new();
         let mut waiting = Vec::new();
         for work in std::iter::once(first).chain(received.try_iter()) {
             match work {
                 Work::Save(change) => unsaved.add(change),
+                Work::SaveForTheUser(save) => for_the_user.push(save),
                 Work::RetryThenAnswer(answer) => waiting.push(answer),
             }
         }
         unsaved.save_until_the_database_fails(&mut save, report);
+        for user_save in for_the_user {
+            unsaved.save_once_and_answer(user_save, &mut save, report);
+        }
         for answer in waiting {
             answer.send(()).ok();
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Group {
+    UploadQueue,
+    Destinations,
+    TheRest,
+}
+
+impl Group {
+    fn of(change: &Change) -> Self {
+        match change {
+            Change::UploadQueue(_) => Self::UploadQueue,
+            Change::SendOptions(_) => Self::Destinations,
+            _ => Self::TheRest,
+        }
+    }
+
+    fn summary(self) -> &'static str {
+        match self {
+            Self::UploadQueue => "Upload queue not saved",
+            Self::Destinations => "Upload destinations not saved",
+            Self::TheRest => "State not saved",
         }
     }
 }
@@ -121,8 +176,7 @@ fn save_what_arrives(
 #[derive(Default)]
 struct Unsaved {
     next_first: Vec<Change>,
-    has_reported_the_queue: bool,
-    has_reported_the_rest: bool,
+    reported: Vec<Group>,
 }
 
 impl Unsaved {
@@ -139,44 +193,70 @@ impl Unsaved {
     fn save_until_the_database_fails(
         &mut self,
         save: &mut impl FnMut(&Change) -> Result<(), SaveError>,
-        report: &Post<NotSaved>,
+        report: &Post<Report>,
     ) {
         while let Some(change) = self.next_first.first() {
-            let saved = contain_a_panic(|| save(change)).unwrap_or(Err(SaveError::WriterStopped));
-            let is_worth_retrying = matches!(saved, Err(SaveError::Database(_)));
-            let not_saved_now = match is_worth_retrying {
-                true => &self.next_first[..],
-                false => &self.next_first[..1],
-            };
-            let is_the_queue =
-                (not_saved_now.iter()).any(|change| matches!(change, Change::UploadQueue(_)));
-            self.note_the_outcome(saved, is_the_queue, report);
-            if is_worth_retrying {
-                return;
+            match attempt(save, change) {
+                Ok(()) => {
+                    let saved = Group::of(change);
+                    self.reported.retain(|&group| group != saved);
+                    self.next_first.remove(0);
+                }
+                Err(failure @ SaveError::Database(_)) => {
+                    let waiting: Vec<Group> = self.next_first.iter().map(Group::of).collect();
+                    self.report_those_not_yet_reported(waiting, &failure, report);
+                    return;
+                }
+                Err(failure) => {
+                    let group = Group::of(change);
+                    self.report_those_not_yet_reported(vec![group], &failure, report);
+                    self.next_first.remove(0);
+                }
             }
-            self.next_first.remove(0);
         }
     }
 
-    fn note_the_outcome(
+    fn save_once_and_answer(
         &mut self,
-        saved: Result<(), SaveError>,
-        is_the_queue: bool,
-        report: &Post<NotSaved>,
+        user_save: Box<UserSave>,
+        save: &mut impl FnMut(&Change) -> Result<(), SaveError>,
+        report: &Post<Report>,
     ) {
-        let (has_reported, not_saved): (_, fn(SaveError) -> NotSaved) = match is_the_queue {
-            true => (&mut self.has_reported_the_queue, NotSaved::UploadQueue),
-            false => (&mut self.has_reported_the_rest, NotSaved::State),
-        };
-        let had_reported_a_failure = *has_reported;
-        *has_reported = saved.is_err();
-        if let Err(failure) = saved {
-            eprintln!("saved state: {failure}");
-            if !had_reported_a_failure {
-                report.send(not_saved(failure));
+        let change = Change::ByTheUser(user_save);
+        let outcome = attempt(save, &change);
+        if outcome.is_ok() {
+            self.reported.retain(|&group| group != Group::Destinations);
+        }
+        if let Change::ByTheUser(user_save) = change {
+            report.send(Report::Answered(user_save, outcome));
+        }
+    }
+
+    fn report_those_not_yet_reported(
+        &mut self,
+        not_saved: Vec<Group>,
+        failure: &SaveError,
+        report: &Post<Report>,
+    ) {
+        for group in not_saved {
+            if !self.reported.contains(&group) {
+                self.reported.push(group);
+                let problem = Problem::new(group.summary(), describe(failure));
+                report.send(Report::NotSaved(problem));
             }
         }
     }
+}
+
+fn attempt(
+    save: &mut impl FnMut(&Change) -> Result<(), SaveError>,
+    change: &Change,
+) -> Result<(), SaveError> {
+    let saved = contain_a_panic(|| save(change)).unwrap_or(Err(SaveError::WriterStopped));
+    if let Err(failure) = &saved {
+        eprintln!("saved state: {failure}");
+    }
+    saved
 }
 
 #[cfg(test)]
@@ -259,7 +339,7 @@ mod tests {
             writer.wait_until_written();
         }
 
-        assert_eq!(writer.take_failures().len(), 2);
+        assert_eq!(writer.take_reports().len(), 2);
     }
 
     #[test]
@@ -271,10 +351,13 @@ mod tests {
         writer.save(Change::UploadQueue(Default::default()));
         writer.wait_until_written();
 
-        assert!(matches!(
-            writer.take_failures()[..],
-            [NotSaved::State(_), NotSaved::UploadQueue(_)]
-        ));
+        let summaries: Vec<String> = (writer.take_reports().into_iter())
+            .map(|report| match report {
+                Report::NotSaved(problem) => problem.summary,
+                answered => panic!("nothing was asked for: {answered:?}"),
+            })
+            .collect();
+        assert_eq!(summaries, ["State not saved", "Upload queue not saved"]);
     }
 
     #[test]

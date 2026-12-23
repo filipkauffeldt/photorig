@@ -469,7 +469,7 @@ impl State {
             return false;
         }
         let destination = self.default_destination_name();
-        let options = self.settings.saved_upload_options(destination.as_deref());
+        let options = self.uploads_ui.send_options_for(destination.as_deref());
         self.overlay.top =
             Overlay::UploadDialog(Box::new(UploadDialog::remembered(destination, &options)));
         true

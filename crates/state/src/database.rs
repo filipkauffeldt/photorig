@@ -11,7 +11,7 @@ const BUSY_TIMEOUT: Duration = Duration::from_secs(10);
 const SIDE_FILES: [&str; 2] = ["-wal", "-shm"];
 
 // `user_version` counts the steps applied: a change to the tables is a new step at the end.
-const SCHEMA_STEPS: [&str; 3] = [
+const SCHEMA_STEPS: [&str; 4] = [
     "
     CREATE TABLE imported_sources (source TEXT PRIMARY KEY);
     CREATE TABLE recent_folders (entry PRIMARY KEY, position INTEGER NOT NULL);
@@ -52,6 +52,16 @@ const SCHEMA_STEPS: [&str; 3] = [
     );
     CREATE INDEX upload_marks_of_photo ON upload_marks (photo);
 ",
+    "
+    CREATE TABLE destinations (
+        id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        preset TEXT NOT NULL,
+        options TEXT,
+        imported_as TEXT
+    );
+    CREATE TABLE known_hosts (line TEXT NOT NULL);
+",
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -72,6 +82,10 @@ pub enum StateError {
     },
     #[error("cannot use the state database: {0}")]
     Database(#[from] rusqlite::Error),
+    #[error("the trusted host keys have not been read into the database yet")]
+    HostKeysNotImported,
+    #[error(transparent)]
+    Transfer(#[from] photorig_transfer::TransferError),
 }
 
 impl StateError {
@@ -121,7 +135,7 @@ pub fn open_or_start_over(path: &Path) -> Result<OpenedStateDatabase, StateError
     })
 }
 
-fn open(path: &Path) -> Result<StateDatabase, StateError> {
+pub(crate) fn open(path: &Path) -> Result<StateDatabase, StateError> {
     create_the_folder_of(path)?;
     let mut connection = Connection::open(path)?;
     connection.busy_timeout(BUSY_TIMEOUT)?;

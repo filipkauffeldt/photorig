@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
@@ -9,7 +8,6 @@ use crate::info_rows::HiddenInfoRows;
 use crate::metadata::CaptionStartRules;
 use crate::saved_filters::SavedFilter;
 use crate::saved_state::state_keys_in;
-use crate::send::SendOptions;
 
 // PhotoRig 0.x rejects a whole settings file whose `copy_fields` names a field it does not know,
 // so that key holds only the fields it knows: the first of `FieldName::ALL`.
@@ -25,7 +23,6 @@ pub(crate) struct Settings {
     pub(crate) copy_fields: CopyFields,
     pub(crate) general: General,
     pub(crate) editor: ExternalEditor,
-    pub(crate) uploads: UploadPreferences,
     pub(crate) updates: UpdatePreferences,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) saved_filters: Vec<SavedFilter>,
@@ -38,12 +35,6 @@ pub(crate) struct Settings {
 pub(crate) struct UpdatePreferences {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) check_at_startup: Option<bool>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub(crate) struct UploadPreferences {
-    pub(crate) options: BTreeMap<String, SendOptions>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -158,18 +149,10 @@ pub(crate) fn load(path: &Path) -> Result<Settings, SettingsError> {
             message: source.to_string(),
         })?;
     settings.state_once_kept_here = state_keys_in(&toml_text);
-    Ok(settings.with_send_size_limits_in_range())
+    Ok(settings)
 }
 
 impl Settings {
-    fn with_send_size_limits_in_range(mut self) -> Self {
-        self.uploads.options = std::mem::take(&mut self.uploads.options)
-            .into_iter()
-            .map(|(destination, options)| (destination, options.with_size_limit_in_range()))
-            .collect();
-        self
-    }
-
     pub(crate) fn to_toml(&self) -> Result<String, toml::ser::Error> {
         if self.state_once_kept_here.is_empty() {
             return toml::to_string_pretty(self);
@@ -473,11 +456,8 @@ pub(crate) enum PairFile {
 
 #[cfg(test)]
 mod tests {
-    use photorig_transfer::IfExists;
-
     use super::*;
     use crate::metadata::{CaptionStartRule, RuleKind};
-    use crate::send::{GridPosition, PairedFiles, Transmit, Watermark, WatermarkMark};
 
     fn loaded_from(toml_text: &str) -> Settings {
         let folder = tempfile::tempdir().unwrap();
@@ -511,101 +491,13 @@ mod tests {
 
         let awkward =
             |name: &[u8]| PathBuf::from(std::ffi::OsString::from_vec([b"/photos/", name].concat()));
-        let mut settings = Settings {
+        let settings = Settings {
             code_replacement_files: vec![awkward(b"codes\x80.txt"), PathBuf::from("/plain")],
             ..Settings::default()
         };
-        settings.uploads.options.insert(
-            "agency".into(),
-            SendOptions {
-                upload_log_folder: Some(awkward(b"logs\xe9")),
-                watermark: Some(Watermark {
-                    mark: WatermarkMark::Logo {
-                        file: awkward(b"logo\xe9.png"),
-                    },
-                    position: GridPosition::TopRight,
-                    size_percent: 25,
-                    opacity_percent: 70,
-                }),
-                ..SendOptions::default()
-            },
-        );
-
         let reloaded = loaded_from(&settings.to_toml().unwrap());
 
         assert_eq!(reloaded, settings);
-    }
-
-    #[test]
-    fn a_size_limit_beyond_what_the_field_allows_is_clamped_on_loading() {
-        let settings = loaded_from("[uploads.options.agency]\nsize_limit_megabytes = 1e30\n");
-
-        let options = &settings.uploads.options["agency"];
-
-        assert_eq!(options.size_limit_megabytes, Some(100.0));
-        assert_eq!(options.size_limit_bytes(), Some(100_000_000));
-    }
-
-    #[test]
-    fn send_options_survive_a_trip_through_settings_toml() {
-        let mut settings = Settings::default();
-        settings.uploads.options.insert(
-            "agency".into(),
-            SendOptions {
-                if_exists: IfExists::RenameUniquely,
-                transmit: Transmit::SavedAsJpeg,
-                jpeg_quality: 82,
-                size_limit_megabytes: Some(2.5),
-                paired_files: PairedFiles::JpegOnly,
-                voice_memos: true,
-                apply_crop: false,
-                convert_to_srgb: true,
-                resize_long_edge: Some(2048),
-                watermark: Some(Watermark {
-                    mark: WatermarkMark::Logo {
-                        file: PathBuf::from("/logos/agency.png"),
-                    },
-                    position: GridPosition::TopRight,
-                    size_percent: 25,
-                    opacity_percent: 70,
-                }),
-                metadata_template: Some(PathBuf::from("/templates/web.toml")),
-                rename_template: "{filenamebase}-{seq:4}".into(),
-                next_sequence: 41,
-                save_copy: true,
-                save_copy_folder: "/backup/sent".into(),
-                upload_log_folder: Some(PathBuf::from("/logs")),
-            },
-        );
-
-        let reloaded: Settings = toml::from_str(&settings.to_toml().unwrap()).unwrap();
-
-        assert_eq!(reloaded, settings);
-    }
-
-    #[test]
-    fn settings_saved_before_send_options_existed_load_with_their_defaults() {
-        let settings: Settings = toml::from_str(
-            "[uploads.options.agency]\nrename_template = \"{filenamebase}\"\nresize_long_edge = 1600\n",
-        )
-        .unwrap();
-
-        let loaded = &settings.uploads.options["agency"];
-        assert_eq!(loaded.resize_long_edge, Some(1600));
-        assert_eq!(loaded.if_exists, IfExists::Replace);
-        assert_eq!(loaded.transmit, Transmit::Original);
-        assert_eq!(loaded.next_sequence, 1);
-    }
-
-    #[test]
-    fn upload_options_default_to_no_resize() {
-        assert_eq!(SendOptions::default().resize_long_edge, None);
-        assert_eq!(SendOptions::default().watermark, None);
-        let settings: Settings =
-            toml::from_str("[uploads.options.agency]\nrename_template = \"{filenamebase}\"\n")
-                .unwrap();
-        assert_eq!(settings.uploads.options["agency"].resize_long_edge, None);
-        assert!(Settings::default().uploads.options.is_empty());
     }
 
     #[test]

@@ -20,7 +20,7 @@ mod fake_agent;
 
 use photorig_transfer::{
     Credential, IfExists, JobId, Protocol, QueueOptions, ResolvedDestination, TransferError,
-    TrustProblem, UploadEvent, UploadJob, UploadQueue, known_hosts,
+    TrustProblem, TrustedHostKeys, UploadEvent, UploadJob, UploadQueue, known_hosts,
     test_connection_with_known_hosts,
 };
 
@@ -416,8 +416,37 @@ fn store_trusting_server(port: u16, directory: &Path) -> PathBuf {
         .get(&port)
         .cloned()
         .expect("the test server registered its host key");
-    known_hosts::remember_host_key(&store, "127.0.0.1", port, &host_key).unwrap();
+    remember(&store, port, &host_key, None);
     store
+}
+
+fn trusted_in(store: &Path) -> TrustedHostKeys {
+    let store = store.to_path_buf();
+    TrustedHostKeys::read_with(move || Ok(std::fs::read_to_string(&store).unwrap_or_default()))
+}
+
+fn remember(
+    store: &Path,
+    port: u16,
+    key: &russh::keys::ssh_key::PublicKey,
+    replaced: Option<&str>,
+) {
+    let stored = std::fs::read_to_string(store).unwrap_or_default();
+    let key = key.to_openssh().unwrap();
+    let line = known_hosts::line_to_remember(&stored, "127.0.0.1", port, &key, replaced)
+        .unwrap()
+        .expect("a key that is not stored yet");
+    let mut lines: Vec<&str> = stored
+        .lines()
+        .filter(|line| !known_hosts::line_names_host(line, "127.0.0.1", port))
+        .collect();
+    lines.push(&line);
+    std::fs::write(store, lines.join("\n")).unwrap();
+}
+
+fn remembered_in(store: &Path, port: u16) -> Vec<russh::keys::ssh_key::PublicKey> {
+    let stored = std::fs::read_to_string(store).unwrap_or_default();
+    known_hosts::remembered_keys(&stored, "127.0.0.1", port).unwrap()
 }
 
 fn spawn_test_sftp_server(state: Arc<TestState>) -> u16 {
@@ -475,7 +504,7 @@ fn quick_options(known_hosts: &Path) -> QueueOptions {
         connect_timeout: Duration::from_secs(5),
         idle_timeout: Duration::from_secs(5),
         completion_timeout: Duration::from_secs(10),
-        known_hosts_path: Some(known_hosts.to_path_buf()),
+        trusted_host_keys: Some(trusted_in(known_hosts)),
     }
 }
 
@@ -851,7 +880,7 @@ fn try_connect_with_store(
     test_connection_with_known_hosts(
         destination,
         Duration::from_secs(10),
-        Some(known_hosts_store),
+        Some(&trusted_in(known_hosts_store)),
     )
 }
 
@@ -893,11 +922,7 @@ fn an_unknown_host_key_is_refused_without_retrying_and_nothing_is_remembered() {
 
     assert_failed_with(&collected, job, "host key of 127.0.0.1 is not trusted");
     assert_eq!(count_retrying_events(&collected), 0);
-    assert!(
-        known_hosts::remembered_keys(&known_hosts_store, "127.0.0.1", port)
-            .unwrap()
-            .is_empty()
-    );
+    assert!(remembered_in(&known_hosts_store, port).is_empty());
     assert!(!temp.path().join("incoming").exists());
 }
 
@@ -948,21 +973,16 @@ fn the_same_upload_succeeds_after_the_presented_host_key_is_remembered() {
         panic!("expected an untrusted host key, got {refusal:?}");
     };
 
-    known_hosts::remember_presented_key(
-        Some(&known_hosts_store),
-        "127.0.0.1",
-        port,
-        &presented_key,
-    )
-    .unwrap();
+    let presented = russh::keys::ssh_key::PublicKey::from_openssh(&presented_key).unwrap();
+    remember(&known_hosts_store, port, &presented, None);
     let (collected, job) = run_one_upload(port, &source, &known_hosts_store);
 
     assert_succeeded(&collected, job);
     assert_eq!(
-        known_hosts::trusted_fingerprint(Some(&known_hosts_store), "127.0.0.1", port)
-            .unwrap()
-            .as_deref(),
-        Some(presented_fingerprint.as_str())
+        trusted_in(&known_hosts_store)
+            .fingerprint_for("127.0.0.1", port)
+            .unwrap(),
+        Some(presented_fingerprint)
     );
 }
 
@@ -980,8 +1000,7 @@ fn a_later_connection_with_the_same_host_key_is_accepted() {
 
     assert_succeeded(&first_run, first_job);
     assert_succeeded(&second_run, second_job);
-    let remembered = known_hosts::remembered_keys(&known_hosts_store, "127.0.0.1", port).unwrap();
-    assert_eq!(remembered.len(), 1);
+    assert_eq!(remembered_in(&known_hosts_store, port).len(), 1);
 }
 
 #[test]
@@ -991,14 +1010,13 @@ fn a_changed_host_key_fails_the_connection_without_retrying() {
     let port = spawn_test_sftp_server(state);
     let source = upload_source_file(temp.path());
     let known_hosts_store = temp.path().join("known_hosts");
-    known_hosts::remember_host_key(&known_hosts_store, "127.0.0.1", port, &unrelated_host_key())
-        .unwrap();
+    remember(&known_hosts_store, port, &unrelated_host_key(), None);
 
     let (collected, job) = run_one_upload(port, &source, &known_hosts_store);
 
     assert_failed_with(&collected, job, "host key for 127.0.0.1 changed");
     assert_eq!(count_retrying_events(&collected), 0);
-    let remembered = known_hosts::remembered_keys(&known_hosts_store, "127.0.0.1", port).unwrap();
+    let remembered = remembered_in(&known_hosts_store, port);
     assert_eq!(remembered.len(), 1, "the changed key was not recorded");
 }
 
@@ -1008,13 +1026,12 @@ fn a_changed_host_key_names_the_presented_fingerprint_and_can_be_trusted_after_r
     let state = Arc::new(password_state(temp.path()));
     let port = spawn_test_sftp_server(state);
     let known_hosts_store = temp.path().join("known_hosts");
-    known_hosts::remember_host_key(&known_hosts_store, "127.0.0.1", port, &unrelated_host_key())
-        .unwrap();
+    remember(&known_hosts_store, port, &unrelated_host_key(), None);
     let destination = sftp_destination(port, "/incoming", password_credential());
     let refusal = test_connection_with_store(&destination, &known_hosts_store);
 
     let TransferError::HostKeyChanged {
-        presented_fingerprint,
+        remembered_fingerprint,
         presented_key,
         ..
     } = &refusal
@@ -1022,33 +1039,33 @@ fn a_changed_host_key_names_the_presented_fingerprint_and_can_be_trusted_after_r
         panic!("expected a changed host key, got {refusal:?}");
     };
     assert_eq!(refusal.trust_problem(), Some(TrustProblem::HostKeyChanged));
-    known_hosts::trust_presented_key(Some(&known_hosts_store), "127.0.0.1", port, presented_key)
-        .unwrap();
-
-    assert_eq!(
-        known_hosts::trusted_fingerprint(Some(&known_hosts_store), "127.0.0.1", port)
-            .unwrap()
-            .as_deref(),
-        Some(presented_fingerprint.as_str())
+    let presented = russh::keys::ssh_key::PublicKey::from_openssh(presented_key).unwrap();
+    remember(
+        &known_hosts_store,
+        port,
+        &presented,
+        Some(remembered_fingerprint),
     );
+
     assert!(try_connect_with_store(&destination, &known_hosts_store).is_ok());
 }
 
 #[test]
-fn forgetting_the_host_key_makes_the_next_connection_ask_again() {
+fn host_keys_that_cannot_be_read_refuse_the_connection_instead_of_offering_trust() {
     let temp = tempfile::tempdir().unwrap();
-    let state = Arc::new(password_state(temp.path()));
-    let port = spawn_test_sftp_server(state);
-    let known_hosts_store = store_trusting_server(port, temp.path());
+    let port = spawn_test_sftp_server(Arc::new(password_state(temp.path())));
     let destination = sftp_destination(port, "/incoming", password_credential());
+    let unreadable = TrustedHostKeys::read_with(|| Err("the database is locked".to_owned()));
 
-    assert!(known_hosts::forget_host(&known_hosts_store, "127.0.0.1", port).unwrap());
-    let refusal = test_connection_with_store(&destination, &known_hosts_store);
+    let refusal =
+        test_connection_with_known_hosts(&destination, Duration::from_secs(10), Some(&unreadable))
+            .unwrap_err();
 
     assert!(
-        matches!(refusal, TransferError::HostKeyNotTrusted { .. }),
+        matches!(refusal, TransferError::KnownHostsUnreadable { .. }),
         "{refusal:?}"
     );
+    assert_eq!(refusal.trust_problem(), None);
 }
 
 fn send_named_with_policy(
@@ -1403,7 +1420,7 @@ fn sign_in_to(
     test_connection_with_known_hosts(
         &destination,
         time_limit,
-        Some(&store_trusting_server(port, folder)),
+        Some(&trusted_in(&store_trusting_server(port, folder))),
     )
 }
 

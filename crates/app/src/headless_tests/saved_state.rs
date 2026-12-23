@@ -419,6 +419,8 @@ fn as_the_version_without_saved_uploads_left_it(database: &Path) {
             "DELETE FROM imported_sources WHERE source LIKE 'upload-%';
              DROP TABLE upload_queue;
              DROP TABLE upload_marks;
+             DROP TABLE destinations;
+             DROP TABLE known_hosts;
              PRAGMA user_version = 2;",
         )
         .unwrap();

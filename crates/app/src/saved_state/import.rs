@@ -1,8 +1,9 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use photorig_core::path::display_path;
-use photorig_state::{QueuedUploadKey, StateDatabase, Writing};
+use photorig_state::{QueuedUploadKey, StateDatabase, StateError, Writing};
+use photorig_transfer::TransferError;
 use serde::Deserialize;
 
 use super::records::{Change, ListsAsLastSaved, SaveError, write};
@@ -15,6 +16,7 @@ use crate::panels::Panels;
 use crate::problem::Problem;
 use crate::recent_templates::RecentTemplates;
 use crate::saved_folder_view::SavedFolderView;
+use crate::send::SendOptions;
 use crate::sidebar_layout::SidebarLayout;
 use crate::state::DialogFolders;
 use crate::thumbnails_per_row::ThumbnailsPerRow;
@@ -23,6 +25,7 @@ use crate::upload::queue_file::{self, QueueFile, QueueFileError, SentRecord};
 
 const FOLDER_VIEWS_FORMAT_VERSION: u32 = 1;
 const UNREADABLE_QUEUE: &str = "Upload queue could not be read";
+const UNREADABLE_DESTINATIONS: &str = "Upload destinations could not be read";
 const RETIRED_SETTINGS_KEYS: [&str; 11] = [
     "recent_folders",
     "folders_by_recency",
@@ -36,8 +39,9 @@ const RETIRED_SETTINGS_KEYS: [&str; 11] = [
     "metadata_template",
     "ingest",
 ];
-const RETIRED_KEYS_IN_TABLES: [(&str, &str); 2] = [
+const RETIRED_KEYS_IN_TABLES: [(&str, &str); 3] = [
     ("uploads", "last_destination"),
+    ("uploads", "options"),
     ("general", "thumbnails_per_row"),
 ];
 
@@ -50,20 +54,23 @@ enum Source {
     JobChoicesInSettings,
     UploadMarks,
     UploadQueue,
+    SendOptionsInSettings,
 }
 
 impl Source {
-    const ALL: [Source; 6] = [
+    const ALL: [Source; 7] = [
         Source::FoldersAndPanelsInSettings,
         Source::SidebarLayout,
         Source::FolderViews,
         Source::JobChoicesInSettings,
         Source::UploadMarks,
         Source::UploadQueue,
+        Source::SendOptionsInSettings,
     ];
-    const IN_SETTINGS: [Source; 2] = [
+    const IN_SETTINGS: [Source; 3] = [
         Source::FoldersAndPanelsInSettings,
         Source::JobChoicesInSettings,
+        Source::SendOptionsInSettings,
     ];
 
     fn recorded_name(self) -> &'static str {
@@ -74,6 +81,7 @@ impl Source {
             Source::JobChoicesInSettings => "job choices in settings.toml",
             Source::UploadMarks => "upload-marks.txt",
             Source::UploadQueue => "upload-queue.toml",
+            Source::SendOptionsInSettings => "send options in settings.toml",
         }
     }
 }
@@ -92,7 +100,10 @@ pub(super) struct OldSources {
     pub(crate) folder_views: Option<PathBuf>,
     pub(crate) upload_marks: Option<PathBuf>,
     pub(crate) upload_queue: Option<PathBuf>,
+    pub(crate) upload_presets: Option<PathBuf>,
+    pub(crate) known_hosts: Option<PathBuf>,
     pub(super) marks_found: OldMarks,
+    pub(super) has_the_destinations: bool,
     pub(crate) problems: Vec<Problem>,
 }
 
@@ -108,6 +119,19 @@ pub(super) enum OldMarks {
 pub(crate) struct OldSettingsState {
     folders_and_panels: OldFoldersAndPanels,
     job_choices: OldJobChoices,
+    send_options: OldSendOptions,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct OldSendOptions {
+    uploads: OldSendOptionsByName,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct OldSendOptionsByName {
+    options: BTreeMap<String, SendOptions>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -184,7 +208,8 @@ impl OldSettingsState {
     pub(crate) fn from_keys(keys: toml::Table) -> Result<Self, toml::de::Error> {
         Ok(Self {
             folders_and_panels: keys.clone().try_into()?,
-            job_choices: keys.try_into()?,
+            job_choices: keys.clone().try_into()?,
+            send_options: keys.try_into()?,
         })
     }
 }
@@ -219,6 +244,15 @@ impl OldFoldersAndPanels {
         .into_iter()
         .flatten()
         .collect()
+    }
+}
+
+impl OldSendOptions {
+    fn into_changes(self) -> Vec<Change> {
+        let options = (self.uploads.options.into_iter())
+            .map(|(name, options)| (name, options.with_size_limit_in_range()))
+            .collect();
+        vec![Change::ImportedSendOptions(options)]
     }
 }
 
@@ -273,6 +307,8 @@ pub(super) fn is_still_to_import_settings(database: &StateDatabase) -> bool {
 }
 
 pub(super) fn import(database: &mut StateDatabase, old: &mut OldSources) -> Result<(), SaveError> {
+    import_the_old_destinations(database, old)?;
+    import_the_old_host_keys(database, old)?;
     if is_everything_imported(database)? {
         return Ok(());
     }
@@ -286,6 +322,68 @@ pub(super) fn import(database: &mut StateDatabase, old: &mut OldSources) -> Resu
         Ok::<_, SaveError>(())
     })?;
     delete_the_imported_files(&files_to_delete);
+    Ok(())
+}
+
+fn import_the_old_destinations(
+    database: &mut StateDatabase,
+    old: &mut OldSources,
+) -> Result<(), SaveError> {
+    match database.import_destinations(old.upload_presets.as_deref()) {
+        Ok(passwords_not_moved) => {
+            for not_moved in passwords_not_moved {
+                let destination = not_moved.destination;
+                eprintln!(
+                    "preset {destination}: password not moved: {}",
+                    not_moved.failure
+                );
+            }
+        }
+        Err(StateError::Transfer(failure)) => set_aside_the_unreadable_destinations(
+            database,
+            old.upload_presets.as_deref(),
+            &failure,
+            &mut old.problems,
+        )?,
+        Err(failure) => return Err(failure.into()),
+    }
+    old.has_the_destinations = database.destinations_are_imported()?;
+    Ok(())
+}
+
+fn set_aside_the_unreadable_destinations(
+    database: &mut StateDatabase,
+    path: Option<&Path>,
+    failure: &TransferError,
+    problems: &mut Vec<Problem>,
+) -> Result<(), SaveError> {
+    let is_damaged = matches!(failure, TransferError::PresetFileInvalid { .. });
+    let kept = path
+        .filter(|_| is_damaged)
+        .and_then(|path| config_files::set_aside_as_bad(path).ok());
+    let detail = match kept {
+        Some(kept) => {
+            database.import_destinations(path)?;
+            format!(
+                "{}. The file was kept as {}.",
+                describe(failure),
+                display_path(&kept)
+            )
+        }
+        None => describe(failure),
+    };
+    problems.push(Problem::new(UNREADABLE_DESTINATIONS, detail));
+    Ok(())
+}
+
+fn import_the_old_host_keys(
+    database: &mut StateDatabase,
+    old: &mut OldSources,
+) -> Result<(), SaveError> {
+    match database.import_known_hosts(old.known_hosts.as_deref()) {
+        Err(StateError::Transfer(failure)) => eprintln!("saved state: {failure}"),
+        imported => imported?,
+    }
     Ok(())
 }
 
@@ -325,6 +423,12 @@ fn read_old_source(source: Source, old: &mut OldSources) -> OldData<FoundInSourc
         Source::FolderViews => read_old_file(old.folder_views.as_deref(), read_folder_views),
         Source::UploadMarks => read_old_marks(old),
         Source::UploadQueue => read_old_queue(old),
+        Source::SendOptionsInSettings => match old.has_the_destinations {
+            true => read_old_settings(&mut old.settings, |settings| {
+                std::mem::take(&mut settings.send_options).into_changes()
+            }),
+            false => OldData::RetryNextStart,
+        },
     }
 }
 

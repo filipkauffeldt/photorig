@@ -4,9 +4,9 @@ mod startup;
 mod writer;
 
 pub(crate) use import::{OldData, OldSettingsState, state_keys_in};
-pub(crate) use records::{Change, SavedState};
+pub(crate) use records::{Change, SaveError, SavedState, UserSave};
 pub(crate) use startup::StateAtStart;
-pub(crate) use writer::{NotSaved, StateWriter};
+pub(crate) use writer::{Report, StateWriter};
 
 #[cfg(test)]
 pub(crate) fn saved_in(database: &std::path::Path) -> SavedState {

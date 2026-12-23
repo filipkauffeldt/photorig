@@ -24,10 +24,10 @@ pub(crate) struct RestoredState {
 }
 
 impl RestoredState {
-    fn without_saving(problems: Vec<Problem>) -> Self {
+    fn without_saving(writer: StateWriter, problems: Vec<Problem>) -> Self {
         Self {
             saved: SavedState::default(),
-            writer: StateWriter::default(),
+            writer,
             has_taken_the_settings_state: false,
             problems,
         }
@@ -58,10 +58,10 @@ impl StateAtStart {
         old_settings: OldData<OldSettingsState>,
     ) -> RestoredState {
         let opened = match self {
-            Self::NotKept => return RestoredState::without_saving(Vec::new()),
-            Self::Unavailable(failure) => {
-                return RestoredState::without_saving(vec![state_not_saved(&failure)]);
+            Self::NotKept => {
+                return RestoredState::without_saving(StateWriter::default(), Vec::new());
             }
+            Self::Unavailable(failure) => return could_not_keep_state(&failure, Vec::new()),
             Self::Opened(opened) => opened,
         };
         let mut old = OldSources {
@@ -70,6 +70,8 @@ impl StateAtStart {
             folder_views: config.folder_views.clone(),
             upload_marks: config.upload_marks.clone(),
             upload_queue: config.upload_queue.clone(),
+            upload_presets: config.upload_presets.clone(),
+            known_hosts: config.known_hosts.clone(),
             ..OldSources::default()
         };
         let damaged = opened.damaged_one_kept_as.as_deref().map(state_was_damaged);
@@ -83,10 +85,7 @@ impl StateAtStart {
                     ..restored
                 }
             }
-            Err(failure) => {
-                problems.push(state_not_saved(&failure));
-                RestoredState::without_saving(problems)
-            }
+            Err(failure) => could_not_keep_state(&failure, problems),
         }
     }
 }
@@ -104,18 +103,21 @@ fn restore(mut database: StateDatabase, old: &mut OldSources) -> Result<Restored
     })
 }
 
-fn state_not_saved(failure: &SaveError) -> Problem {
-    let outcome = "Queued uploads are not restored, and changes to folders, views, panels, \
-        ingest choices and uploads will not be saved.";
-    Problem::new(
-        "State not saved",
-        format!("{}. {outcome}", describe(failure)),
-    )
+fn could_not_keep_state(failure: &SaveError, mut problems: Vec<Problem>) -> RestoredState {
+    let why = describe(failure);
+    let outcome = "Queued uploads, upload destinations and trusted servers are not restored, and \
+        changes to folders, views, panels, ingest choices and uploads will not be saved.";
+    problems.push(Problem::new("State not saved", format!("{why}. {outcome}")));
+    RestoredState::without_saving(StateWriter::that_cannot_save(why), problems)
 }
 
 fn state_was_damaged(kept: &Path) -> Problem {
     Problem::new(
         "Saved state was damaged",
-        format!("It was kept as {}.", display_path(kept)),
+        format!(
+            "It was kept as {}. What was saved in it, upload destinations and trusted servers \
+             included, is not restored.",
+            display_path(kept)
+        ),
     )
 }

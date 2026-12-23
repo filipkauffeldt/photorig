@@ -172,7 +172,7 @@ impl State {
         self.metadata.wait_for_saves();
         self.remember_and_save_the_folder_views();
         self.wait_for_the_state_to_be_written();
-        self.apply_state_write_failures();
+        self.apply_state_write_reports();
         self.wait_for_the_settings_to_be_written();
         self.apply_settings_write_failures();
     }

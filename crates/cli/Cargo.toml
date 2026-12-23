@@ -12,10 +12,12 @@ photorig-preview.workspace = true
 photorig-meta.workspace = true
 photorig-ingest.workspace = true
 photorig-transfer.workspace = true
+photorig-state = { path = "../state" }
 clap.workspace = true
 anyhow.workspace = true
 toml.workspace = true
 rpassword = "7"
+dirs = "7"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
