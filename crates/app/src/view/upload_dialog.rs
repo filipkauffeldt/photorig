@@ -3,7 +3,7 @@ use rune_kit::{Button, ButtonVariant, ControlSize, Select};
 
 use super::dialog_header;
 use super::send_options::{
-    group_title, if_exists_row, labelled_row, operations_rows, transmit_rows, videos_row,
+    group_title, if_exists_row, labelled_row, operations_rows, size_row, transmit_rows, videos_row,
 };
 use crate::send::Transmit;
 use crate::state::{Browsing, DraftSlot, State, UploadDialog, UploadsUi};
@@ -33,6 +33,11 @@ pub(super) fn upload_dialog(state: &State, dialog: &UploadDialog, popups: &mut V
         .child(if_exists_row(&dialog.options, SLOT))
         .child(group_title("Transmit"))
         .children(transmit_rows(&dialog.options, SLOT))
+        .children(
+            state
+                .small_preview_line()
+                .map(|line| size_row(line, "upload-size")),
+        )
         // Watermarking and resizing come with saving as JPEG, which leaves videos out.
         .children(
             (dialog.options.transmit == Transmit::SavedAsJpeg

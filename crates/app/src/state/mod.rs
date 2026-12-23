@@ -86,6 +86,7 @@ mod send_option_choices;
 mod send_options_draft;
 mod settings_keys;
 mod settings_writer;
+mod small_previews;
 mod state_saving;
 mod subfolder_scan;
 mod template_editor;

@@ -210,6 +210,7 @@ impl Photos {
         self.shooting_info.clear();
         self.partly_known_shooting_info.clear();
         self.shooting_info_generation += 1;
+        self.preview_sizes.forget_all();
     }
 
     pub(in crate::state) fn forget_what_was_read_of(&mut self, index: usize) -> Option<ImageId> {
@@ -217,6 +218,7 @@ impl Photos {
         self.shooting_info.remove(&photo);
         self.partly_known_shooting_info.remove(&photo);
         self.shooting_info_generation += 1;
+        self.preview_sizes.forget(photo);
         self.orientations.remove(&index);
         self.crops.remove(&photo);
         Some(photo)
@@ -233,7 +235,7 @@ impl Photos {
         };
         self.shooting_info
             .get(&record.id)
-            .is_some_and(|info| info.only_a_preview)
+            .is_some_and(|info| info.preview_only_long_edge.is_some())
     }
 
     pub(crate) fn focus_points_of(&self, index: usize) -> Option<&FocusPoints> {

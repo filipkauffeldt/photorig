@@ -50,6 +50,8 @@ Each preset also stores default sending options, which you can override per batc
 - **Voice memos**: Optionally include attached camera voice memos.
 - **Operations**: When sending as JPEG, you can apply the photo's **Crop**, **Resize**, **Convert to sRGB**, and add a **Watermark**. For all transfers, you can apply a **Template**, **Rename** files on upload, **Save copy** locally, and write an **Upload log**.
 
+Some cameras, such as the Sony α7 III, α9 II and α6400, put only a 1616 px preview in their raw files, so a JPEG made from such a raw is no larger than that. The Upload dialog says how many photos this applies to. For full size, shoot RAW + JPEG on those cameras and send the **JPEG**, or export from a raw editor.
+
 **Convert to sRGB** is off by default. It converts pictures from Adobe RGB and other RGB color profiles, and marks the sent file as sRGB with an embedded profile. A watermark keeps its own colors. Originals sent unchanged are never converted. A photo whose colors cannot be converted, because its profile is damaged, is neither RGB nor grey, or it is marked uncalibrated and has no profile, is not sent and shows the reason. A JPEG made from a picture with a grey profile is converted whether this is on or not.
 
 ## Uploading photos

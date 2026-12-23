@@ -109,6 +109,7 @@ mod tag {
     pub(super) const NIKON_COLOR_SPACE: u16 = 0x001E;
     // https://exiftool.org/TagNames/Canon.html#Main
     pub(super) const CANON_COLOR_SPACE: u16 = 0x00B4;
+    pub(super) const CANON_TIME_INFO: u16 = 0x0035;
     pub(super) const NIKON_SHUTTER_COUNT: u16 = 0x00A7;
     pub(super) const NIKON_LENS_DATA: u16 = 0x0098;
     pub(super) const NIKON_AF_INFO_2: u16 = 0x00B7;

@@ -160,7 +160,7 @@ fn overlay(state: &State, popups: &mut Vec<El>) -> Option<El> {
             let selects_a_video = state
                 .photos
                 .holds_a_video_among(state.browsing.action_targets());
-            export::export_dialog(dialog, selects_a_video)
+            export::export_dialog(dialog, selects_a_video, state.small_preview_line())
         }
         Overlay::TemplatePicker => template_picker::template_dialog(&state.metadata_tools),
         Overlay::TemplateEditor(editor) => template_editor::editor_dialog(state, editor, popups),
