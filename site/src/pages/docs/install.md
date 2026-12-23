@@ -18,7 +18,7 @@ Run the `.exe` installer. It installs for the current user, creates a Start menu
 
 Because releases are unsigned, Microsoft Defender SmartScreen may display "Windows protected your PC". Choose **More info**, then **Run anyway**.
 
-Settings and upload presets live in `%APPDATA%\photorig`, and saved passwords live in Windows Credential Manager. Both survive upgrades and reinstalls.
+Settings, upload presets and what PhotoRig remembers between starts, such as the folder list and panel sizes, live in `%APPDATA%\photorig`, and saved passwords live in Windows Credential Manager. Both survive upgrades and reinstalls.
 
 ## macOS
 
@@ -26,7 +26,7 @@ Open the `.dmg` disk image and drag **PhotoRig** into **Applications**.
 
 Because releases are signed ad hoc rather than notarized by Apple, Gatekeeper blocks the first launch. Open **System Settings → Privacy & Security** and choose **Open Anyway**.
 
-Settings and upload presets live in `~/Library/Application Support/photorig`, and saved passwords live in macOS Keychain.
+Settings, upload presets and what PhotoRig remembers between starts, such as the folder list and panel sizes, live in `~/Library/Application Support/photorig`, and saved passwords live in macOS Keychain.
 
 ## Linux
 
@@ -37,7 +37,7 @@ PhotoRig ships two x64 packages for Linux.
 | `.AppImage` | Run `chmod +x photorig-*.AppImage`, then launch the file directly. |
 | `.rpm` | Install on Fedora, RHEL, or openSUSE with `sudo dnf install ./photorig-*.rpm`. |
 
-Settings and upload presets live in `~/.config/photorig`, and saved passwords live in your desktop Secret Service (GNOME Keyring or KWallet).
+Settings and upload presets live in `~/.config/photorig`. What PhotoRig remembers between starts, such as the folder list and panel sizes, lives in `~/.local/share/photorig`. Saved passwords live in your desktop Secret Service (GNOME Keyring or KWallet).
 
 ## Verify a download
 
