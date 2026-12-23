@@ -13,11 +13,6 @@ pub(super) fn general_settings(settings: &Settings) -> El {
         .w_full()
         .gap(space::M)
         .child(setting_row("Auto-advance", auto_advance_switch(settings)))
-        .child(setting_row(
-            "Check spelling",
-            check_spelling_switch(settings),
-        ))
-        .children(missing_dictionary_line())
         .child(setting_row("Show crop", show_crop_switch(settings)))
         .child(setting_row(
             "Show focus point",
@@ -29,6 +24,11 @@ pub(super) fn general_settings(settings: &Settings) -> El {
         ))
         .child(sort_setting(settings))
         .child(setting_row("Reverse order", reverse_order_switch(settings)))
+        .child(setting_row(
+            "Check spelling",
+            check_spelling_switch(settings),
+        ))
+        .children(missing_dictionary_line())
         .child(setting_row("Version", version_text()))
         .child(setting_row("Diagnostics", copy_diagnostics_button()))
 }
