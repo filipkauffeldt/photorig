@@ -1,8 +1,8 @@
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use photorig_core::{is_heif_path, is_video_path};
+use photorig_core::{is_heif_path, is_picture_path, is_video_path};
 
 const RAW_EXTENSIONS: [&str; 25] = [
     "3fr", "arw", "cr2", "cr3", "crw", "dng", "erf", "fff", "iiq", "kdc", "mef", "mos", "mrw",
@@ -10,9 +10,6 @@ const RAW_EXTENSIONS: [&str; 25] = [
 ];
 
 const EMBEDDED_EXTENSIONS: [&str; 2] = ["jpg", "jpeg"];
-
-const OTHER_STILL_PICTURE_EXTENSIONS: [&str; 7] =
-    ["heic", "heif", "hif", "png", "psd", "tif", "tiff"];
 
 pub fn extension_of(path: &Path) -> String {
     path.extension()
@@ -35,8 +32,25 @@ pub fn is_xmp_path(path: &Path) -> bool {
 const SIDECAR_EXTENSION: &str = "xmp";
 const UPPERCASE_SIDECAR_EXTENSION: &str = "XMP";
 
-// Files of one name would share `name.xmp`. Any other still picture keeps it before a HEIF, and
-// any still picture before a video, and the other then uses `name.ext.xmp`.
+// The order in which files of one name get `name.xmp`. Those of one rank share it, and a later
+// one uses `name.ext.xmp` beside an earlier one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum SidecarRank {
+    CameraStill,
+    DecodedPicture,
+    Heif,
+    Video,
+}
+
+fn sidecar_rank(path: &Path) -> SidecarRank {
+    match () {
+        () if is_video_path(path) => SidecarRank::Video,
+        () if is_heif_path(path) => SidecarRank::Heif,
+        () if is_picture_path(path) => SidecarRank::DecodedPicture,
+        () => SidecarRank::CameraStill,
+    }
+}
+
 pub fn sidecar_path_for(path: &Path) -> PathBuf {
     match existing_sidecar_of(path) {
         Some(sidecar) => sidecar,
@@ -47,7 +61,7 @@ pub fn sidecar_path_for(path: &Path) -> PathBuf {
     }
 }
 
-/// Unlike [`sidecar_path_for`], lists the folder only when a video or a HEIF could be taking a
+/// Unlike [`sidecar_path_for`], lists the folder only when the file could be taking another's
 /// `name.xmp` that is there, so it is cheap to ask of every file in a folder.
 pub fn existing_sidecar_of(path: &Path) -> Option<PathBuf> {
     let shared = || file_in_either_case(path.with_extension(SIDECAR_EXTENSION));
@@ -60,7 +74,7 @@ pub fn existing_sidecar_of(path: &Path) -> Option<PathBuf> {
 
 /// Whether a file of this kind can have `name.ext.xmp` as its sidecar.
 pub fn may_yield_the_shared_sidecar(path: &Path) -> bool {
-    is_video_path(path) || is_heif_path(path)
+    sidecar_rank(path) > SidecarRank::CameraStill
 }
 
 // A folder that cannot be listed counts as holding one: `name.ext.xmp` overwrites nobody's file.
@@ -77,8 +91,7 @@ fn is_kept_by_another_picture(file: &Path) -> bool {
         let Some(pictures) = pictures else {
             return true;
         };
-        pictures.contains(&(stem.clone(), false))
-            || (is_video_path(file) && pictures.contains(&(stem.clone(), true)))
+        (pictures.get(&stem)).is_some_and(|&earliest| earliest < sidecar_rank(file))
     };
     LISTED_BY_THIS_SCAN.with_borrow_mut(|listed| match listed {
         Some(listed) => is_among(
@@ -107,9 +120,8 @@ fn file_in_either_case(sidecar: PathBuf) -> Option<PathBuf> {
     }
 }
 
-// Each still picture's stem, and whether that file is a HEIF. None for a folder that cannot be
-// listed.
-type StillPictures = Option<HashSet<(String, bool)>>;
+// The earliest rank among the still pictures of each stem. None for a folder that cannot be listed.
+type StillPictures = Option<HashMap<String, SidecarRank>>;
 
 thread_local! {
     static LISTED_BY_THIS_SCAN: RefCell<Option<HashMap<PathBuf, StillPictures>>> =
@@ -127,23 +139,25 @@ pub fn listing_each_folder_once<T>(scan: impl FnOnce() -> T) -> T {
 
 fn still_pictures_in(folder: &Path) -> StillPictures {
     let entries = std::fs::read_dir(folder).ok()?;
-    let mut pictures = HashSet::new();
+    let mut pictures = HashMap::new();
     for entry in entries.flatten() {
         let name = PathBuf::from(entry.file_name());
         if !is_still_picture_path(&name) {
             continue;
         }
         if let Some(stem) = name.file_stem() {
-            pictures.insert((stem.to_string_lossy().to_lowercase(), is_heif_path(&name)));
+            let rank = sidecar_rank(&name);
+            pictures
+                .entry(stem.to_string_lossy().to_lowercase())
+                .and_modify(|earliest: &mut SidecarRank| *earliest = rank.min(*earliest))
+                .or_insert(rank);
         }
     }
     Some(pictures)
 }
 
 fn is_still_picture_path(path: &Path) -> bool {
-    is_raw_path(path)
-        || is_jpeg_path(path)
-        || OTHER_STILL_PICTURE_EXTENSIONS.contains(&extension_of(path).as_str())
+    is_raw_path(path) || is_jpeg_path(path) || is_heif_path(path) || is_picture_path(path)
 }
 
 fn spelled_as_on_disk(path: PathBuf) -> PathBuf {
@@ -256,6 +270,7 @@ mod tests {
             (&["A.nef"], "a.HIF.xmp"),
             (&["a.jpg", "a.xmp"], "a.HIF.xmp"),
             (&["a.tif"], "a.HIF.xmp"),
+            (&["a.psb"], "a.HIF.xmp"),
             (&["a.CR3", "a.xmp"], "a.HIF.xmp"),
             (&["a.NEF", "a.HIF.xmp"], "a.HIF.xmp"),
         ];
@@ -275,6 +290,30 @@ mod tests {
             assert_eq!(
                 existing_sidecar_of(&heif),
                 Some(folder.path().join(expected)).filter(|sidecar| sidecar.is_file()),
+                "{beside:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_tiff_png_or_photoshop_file_yields_name_xmp_to_a_raw_or_jpeg_of_its_name() {
+        let cases: &[(&[&str], &str)] = &[
+            (&[], "a.xmp"),
+            (&["a.heic", "a.MOV", "a.tif", "b.NEF"], "a.xmp"),
+            (&["a.NEF", "a.xmp"], "a.psb.xmp"),
+            (&["A.jpg"], "a.psb.xmp"),
+        ];
+
+        for (beside, expected) in cases {
+            let folder = tempfile::tempdir().unwrap();
+            for name in *beside {
+                std::fs::write(folder.path().join(name), "").unwrap();
+            }
+            let picture = folder.path().join("a.psb");
+
+            assert_eq!(
+                sidecar_path_for(&picture),
+                folder.path().join(expected),
                 "{beside:?}"
             );
         }
@@ -314,9 +353,10 @@ mod tests {
             metadata_target(Path::new("/a/b/c.xmp")),
             MetadataTarget::Embedded
         );
+        let folder = tempfile::tempdir().unwrap();
         assert_eq!(
-            metadata_target(Path::new("/a/b/c.tiff")),
-            MetadataTarget::Sidecar(PathBuf::from("/a/b/c.xmp"))
+            metadata_target(&folder.path().join("c.tiff")),
+            MetadataTarget::Sidecar(folder.path().join("c.xmp"))
         );
     }
 }
