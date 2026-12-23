@@ -344,6 +344,11 @@ impl Loader {
     }
 
     #[cfg(test)]
+    pub(crate) fn thumbnail_decodes_arrived(&self) -> usize {
+        self.shared.thumbnail_gate.arrivals()
+    }
+
+    #[cfg(test)]
     pub(crate) fn release_thumbnail_decodes(&self) {
         self.shared.thumbnail_gate.release();
     }

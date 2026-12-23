@@ -12,7 +12,7 @@ use super::previews::IngestPreview;
 use super::{Loader, LoaderEvent, Shared, lock};
 use crate::contained_panic::contain_a_panic;
 use crate::display_color::DisplayColors;
-use crate::error::describe;
+use crate::error::{AppError, describe};
 use crate::facts::read_movie_info;
 use crate::library::Item;
 
@@ -116,11 +116,11 @@ pub(super) fn work(shared: &Shared) {
 }
 
 fn decode_into(shared: &Shared, job: &Job) {
-    shared.thumbnail_gate.wait_while_held();
     let index = job.asked.index;
     let Some(item) = shared.item(index) else {
         return;
     };
+    shared.thumbnail_gate.wait_while_held();
     if item.is_video() {
         read_video_length(shared, job.asked, &item);
         return;
@@ -131,7 +131,7 @@ fn decode_into(shared: &Shared, job: &Job) {
         .and_then(|preview| decode_ingest_preview(&preview, job.edge));
     let decoded = match from_ingest {
         Some(image) => Ok((image, DisplayColors::of(&item))),
-        None => item.thumbnail_with_colors(job.edge),
+        None => read_thumbnail_following_a_rename(shared, index, &item, job.edge),
     };
     match decoded {
         Ok((image, colors)) => {
@@ -154,6 +154,19 @@ fn decode_into(shared: &Shared, job: &Job) {
             shared.show_as_unreadable(job.asked);
         }
     }
+}
+
+fn read_thumbnail_following_a_rename(
+    shared: &Shared,
+    index: usize,
+    item: &Item,
+    edge: u32,
+) -> Result<(RgbaImage, DisplayColors), AppError> {
+    item.thumbnail_with_colors(edge)
+        .or_else(|failure| match shared.item(index) {
+            Some(renamed) if renamed != *item => renamed.thumbnail_with_colors(edge),
+            _ => Err(failure),
+        })
 }
 
 // A video has no picture to decode. Its tile asks for a thumbnail all the same, which keeps
