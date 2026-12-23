@@ -305,7 +305,7 @@ fn reads_the_utc_offset_a_canon_dslr_notes_in_its_maker_note() {
     for (words, expected) in [
         ([16, -300, 28, 60], "-05:00"),
         ([16, 60, 19, 0], "+01:00"),
-        ([16, 345, 9, 0], "+05:45"),
+        ([16, 345, 11, 0], "+05:45"),
         ([16, 0, 20, 0], "+00:00"),
     ] {
         let info = RawInfo::from_bytes(&canon_raw_with_time_info(words)).unwrap();
