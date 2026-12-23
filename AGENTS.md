@@ -1,16 +1,11 @@
 # Agent rules
 
-Read `PLAN.md` first, then your work package section in it. Several agents work on this repo at
-once in separate worktrees; a coordinator agent reviews and merges every PR.
-
 ## Scope
-- Work only in your package's crate, plus your module in `crates/cli/src/<package>.rs`.
-- Add dependencies to your own crate's `Cargo.toml`, not to the workspace root.
-- `crates/core` is shared and coordinator-owned. Avoid changing it. If you must, keep the change
-  additive (new fields with defaults, new variants, new functions), and list it under
-  "Core changes" in the PR.
-- Don't touch other packages' crates. If you need something from one, stub it locally and say so
-  in the PR.
+- Keep changes narrow: work in the crate that owns the behaviour, and list what you noticed
+  elsewhere in the PR instead of fixing it along the way.
+- Add dependencies to the crate's own `Cargo.toml`, not to the workspace root.
+- `crates/core` is shared. Avoid changing it. If you must, keep the change additive (new fields
+  with defaults, new variants, new functions), and list it under "Core changes" in the PR.
 
 ## Building on a shared machine
 - Several agents build at once, each in its own worktree with its own `target/` (cargo's
@@ -90,6 +85,8 @@ once in separate worktrees; a coordinator agent reviews and merges every PR.
   return owned values. Minimal visibility: `pub(crate)` unless another crate needs it.
 - **Organize by concept,** one module per idea, private helpers next to the public function
   that uses them. Split by concept, not by line count.
+- **Keep the app decoupled.** `State` only composes parts, and a new field on it needs a reason.
+  Behaviour lives on the part that owns the data, and functions borrow only the parts they read.
 - **Performance where it matters:** borrow slices instead of copying in parsers, avoid
   per-file allocations in hot loops, but clear code first.
 - **Tests** are named as sentences about behavior (`skips_files_already_in_the_ledger`) and
@@ -107,7 +104,7 @@ once in separate worktrees; a coordinator agent reviews and merges every PR.
 - PR title: plain description. PR body sections:
   - **Summary**: what it does.
   - **How to try it**: exact commands.
-  - **Measurements**: timings, memory, whatever the package asks for.
+  - **Measurements**: timings, memory, whatever the change warrants.
   - **Known gaps**.
   - **Core changes** (if any).
 - Screenshots: `gh pr edit <n> --attach '/abs/path.png#Alt text'`. Don't commit images.
