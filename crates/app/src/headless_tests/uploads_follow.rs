@@ -222,6 +222,12 @@ fn send_every_file(
     app.settle();
 }
 
+fn wait_until_queued(app: &mut Harness, job_count: usize) {
+    app.wait_until("every file is queued", move |state| {
+        state.uploads.jobs().len() == job_count && !state.uploads.preparations.is_preparing()
+    });
+}
+
 fn run_held_back_work(app: &mut Harness) {
     app.runtime.update(|state, _| {
         for work in state.uploads.preparations.take_held_back_work() {
@@ -434,6 +440,7 @@ fn a_photo_deleted_while_its_upload_connects_is_not_sent_and_cannot_be_retried()
     keychain::store_password(ACCOUNT, PASSWORD).unwrap();
     let held_greeting = greeting.lock().unwrap();
     send_every_photo(&mut app, server.address, SendOptions::default());
+    wait_until_queued(&mut app, PHOTOS.len());
 
     delete_photo(&mut app, "2.jpg");
     drop(held_greeting);
@@ -502,6 +509,7 @@ fn uploads_held_for_a_rename_that_panics_are_still_sent() {
     let at_send = photos_by_name(folder.path());
     let held_greeting = greeting.lock().unwrap();
     send_every_photo(&mut app, server.address, SendOptions::default());
+    wait_until_queued(&mut app, PHOTOS.len());
     hold_the_file_operation(&mut app);
     app.command_key('a');
     rename_the_selection(&mut app, "{seqn}");
@@ -544,6 +552,7 @@ fn the_saved_queue_says_its_photos_are_moving_only_while_they_are() {
     keychain::store_password(ACCOUNT, PASSWORD).unwrap();
     let _held_greeting = greeting.lock().unwrap();
     send_every_photo(&mut app, server.address, SendOptions::default());
+    wait_until_queued(&mut app, PHOTOS.len());
     hold_the_file_operation(&mut app);
     app.command_key('a');
     rename_the_selection(&mut app, "{seqn}");
@@ -573,6 +582,7 @@ fn quitting_during_a_rename_waits_until_the_waiting_uploads_know_where_their_pho
     keychain::store_password(ACCOUNT, PASSWORD).unwrap();
     let _held_greeting = greeting.lock().unwrap();
     send_every_photo(&mut app, server.address, SendOptions::default());
+    wait_until_queued(&mut app, PHOTOS.len());
     hold_the_file_operation(&mut app);
     app.command_key('a');
     rename_the_selection(&mut app, "final-{seqn}");
@@ -610,6 +620,7 @@ fn a_canceled_upload_of_a_deleted_photo_stays_canceled_and_cannot_be_retried() {
     keychain::store_password(ACCOUNT, PASSWORD).unwrap();
     let _held_greeting = greeting.lock().unwrap();
     send_every_photo(&mut app, server.address, SendOptions::default());
+    wait_until_queued(&mut app, PHOTOS.len());
     let jobs: Vec<_> = (app.state().uploads.jobs().iter())
         .map(|job| (job.file_name.clone(), job.job))
         .collect();
@@ -757,10 +768,7 @@ fn a_sidecar_and_a_voice_memo_follow_their_photo_like_the_picture() {
         ..SendOptions::default()
     };
     send_every_file(&mut app, server.address, options, true);
-    let file_count = at_send.len();
-    app.wait_until("every file is queued", move |state| {
-        state.uploads.jobs().len() == file_count && !state.uploads.preparations.is_preparing()
-    });
+    wait_until_queued(&mut app, at_send.len());
 
     app.command_key('a');
     rename_the_selection(&mut app, "{seqn}");
