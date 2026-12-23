@@ -275,7 +275,8 @@ impl Harness {
 }
 
 fn assert_capture_times_leave_the_photos_in_view(folder: &TempDir, scrolled_by: f32) {
-    let mut app = open(&small_folder());
+    let first = small_folder();
+    let mut app = open(&first);
     app.hold_the_capture_facts();
     app.switch_to(folder);
     app.settle();
@@ -339,7 +340,8 @@ fn capture_times_arriving_during_a_wheel_glide_let_it_finish() {
     for number in 0..200 {
         write_photo_taken_at(folder.path(), number, number);
     }
-    let mut app = open(&small_folder());
+    let first = small_folder();
+    let mut app = open(&first);
     app.hold_the_capture_facts();
     app.switch_to(&folder);
     app.settle();
@@ -377,7 +379,8 @@ fn a_reordered_row_above_the_photos_in_view_does_not_take_the_grid_with_it() {
         };
         write_photo_taken_at(folder.path(), number, second);
     }
-    let mut app = open(&small_folder());
+    let first = small_folder();
+    let mut app = open(&first);
     app.hold_the_capture_facts();
     app.switch_to(&folder);
     app.settle();

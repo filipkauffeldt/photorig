@@ -75,7 +75,8 @@ fn cursor_name(app: &Harness) -> String {
 
 #[test]
 fn choosing_a_lens_shows_its_photos_and_choosing_it_again_shows_all() {
-    let mut app = open(&shot_folder());
+    let folder = shot_folder();
+    let mut app = open(&folder);
     open_more_filters(&mut app);
     assert!(app.shows_text(WIDE_LENS) && app.shows_text(LONG_LENS));
 
@@ -89,7 +90,8 @@ fn choosing_a_lens_shows_its_photos_and_choosing_it_again_shows_all() {
 
 #[test]
 fn iso_and_time_typed_in_the_popover_narrow_together_and_hide_photos_without_them() {
-    let mut app = open(&shot_folder());
+    let folder = shot_folder();
+    let mut app = open(&folder);
     open_more_filters(&mut app);
 
     type_bound(&mut app, "filter-iso-from", "100");
@@ -104,7 +106,8 @@ fn iso_and_time_typed_in_the_popover_narrow_together_and_hide_photos_without_the
 
 #[test]
 fn something_unreadable_typed_as_a_bound_filters_nothing() {
-    let mut app = open(&shot_folder());
+    let folder = shot_folder();
+    let mut app = open(&folder);
     open_more_filters(&mut app);
 
     type_bound(&mut app, "filter-iso-from", "high");
@@ -117,7 +120,8 @@ fn something_unreadable_typed_as_a_bound_filters_nothing() {
 
 #[test]
 fn a_bound_shows_as_wrong_only_once_its_field_is_left() {
-    let mut app = open(&shot_folder());
+    let folder = shot_folder();
+    let mut app = open(&folder);
     open_more_filters(&mut app);
     let wrong = |app: &Harness| {
         let inputs = app.state().browsing.range_inputs();
@@ -218,7 +222,8 @@ fn undoing_a_caption_brings_the_photo_back_under_the_cursor() {
 
 #[test]
 fn clear_and_filters_off_take_the_four_filters_with_the_marks() {
-    let mut app = open(&shot_folder());
+    let folder = shot_folder();
+    let mut app = open(&folder);
     for clear in ["filter-clear", "the filters off shortcut"] {
         open_more_filters(&mut app);
         type_bound(&mut app, "filter-iso-from", "1000");
@@ -238,7 +243,8 @@ fn clear_and_filters_off_take_the_four_filters_with_the_marks() {
 
 #[test]
 fn clear_in_the_popover_empties_the_four_and_leaves_the_marks() {
-    let mut app = open(&shot_folder());
+    let folder = shot_folder();
+    let mut app = open(&folder);
     app.click("filter-red");
     open_more_filters(&mut app);
     assert!(!app.shows("detail-filter-clear"));
@@ -275,7 +281,8 @@ fn a_folder_remembers_its_four_filters() {
 
 #[test]
 fn a_new_saved_filter_takes_the_applied_four_and_its_editor_clears_them() {
-    let mut app = open(&shot_folder());
+    let folder = shot_folder();
+    let mut app = open(&folder);
     open_more_filters(&mut app);
     choose_lens(&mut app, LONG_LENS);
     type_bound(&mut app, "filter-iso-to", "1600");
