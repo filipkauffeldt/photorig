@@ -231,6 +231,7 @@ struct SyntheticNef {
     maker_note_byte_order: ByteOrder,
     orientation: u16,
     exif_serial: Option<&'static str>,
+    exif_subseconds: Option<&'static str>,
     exif_lens_model: Option<&'static str>,
     xmp_packet: Option<String>,
     maker_note_lens_info: Option<[(u32, u32); 4]>,
@@ -249,6 +250,7 @@ impl Default for SyntheticNef {
             maker_note_byte_order: Little,
             orientation: 1,
             exif_serial: Some("2001234"),
+            exif_subseconds: Some("31"),
             exif_lens_model: None,
             xmp_packet: None,
             maker_note_lens_info: None,
@@ -290,9 +292,11 @@ impl SyntheticNef {
                 tag::DATE_TIME_ORIGINAL,
                 TagValue::Ascii("2026:10:03 18:13:16"),
             ),
-            (tag::SUBSEC_TIME_ORIGINAL, TagValue::Ascii("31")),
             (tag::MAKER_NOTE, TagValue::Undefined(self.maker_note())),
         ];
+        if let Some(subseconds) = self.exif_subseconds {
+            exif_tags.push((tag::SUBSEC_TIME_ORIGINAL, TagValue::Ascii(subseconds)));
+        }
         if let Some(serial) = self.exif_serial {
             exif_tags.push((tag::BODY_SERIAL, TagValue::Ascii(serial)));
         }
@@ -408,6 +412,28 @@ fn reads_every_combination_of_byte_orders() {
             let info_from_reader = RawInfo::from_reader(&mut Cursor::new(&file_bytes)).unwrap();
             assert_eq!(info_from_reader, info);
         }
+    }
+}
+
+#[test]
+fn tells_a_written_fraction_of_a_second_from_none() {
+    let cases = [
+        (Some("31"), true),
+        (Some("00"), true),
+        (None, false),
+        (Some("  "), false),
+    ];
+    for (exif_subseconds, expected) in cases {
+        let file_bytes = SyntheticNef {
+            exif_subseconds,
+            ..Default::default()
+        }
+        .build();
+        let info = RawInfo::from_bytes(&file_bytes).unwrap();
+        assert_eq!(
+            info.capture_time_has_subseconds, expected,
+            "{exif_subseconds:?}"
+        );
     }
 }
 

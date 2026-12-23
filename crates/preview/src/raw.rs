@@ -13,7 +13,7 @@ use crate::tiff::{
 use crate::{Error, Result, RgbaImage, decode_jpeg, orient};
 
 use canon_cr3::{is_canon_cr3, read_canon_cr3};
-use capture_time::{read_capture_offset, read_capture_time};
+use capture_time::{has_capture_subseconds, read_capture_offset, read_capture_time};
 use color_space::read_color_space;
 use focus::read_focus_points;
 use fujifilm::{is_fujifilm_raf, read_fujifilm_raf};
@@ -211,6 +211,8 @@ impl Preview {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct RawInfo {
     pub capture_time: Option<NaiveDateTime>,
+    /// Whether the camera wrote a fraction of the second, which tells "none" from `.00`.
+    pub capture_time_has_subseconds: bool,
     pub capture_offset: Option<String>,
     pub gps: Option<GpsFix>,
     pub color_space: Option<CameraColorSpace>,
@@ -284,6 +286,10 @@ impl RawInfo {
         let lens = self.lens.or(fallback.lens);
         RawInfo {
             capture_time: self.capture_time.or(fallback.capture_time),
+            capture_time_has_subseconds: match self.capture_time {
+                Some(_) => self.capture_time_has_subseconds,
+                None => fallback.capture_time_has_subseconds,
+            },
             capture_offset: self.capture_offset.or(fallback.capture_offset),
             gps: self.gps.or(fallback.gps),
             color_space: self.color_space.or(fallback.color_space),
@@ -489,6 +495,7 @@ fn describe(
     let lens = read_lens(source, directories, camera.model.as_deref())?;
     Ok(RawInfo {
         capture_time: read_capture_time(source, directories)?,
+        capture_time_has_subseconds: has_capture_subseconds(source, directories)?,
         capture_offset: read_capture_offset(source, directories)?,
         gps: read_gps_fix(source, directories)?,
         color_space: read_color_space(source, directories)?,
