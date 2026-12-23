@@ -8,6 +8,7 @@ use std::time::Duration;
 use photorig_core::{CardId, IngestEvent};
 use sysinfo::{DiskRefreshKind, Disks};
 
+use crate::camera_folders::camera_folders;
 use crate::{Card, IngestError};
 
 #[derive(Debug, Clone)]
@@ -103,7 +104,9 @@ pub fn watch_cards(poll_interval: Duration, events: SyncSender<IngestEvent>) -> 
 }
 
 fn looks_like_a_camera_card(mount_point: &Path) -> bool {
-    mount_point != Path::new("/") && mount_point.join("DCIM").is_dir()
+    // An error comes from listing a camera folder that is there, and the ingest will report it.
+    mount_point != Path::new("/")
+        && !matches!(camera_folders(mount_point), Ok(folders) if folders.is_empty())
 }
 
 fn cards_by_id(cards: Vec<Card>) -> BTreeMap<CardId, Card> {
@@ -198,10 +201,26 @@ mod tests {
     }
 
     #[test]
-    fn only_volumes_with_a_dcim_folder_are_cards() {
-        let volume = tempfile::tempdir().unwrap();
-        assert!(!looks_like_a_camera_card(volume.path()));
-        std::fs::create_dir(volume.path().join("DCIM")).unwrap();
-        assert!(looks_like_a_camera_card(volume.path()));
+    fn only_volumes_with_a_folder_cameras_record_into_are_cards() {
+        let folders = [
+            ("DCIM", true),
+            ("PRIVATE/M4ROOT/CLIP", true),
+            ("XFVC/REEL_0001", true),
+            ("CRM/REEL_0001", true),
+            ("PRIVATE/M4ROOT", false),
+            ("CRM", false),
+            ("Documents", false),
+        ];
+
+        for (folder, is_a_card) in folders {
+            let volume = tempfile::tempdir().unwrap();
+            std::fs::create_dir_all(volume.path().join(folder)).unwrap();
+
+            assert_eq!(
+                looks_like_a_camera_card(volume.path()),
+                is_a_card,
+                "{folder}"
+            );
+        }
     }
 }
