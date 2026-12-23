@@ -1,0 +1,16 @@
+[package]
+name = "photorig-state"
+description = "The SQLite database of what PhotoRig remembers between starts."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+photorig-core.workspace = true
+thiserror.workspace = true
+dirs = "7"
+rusqlite = { version = "0.43", features = ["bundled"] }
+
+[dev-dependencies]
+tempfile = "3"
