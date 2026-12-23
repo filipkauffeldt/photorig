@@ -3,8 +3,12 @@ use std::io::{BufReader, Read};
 use std::path::Path;
 
 use chrono::{NaiveDate, NaiveDateTime, TimeDelta};
-use photorig_core::{CameraInfo, ImageRecord, Orientation, ShootingData, is_video_path};
+use photorig_core::{
+    CameraInfo, ImageRecord, Orientation, ShootingData, is_picture_path, is_video_path,
+};
 use photorig_preview::{MovieInfo, RawInfo};
+
+use crate::picture_file;
 
 const JPEG_HEADER_BYTES: u64 = 256 * 1024;
 const MARKER_PREFIX: u8 = 0xff;
@@ -44,10 +48,11 @@ impl CaptureFacts {
 }
 
 pub(crate) fn read_capture_facts(path: &Path) -> CaptureFacts {
-    let mut facts = match (is_jpeg(path), is_video_path(path)) {
-        (true, _) => read_jpeg_exif(path).map(facts_from),
-        (_, true) => read_movie_info(path).map(facts_from_movie),
-        (false, false) => read_raw_header(path).map(facts_from),
+    let mut facts = match (is_jpeg(path), is_video_path(path), is_picture_path(path)) {
+        (true, ..) => read_jpeg_exif(path).map(facts_from),
+        (_, true, _) => read_movie_info(path).map(facts_from_movie),
+        (_, _, true) => read_picture_exif(path).map(facts_from),
+        (false, false, false) => read_raw_header(path).map(facts_from),
     }
     .unwrap_or_default();
     if !is_jpeg(path)
@@ -102,6 +107,10 @@ fn facts_from(info: RawInfo) -> CaptureFacts {
         orientation: info.orientation,
         shooting: info.shooting,
     }
+}
+
+fn read_picture_exif(path: &Path) -> Option<RawInfo> {
+    Some(picture_file::header_of(path).ok()?.exif)
 }
 
 fn read_raw_header(path: &Path) -> Option<RawInfo> {
@@ -216,6 +225,7 @@ pub(crate) mod tests {
     use photorig_preview::{RgbaImage, jpeg_frame_size};
 
     use super::*;
+    use crate::picture_file::tests::png_of;
 
     const MAKE_TAG: u16 = 0x010F;
     const MODEL_TAG: u16 = 0x0110;
@@ -455,5 +465,20 @@ pub(crate) mod tests {
         std::fs::write(&path, b"nothing here").unwrap();
 
         assert_eq!(read_capture_facts(&path), CaptureFacts::default());
+    }
+
+    #[test]
+    fn a_pngs_capture_time_and_camera_are_read_from_its_exif() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a.png");
+        let exif = exif_tiff("NIKON Z 6", "2026:12:01 10:00:00", 6);
+        std::fs::write(&path, png_of((60, 40), &[9, 9, 9], None, Some(&exif))).unwrap();
+
+        let facts = read_capture_facts(&path);
+
+        let capture_time = facts.capture_time.map(|time| time.to_string());
+        assert_eq!(capture_time.as_deref(), Some("2026-12-01 10:00:00"));
+        assert_eq!(facts.camera.model.as_deref(), Some("NIKON Z 6"));
+        assert_eq!(facts.orientation, Orientation::Rotate90);
     }
 }

@@ -7,7 +7,6 @@ use super::forgettings::{Asked, Forgettings};
 use super::{LoaderEvent, Shared, lock, loupe};
 use crate::contained_panic::contain_a_panic;
 use crate::display_color::DisplayColors;
-use crate::error::describe;
 use crate::histogram::{Histogram, PictureKind};
 
 const MOST_WAITING: usize = 8;
@@ -103,7 +102,8 @@ pub(super) fn compute_into(shared: &Shared, asked: Asked, request: &HistogramReq
             let Some(item) = shared.item(index) else {
                 return;
             };
-            loupe::screen_picture(&item).map(|picture| Histogram::of_luminance(&picture))
+            let picture = loupe::screen_picture(&item, &|| true);
+            picture.map(|picture| Histogram::of_luminance(&picture))
         }
     };
     match histogram {
@@ -115,8 +115,7 @@ pub(super) fn compute_into(shared: &Shared, asked: Asked, request: &HistogramReq
                 kind: request.kind,
             },
         ),
-        Err(error) if error.is_hevc_picture() => shared.mark_hevc_picture(asked),
-        Err(error) => shared.report_failure(asked, describe(&error)),
+        Err(error) => shared.report_a_failed_decode(asked, &error),
     }
 }
 

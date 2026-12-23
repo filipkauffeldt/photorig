@@ -3,7 +3,7 @@ use std::ffi::OsStr;
 use std::fs::{DirEntry, ReadDir};
 use std::path::{Path, PathBuf};
 
-use photorig_core::{Orientation, is_heif_path, is_video_path};
+use photorig_core::{Orientation, is_heif_path, is_picture_path, is_video_path};
 use photorig_preview::{
     LumaImage, Preview, PreviewFormat, RawFile, RawInfo, RgbaImage, decode_jpeg, decode_jpeg_luma,
     is_readable_raw, orient,
@@ -13,14 +13,15 @@ use crate::display_color::DisplayColors;
 use crate::error::AppError;
 use crate::facts::{is_jpeg, jpeg_exif};
 use crate::jpeg_thumbnail::decode_jpeg_thumbnail;
+use crate::picture_file;
 use crate::synthetic;
 use crate::view_text::grouped_thousands;
 
 const PREVIEW_EDGE: u32 = 1600;
 const FIRST_SYNTHETIC_NUMBER: u32 = 8330;
-const IMAGE_TYPES_NOT_SHOWN: [&str; 20] = [
-    "AVIF", "TIF", "TIFF", "PNG", "PSD", "WEBP", "GIF", "BMP", "NRW", "ORF", "RW2", "PEF", "SRW",
-    "3FR", "FFF", "IIQ", "X3F", "CRW", "GPR", "RWL",
+const IMAGE_TYPES_NOT_SHOWN: [&str; 16] = [
+    "AVIF", "WEBP", "GIF", "BMP", "NRW", "ORF", "RW2", "PEF", "SRW", "3FR", "FFF", "IIQ", "X3F",
+    "CRW", "GPR", "RWL",
 ];
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -79,6 +80,10 @@ impl Item {
         matches!(self, Item::File { path, .. } if is_video_path(path))
     }
 
+    pub(crate) fn is_picture(&self) -> bool {
+        matches!(self, Item::File { path, .. } if is_picture_path(path))
+    }
+
     pub(crate) fn has_no_full_picture(&self) -> bool {
         matches!(self, Item::File { path, .. } if has_no_full_picture(path))
     }
@@ -112,6 +117,15 @@ impl Item {
     }
 
     pub(crate) fn thumbnail(&self, longest_edge: u32) -> Result<RgbaImage, AppError> {
+        self.thumbnail_while(longest_edge, &|| true)
+    }
+
+    // Only a TIFF, PNG or Photoshop file takes long enough to be given up on.
+    pub(crate) fn thumbnail_while(
+        &self,
+        longest_edge: u32,
+        is_wanted: &dyn Fn() -> bool,
+    ) -> Result<RgbaImage, AppError> {
         match self {
             Item::Synthetic(index) => Ok(synthetic::landscape(
                 *index,
@@ -120,6 +134,9 @@ impl Item {
             )),
             Item::File { path, .. } if is_jpeg(path) => {
                 decode_jpeg_thumbnail(path, longest_edge).map(|(image, _)| image)
+            }
+            Item::File { path, .. } if is_picture_path(path) => {
+                decode_upright_picture(path, Some(longest_edge), is_wanted).map(|(image, _)| image)
             }
             Item::File { path, .. } => RawFile::open(path)
                 .and_then(|mut file| file.render(longest_edge))
@@ -130,9 +147,13 @@ impl Item {
     pub(crate) fn thumbnail_with_colors(
         &self,
         longest_edge: u32,
+        is_wanted: &dyn Fn() -> bool,
     ) -> Result<(RgbaImage, DisplayColors), AppError> {
         match self {
             Item::File { path, .. } if is_jpeg(path) => decode_jpeg_thumbnail(path, longest_edge),
+            Item::File { path, .. } if is_picture_path(path) => {
+                decode_upright_picture(path, Some(longest_edge), is_wanted)
+            }
             _ => Ok((self.thumbnail(longest_edge)?, DisplayColors::of(self))),
         }
     }
@@ -140,7 +161,7 @@ impl Item {
     pub(crate) fn preview(&self) -> Result<Option<RgbaImage>, AppError> {
         match self {
             Item::Synthetic(index) => Ok(Some(synthetic_photo(*index, synthetic::PREVIEW_EDGES))),
-            Item::File { path, .. } if is_jpeg(path) => Ok(None),
+            Item::File { path, .. } if is_jpeg(path) || is_picture_path(path) => Ok(None),
             Item::File { path, .. } => {
                 read_screen_preview(path).map_err(|source| preview_error(path, source))
             }
@@ -149,7 +170,9 @@ impl Item {
 
     pub(crate) fn render_shape(&self, longest_edge: u32) -> Option<(u32, u32)> {
         match self {
-            Item::File { path, .. } if !is_jpeg(path) => read_render_shape(path, longest_edge).ok(),
+            Item::File { path, .. } if !is_jpeg(path) && !is_picture_path(path) => {
+                read_render_shape(path, longest_edge).ok()
+            }
             _ => None,
         }
     }
@@ -162,6 +185,7 @@ impl Item {
                 Ok((luma, Orientation::Normal))
             }
             Item::File { path, .. } if is_jpeg(path) => decode_jpeg_file_luma(path),
+            Item::File { path, .. } if is_picture_path(path) => decode_picture_luma(path),
             Item::File { path, .. } => {
                 read_full_preview_luma(path).map_err(|source| preview_error(path, source))
             }
@@ -169,14 +193,40 @@ impl Item {
     }
 
     pub(crate) fn full(&self) -> Result<RgbaImage, AppError> {
+        self.full_while(&|| true)
+    }
+
+    pub(crate) fn full_while(&self, is_wanted: &dyn Fn() -> bool) -> Result<RgbaImage, AppError> {
         match self {
             Item::Synthetic(index) => Ok(synthetic_photo(*index, synthetic::FULL_EDGES)),
             Item::File { path, .. } if is_jpeg(path) => decode_full_jpeg_file(path),
+            Item::File { path, .. } if is_picture_path(path) => {
+                decode_upright_picture(path, None, is_wanted).map(|(image, _)| image)
+            }
             Item::File { path, .. } => {
                 read_full_preview(path).map_err(|source| preview_error(path, source))
             }
         }
     }
+}
+
+fn decode_upright_picture(
+    path: &Path,
+    longest_edge: Option<u32>,
+    is_wanted: &dyn Fn() -> bool,
+) -> Result<(RgbaImage, DisplayColors), AppError> {
+    let picture = picture_file::decode_while_wanted(path, longest_edge, is_wanted)
+        .map_err(|source| preview_error(path, source))?;
+    let colors = DisplayColors::of_profile(picture.icc_profile.as_deref());
+    Ok((orient(picture.pixels, picture.orientation), colors))
+}
+
+fn decode_picture_luma(path: &Path) -> Result<(LumaImage, Orientation), AppError> {
+    let picture = picture_file::decode_while_wanted(path, None, &|| true)
+        .map_err(|source| preview_error(path, source))?;
+    let stored = &picture.pixels;
+    let luma = LumaImage::from_rgba(stored.width, stored.height, &stored.pixels);
+    Ok((luma, picture.orientation))
 }
 
 fn synthetic_photo(index: u32, (long_edge, short_edge): (u32, u32)) -> RgbaImage {
@@ -199,6 +249,7 @@ pub(crate) fn photo_count_in_folder(folder: &Path) -> Result<usize, AppError> {
     let mut raw_count = 0;
     let mut video_count = 0;
     let mut heif_count = 0;
+    let mut picture_count = 0;
     let mut raw_stems = HashSet::new();
     let mut jpeg_stems = HashSet::new();
     let mut heif_stems = HashSet::new();
@@ -218,6 +269,8 @@ pub(crate) fn photo_count_in_folder(folder: &Path) -> Result<usize, AppError> {
         } else if is_heif_path(file) {
             heif_count += 1;
             heif_stems.insert(lowercase_stem(file));
+        } else if is_picture_path(file) {
+            picture_count += 1;
         }
     }
     let lone_jpeg_count = jpeg_stems.difference(&raw_stems).count();
@@ -225,7 +278,8 @@ pub(crate) fn photo_count_in_folder(folder: &Path) -> Result<usize, AppError> {
         .intersection(&raw_stems)
         .filter(|stem| !jpeg_stems.contains(*stem))
         .count();
-    Ok(raw_count + lone_jpeg_count + video_count + heif_count - heifs_beside_their_raw)
+    let paired_count = raw_count + lone_jpeg_count + heif_count - heifs_beside_their_raw;
+    Ok(paired_count + video_count + picture_count)
 }
 
 pub(crate) fn items_in_folders(folders: &[PathBuf]) -> Result<Listing, AppError> {
@@ -283,7 +337,7 @@ fn list_files(folder: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>, FilesNotShow
 }
 
 fn is_still_photo(path: &Path) -> bool {
-    is_jpeg(path) || is_readable_raw(path) || is_heif_path(path)
+    is_jpeg(path) || is_readable_raw(path) || is_heif_path(path) || is_picture_path(path)
 }
 
 fn is_dot_file_name(name: &OsStr) -> bool {
@@ -317,8 +371,8 @@ fn attach_voice_memos(items: Vec<Item>, voice_memos: Vec<PathBuf>) -> Vec<Item> 
         .map(|memo| (pairing_key(&memo), memo))
         .collect();
     let mut items = items;
-    // A still photo of the name gets its memo before a video does.
-    for giving_to_videos in [false, true] {
+    // A photo of the name gets its memo before an edited picture does, and that before a video.
+    for turn in [MemoTurn::Photo, MemoTurn::Picture, MemoTurn::Video] {
         for item in &mut items {
             let Item::File {
                 path, voice_memo, ..
@@ -326,12 +380,27 @@ fn attach_voice_memos(items: Vec<Item>, voice_memos: Vec<PathBuf>) -> Vec<Item> 
             else {
                 continue;
             };
-            if is_video_path(path) == giving_to_videos {
+            if memo_turn_of(path) == turn {
                 *voice_memo = memo_by_basename.remove(&pairing_key(path));
             }
         }
     }
     items
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MemoTurn {
+    Photo,
+    Picture,
+    Video,
+}
+
+fn memo_turn_of(path: &Path) -> MemoTurn {
+    match () {
+        () if is_video_path(path) => MemoTurn::Video,
+        () if is_picture_path(path) => MemoTurn::Picture,
+        () => MemoTurn::Photo,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -354,8 +423,9 @@ fn lowercase_stem(path: &Path) -> String {
 }
 
 fn pair_jpegs_with_raws(paths: Vec<PathBuf>) -> Vec<Item> {
-    let (videos, stills): (Vec<PathBuf>, Vec<PathBuf>) =
-        paths.into_iter().partition(|path| is_video_path(path));
+    let (never_paired, stills): (Vec<PathBuf>, Vec<PathBuf>) = paths
+        .into_iter()
+        .partition(|path| is_video_path(path) || is_picture_path(path));
     let (jpegs, others): (Vec<PathBuf>, Vec<PathBuf>) =
         stills.into_iter().partition(|path| is_jpeg(path));
     let (heifs, raws): (Vec<PathBuf>, Vec<PathBuf>) =
@@ -385,7 +455,7 @@ fn pair_jpegs_with_raws(paths: Vec<PathBuf>) -> Vec<Item> {
         .collect();
     let on_their_own = (jpeg_by_basename.into_values())
         .chain(heifs_by_basename.into_values().flatten())
-        .chain(videos);
+        .chain(never_paired);
     items.extend(on_their_own.map(|path| Item::File {
         path,
         companion: None,
@@ -557,9 +627,9 @@ mod tests {
                 "",
             ),
             (
-                &[&["d.HEIC", "e.heif", "f.TIF", "g.TIFF", "h.HIF"]],
+                &[&["d.HEIC", "e.heif", "f.GIF", "g.BMP", "h.HIF"]],
                 2,
-                "1 TIF, 1 TIFF",
+                "1 BMP, 1 GIF",
             ),
             (
                 &[&[
@@ -569,9 +639,9 @@ mod tests {
                 "1 3FR, 1 CRW, 1 FFF, 1 GPR, 1 IIQ, 1 RWL, 1 X3F",
             ),
             (
-                &[&["a.png", "b.psd", "c.WEBP", "d.gif", "e.bmp", "f.avif"]],
-                6,
-                "1 AVIF, 1 BMP, 1 GIF, 1 PNG, 1 PSD, 1 WEBP",
+                &[&["c.WEBP", "d.gif", "e.bmp", "f.avif"]],
+                4,
+                "1 AVIF, 1 BMP, 1 GIF, 1 WEBP",
             ),
             (
                 &[&[
@@ -582,11 +652,11 @@ mod tests {
                 "",
             ),
             (
-                &[&["._DSC_1.PNG", ".hidden.HEIC", ".a.psd", "shown.PNG"]],
+                &[&["._DSC_1.GIF", ".hidden.HEIC", ".a.bmp", "shown.GIF"]],
                 1,
-                "1 PNG",
+                "1 GIF",
             ),
-            (&[&["a.NEF", "a.TIF", "a.MOV", "a.PNG"]], 2, "1 PNG, 1 TIF"),
+            (&[&["a.NEF", "a.GIF", "a.MOV", "a.BMP"]], 2, "1 BMP, 1 GIF"),
             (
                 &[&[
                     "a.xmp",
@@ -594,15 +664,15 @@ mod tests {
                     "c.txt",
                     "README",
                     "unknown.xyz",
-                    "folder.PNG/",
+                    "folder.GIF/",
                 ]],
                 0,
                 "",
             ),
             (
-                &[&["a.NEF", "a.TIF"], &["a.TIF", "b.png"]],
+                &[&["a.NEF", "a.GIF"], &["a.GIF", "b.bmp"]],
                 3,
-                "2 TIF, 1 PNG",
+                "2 GIF, 1 BMP",
             ),
         ];
 
@@ -855,5 +925,44 @@ mod tests {
             photo_count_in_folder(&gone),
             Err(AppError::ListFolder { .. })
         ));
+    }
+
+    #[test]
+    fn tiff_png_and_photoshop_files_are_photos_of_their_own() {
+        let folder = tempfile::tempdir().unwrap();
+        let names = [
+            "a.NEF", "a.jpg", "a.png", "a.psb", "a.psd", "a.tif", "a.wav", "b.wav", "b.tiff",
+        ];
+        for name in names {
+            touch(folder.path(), name);
+        }
+
+        let listing = items_in_folder(folder.path()).unwrap();
+
+        let mut listed: Vec<(String, bool, bool)> = (listing.items.iter())
+            .map(|item| {
+                (
+                    item.name(),
+                    item.companion().is_some(),
+                    item.voice_memo().is_some(),
+                )
+            })
+            .collect();
+        listed.sort();
+        let expected = [
+            ("a.NEF", true, true),
+            ("a.png", false, false),
+            ("a.psb", false, false),
+            ("a.psd", false, false),
+            ("a.tif", false, false),
+            ("b.tiff", false, true),
+        ]
+        .map(|(name, has_jpeg, has_memo)| (name.to_owned(), has_jpeg, has_memo));
+        assert_eq!(listed, expected);
+        assert_eq!(listing.files_not_shown.total(), 0);
+        assert_eq!(
+            photo_count_in_folder(folder.path()).unwrap(),
+            expected.len()
+        );
     }
 }

@@ -1,6 +1,9 @@
 use std::error::Error;
 use std::path::PathBuf;
 
+use photorig_core::is_picture_path;
+use photorig_preview::Error as PreviewError;
+
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum AppError {
     #[error("{flag} needs a value")]
@@ -64,15 +67,31 @@ pub(crate) fn describe(error: &dyn Error) -> String {
     description
 }
 
+// A picture PhotoRig can't open, which is neither damage nor a failure to report.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum CannotShow {
+    HevcPicture,
+    Picture(String),
+}
+
 impl AppError {
-    pub(crate) fn is_hevc_picture(&self) -> bool {
-        matches!(
-            self,
-            AppError::Preview {
-                source: photorig_preview::Error::HevcPicture,
-                ..
+    pub(crate) fn cannot_show(&self) -> Option<CannotShow> {
+        let AppError::Preview { path, source } = self else {
+            return None;
+        };
+        match source {
+            PreviewError::HevcPicture => Some(CannotShow::HevcPicture),
+            PreviewError::Unsupported(_)
+            | PreviewError::UnknownPicture
+            | PreviewError::NoMergedPicture => Some(CannotShow::Picture(source.to_string())),
+            // A JPEG this large is not shown either, and is reported as before.
+            PreviewError::ImageTooLarge { .. } | PreviewError::PictureInOnePiece { .. }
+                if is_picture_path(path) =>
+            {
+                Some(CannotShow::Picture(source.to_string()))
             }
-        )
+            _ => None,
+        }
     }
 }
 

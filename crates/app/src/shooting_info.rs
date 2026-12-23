@@ -1,10 +1,11 @@
 use chrono::NaiveDateTime;
-use photorig_core::{ImageId, ImageRecord, ShootingData, is_video_path};
+use photorig_core::{ImageId, ImageRecord, ShootingData, is_picture_path, is_video_path};
 use photorig_preview::{FocusPoints, RawFile, RawInfo, jpeg_frame_size};
 
 use crate::facts::{CaptureFacts, is_jpeg, jpeg_exif, read_jpeg_header, read_movie_info};
 use crate::inbox::Post;
 use crate::latest_request_worker::LatestRequestWorker;
+use crate::picture_file;
 
 // Real raw samples: smaller embedded previews are at most 73.6% of the recorded long edge;
 // camera-border differences are 99.2% or more.
@@ -69,10 +70,12 @@ fn read_for_the_inspector(request: ShootingInfoRequest) -> ShootingInfoRead {
 }
 
 pub(crate) fn read_shooting_info(record: &mut ImageRecord) -> ShootingInfo {
-    match (is_jpeg(&record.path), is_video_path(&record.path)) {
-        (true, _) => read_jpeg_shooting_info(record),
-        (_, true) => read_video_shooting_info(record),
-        (false, false) => read_raw_shooting_info(record),
+    let path = &record.path;
+    match (is_jpeg(path), is_video_path(path), is_picture_path(path)) {
+        (true, ..) => read_jpeg_shooting_info(record),
+        (_, true, _) => read_video_shooting_info(record),
+        (_, _, true) => read_picture_shooting_info(record),
+        (false, false, false) => read_raw_shooting_info(record),
     }
 }
 
@@ -87,6 +90,17 @@ fn read_video_shooting_info(record: &mut ImageRecord) -> ShootingInfo {
         camera: movie.camera.model,
         ..ShootingInfo::default()
     }
+}
+
+fn read_picture_shooting_info(record: &mut ImageRecord) -> ShootingInfo {
+    let Ok(header) = picture_file::header_of(&record.path) else {
+        return ShootingInfo::default();
+    };
+    record.capture_time = corrected_or_camera_time(&record.path, header.exif.capture_time);
+    record.camera = header.exif.camera.clone();
+    record.shooting = header.exif.shooting.clone();
+    let size = upright(header.size, &header.exif);
+    describe(&header.exif, Some(size), false)
 }
 
 fn read_raw_shooting_info(record: &mut ImageRecord) -> ShootingInfo {
@@ -178,6 +192,8 @@ pub(crate) mod tests {
     use photorig_preview::RgbaImage;
 
     use super::*;
+    use crate::facts::tests::exif_tiff;
+    use crate::picture_file::tests::png_of;
     use crate::state::tests::record_named;
 
     const EXPOSURE_TIME: u16 = 0x829A;
@@ -524,5 +540,23 @@ pub(crate) mod tests {
         std::fs::write(&record.path, b"not a raw file").unwrap();
 
         assert_eq!(read_shooting_info(&mut record), ShootingInfo::default());
+    }
+
+    #[test]
+    fn a_pngs_size_is_read_from_its_header_and_turned_upright() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut record = record_named("a");
+        record.path = folder.path().join("a.png");
+        let exif = exif_tiff("NIKON Z 6", "2026:12:01 10:00:00", 6);
+        std::fs::write(
+            &record.path,
+            png_of((60, 40), &[9, 9, 9], None, Some(&exif)),
+        )
+        .unwrap();
+
+        let info = read_shooting_info(&mut record);
+
+        assert_eq!(info.size, Some((40, 60)));
+        assert_eq!(info.camera.as_deref(), Some("NIKON Z 6"));
     }
 }

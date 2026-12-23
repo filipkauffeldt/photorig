@@ -249,7 +249,7 @@ fn decode_into_the_tiles(job: &CoverJob) {
             .iter()
             .zip(&job.tiles)
             .take_while(|_| !job.is_cancelled())
-            .for_each(|(photo, tile)| decode_tile(photo, tile)),
+            .for_each(|(photo, tile)| decode_tile(photo, tile, &|| !job.is_cancelled())),
         Err(error) => eprintln!("folder cover: {}", describe(&error)),
     }
 }
@@ -302,8 +302,8 @@ fn capture_time_of(path: &Path, known_capture_times: &KnownCaptureTimes) -> Opti
     }
 }
 
-fn decode_tile(photo: &Item, tile: &Pixels) {
-    match photo.thumbnail_with_colors(BASE_THUMBNAIL_EDGE) {
+fn decode_tile(photo: &Item, tile: &Pixels, is_wanted: &dyn Fn() -> bool) {
+    match photo.thumbnail_with_colors(BASE_THUMBNAIL_EDGE, is_wanted) {
         Ok((image, colors)) => colors.show(tile, image),
         Err(error) => eprintln!("thumbnail {}: {}", photo.name(), describe(&error)),
     }

@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
 use photorig_preview::RgbaImage;
 use rune::Pixels;
@@ -12,8 +12,9 @@ use crate::contained_panic::contain_a_panic;
 use crate::decode;
 use crate::detail_region::{PixelBounds, Region, cropped, cropped_to_shape, pixel_bounds};
 use crate::display_color::DisplayColors;
-use crate::error::{AppError, describe};
+use crate::error::AppError;
 use crate::library::Item;
+use crate::picture_file;
 
 pub(crate) const SCREEN_EDGE: u32 = 2560;
 
@@ -83,6 +84,7 @@ struct DecodedFull {
 #[derive(Default)]
 struct Pending {
     in_priority_order: Vec<(Asked, LoupeRequest)>,
+    large_in_priority_order: Vec<(Asked, LoupeRequest)>,
     latest_wanted: HashMap<usize, LoupeResolution>,
     decoded_full: HashMap<usize, DecodedFull>,
     marks: MarksWanted,
@@ -106,7 +108,9 @@ impl Pending {
     }
 
     fn next_marks_job(&self) -> Option<MarksJob> {
-        let waiting = self.in_priority_order.iter().map(|(asked, _)| asked.index);
+        let waiting = (self.in_priority_order.iter())
+            .chain(&self.large_in_priority_order)
+            .map(|(asked, _)| asked.index);
         self.marks
             .next_job(self.being_decoded.iter().copied().chain(waiting))
     }
@@ -133,11 +137,11 @@ impl Queue {
             .map(|request| (forgettings.asked_now(request.index), request.clone()))
             .collect();
         let mut pending = lock(&self.pending);
-        let not_started: HashSet<usize> = pending
-            .in_priority_order
-            .iter()
+        let not_started: HashSet<usize> = (pending.in_priority_order.iter())
+            .chain(&pending.large_in_priority_order)
             .map(|(asked, _)| asked.index)
             .collect();
+        pending.large_in_priority_order.clear();
         pending.in_priority_order = asked_now
             .into_iter()
             .filter(|(_, request)| request.is_new || not_started.contains(&request.index))
@@ -173,7 +177,8 @@ impl Queue {
 
     #[cfg(test)]
     pub(super) fn not_started_count(&self) -> usize {
-        lock(&self.pending).in_priority_order.len()
+        let pending = lock(&self.pending);
+        pending.in_priority_order.len() + pending.large_in_priority_order.len()
     }
 
     #[cfg(test)]
@@ -181,14 +186,18 @@ impl Queue {
         lock(&self.compare_decoding)
     }
 
-    fn take_first(&self) -> Option<(Asked, LoupeRequest)> {
+    fn take_first(&self, lane: Lane) -> Option<(Asked, LoupeRequest)> {
         let mut pending = lock(&self.pending);
         loop {
             if pending.closed {
                 return None;
             }
-            if !pending.in_priority_order.is_empty() {
-                let (asked, request) = pending.in_priority_order.remove(0);
+            let waiting = match lane {
+                Lane::Ordinary => &mut pending.in_priority_order,
+                Lane::LargePictures => &mut pending.large_in_priority_order,
+            };
+            if !waiting.is_empty() {
+                let (asked, request) = waiting.remove(0);
                 pending.being_decoded.push(request.index);
                 return Some((asked, request));
             }
@@ -196,6 +205,19 @@ impl Queue {
                 .ready
                 .wait(pending)
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
+        }
+    }
+
+    // Not where a newer set of requests has since taken its place.
+    fn hand_over_to_the_large_lane(&self, asked: Asked, request: LoupeRequest) {
+        let mut pending = lock(&self.pending);
+        let is_still_the_latest =
+            pending.latest_wanted.get(&request.index) == Some(&request.resolution);
+        let is_waiting_again = (pending.in_priority_order.iter())
+            .chain(&pending.large_in_priority_order)
+            .any(|(waiting, _)| waiting.index == request.index);
+        if is_still_the_latest && !is_waiting_again {
+            pending.large_in_priority_order.push((asked, request));
         }
     }
 
@@ -260,42 +282,77 @@ impl Queue {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Lane {
+    Ordinary,
+    LargePictures,
+}
+
 pub(super) fn work(shared: &Shared) {
-    while let Some((asked, request)) = shared.loupe.take_first() {
-        if let Err(stopped) = contain_a_panic(|| decode_into(shared, asked, &request)) {
-            shared.report_a_stopped_decode(asked, stopped);
-        }
+    while let Some((asked, request)) = shared.loupe.take_first(Lane::Ordinary) {
+        let index = request.index;
+        containing_a_panic(shared, asked, || {
+            let item = shared.item(index);
+            match item.is_some_and(|item| picture_file::is_large_picture(&item.path())) {
+                true => shared.loupe.hand_over_to_the_large_lane(asked, request),
+                false => decode_into(shared, asked, &request),
+            }
+        });
+        shared.loupe.finish_decoding(index);
+    }
+}
+
+pub(super) fn work_on_large_pictures(shared: &Shared) {
+    while let Some((asked, request)) = shared.loupe.take_first(Lane::LargePictures) {
+        containing_a_panic(shared, asked, || {
+            decode_in_lane(shared, asked, &request, Lane::LargePictures);
+        });
         shared.loupe.finish_decoding(request.index);
     }
 }
 
+fn containing_a_panic(shared: &Shared, asked: Asked, decode: impl FnOnce()) {
+    if let Err(stopped) = contain_a_panic(decode) {
+        shared.report_a_stopped_decode(asked, stopped);
+    }
+}
+
 pub(super) fn decode_into(shared: &Shared, asked: Asked, request: &LoupeRequest) {
+    decode_in_lane(shared, asked, request, Lane::Ordinary);
+}
+
+// A large picture takes its turn elsewhere, and must not make another photo's zoom wait for it.
+fn compare_turn(shared: &Shared, lane: Lane) -> Option<MutexGuard<'_, ()>> {
+    (lane == Lane::Ordinary).then(|| lock(&shared.loupe.compare_decoding))
+}
+
+fn decode_in_lane(shared: &Shared, asked: Asked, request: &LoupeRequest, lane: Lane) {
     let index = request.index;
     let Some(item) = (shared.item(index)).filter(|item| !item.has_no_full_picture()) else {
         return;
     };
     match request.resolution {
         LoupeResolution::Screen => {
-            let _one_compare_decode_at_a_time = lock(&shared.loupe.compare_decoding);
-            let outcome = show_screen_size(&item, &request.textures).map(|()| Shown::Preview);
-            publish_outcome(shared, asked, outcome);
+            let _one_compare_decode_at_a_time = compare_turn(shared, lane);
+            let outcome = show_screen_size(shared, request, &item).map(|()| Shown::Preview);
+            publish_outcome(shared, asked, &item, outcome);
         }
         LoupeResolution::Stage => {
             let outcome = show_stage_size(shared, request, &item).map(|()| Shown::Preview);
-            publish_outcome(shared, asked, outcome);
+            publish_outcome(shared, asked, &item, outcome);
         }
         LoupeResolution::Detail(region) => {
-            let _one_compare_decode_at_a_time = lock(&shared.loupe.compare_decoding);
+            let _one_compare_decode_at_a_time = compare_turn(shared, lane);
             if shared.loupe.a_newer_request_replaced(request) {
                 return;
             }
             let outcome = show_detail(shared, asked, &item, &request.textures, &region);
-            publish_outcome(shared, asked, outcome);
+            publish_outcome(shared, asked, &item, outcome);
         }
     }
 }
 
-fn publish_outcome(shared: &Shared, asked: Asked, outcome: Result<Shown, AppError>) {
+fn publish_outcome(shared: &Shared, asked: Asked, item: &Item, outcome: Result<Shown, AppError>) {
     let index = asked.index;
     match outcome {
         Ok(Shown::Detail { full_size, bounds }) => shared.publish_unless_forgotten(
@@ -307,24 +364,29 @@ fn publish_outcome(shared: &Shared, asked: Asked, outcome: Result<Shown, AppErro
             },
         ),
         Ok(Shown::Preview) => shared.publish(LoaderEvent::PictureShapeChanged),
-        Err(error) if error.is_hevc_picture() => shared.mark_hevc_picture(asked),
-        Err(error) => shared.report_failure(asked, describe(&error)),
+        // Given up on half way, which says nothing about the file.
+        Err(_) if item.is_picture() && !shared.loupe.still_wants(index) => {}
+        Err(error) => shared.report_a_failed_decode(asked, &error),
     }
 }
 
-pub(super) fn screen_picture(item: &Item) -> Result<RgbaImage, AppError> {
+pub(super) fn screen_picture(
+    item: &Item,
+    is_wanted: &dyn Fn() -> bool,
+) -> Result<RgbaImage, AppError> {
     match item.preview()? {
         Some(preview) => Ok(preview),
-        None => screen_size_picture(item),
+        None => screen_size_picture(item, is_wanted),
     }
 }
 
-fn screen_size_picture(item: &Item) -> Result<RgbaImage, AppError> {
-    item.thumbnail(SCREEN_EDGE)
+fn screen_size_picture(item: &Item, is_wanted: &dyn Fn() -> bool) -> Result<RgbaImage, AppError> {
+    item.thumbnail_while(SCREEN_EDGE, is_wanted)
 }
 
 fn show_stage_size(shared: &Shared, request: &LoupeRequest, item: &Item) -> Result<(), AppError> {
     let colors = DisplayColors::of(item);
+    let is_wanted = || shared.loupe.still_wants(request.index);
     let stage = match item.preview()? {
         Some(preview) if covers_the_screen(&preview) => preview,
         Some(preview) => {
@@ -335,9 +397,9 @@ fn show_stage_size(shared: &Shared, request: &LoupeRequest, item: &Item) -> Resu
                 return Ok(());
             }
             // A render that falls back to the small preview must keep the shape on screen.
-            cropped_to_shape(screen_size_picture(item)?, render_shape)
+            cropped_to_shape(screen_size_picture(item, &is_wanted)?, render_shape)
         }
-        None => screen_size_picture(item)?,
+        None => screen_size_picture(item, &is_wanted)?,
     };
     request.textures.show_screen(&colors, stage);
     Ok(())
@@ -364,9 +426,11 @@ fn covers_the_screen(picture: &RgbaImage) -> bool {
     picture.width.max(picture.height) >= SCREEN_EDGE
 }
 
-fn show_screen_size(item: &Item, textures: &LoupeTextures) -> Result<(), AppError> {
-    let screen = screen_picture(item)?;
-    textures.show_screen(&DisplayColors::of(item), screen);
+fn show_screen_size(shared: &Shared, request: &LoupeRequest, item: &Item) -> Result<(), AppError> {
+    let screen = screen_picture(item, &|| shared.loupe.still_wants(request.index))?;
+    request
+        .textures
+        .show_screen(&DisplayColors::of(item), screen);
     Ok(())
 }
 
@@ -400,7 +464,7 @@ fn decoded_full_picture(
     }
     let decoded = DecodedFull {
         item: item.clone(),
-        picture: Arc::new(item.full()?),
+        picture: Arc::new(item.full_while(&|| shared.loupe.still_wants(asked.index))?),
         colors: DisplayColors::of(item),
     };
     keep_while_zoomed_in(shared, asked, &decoded);
@@ -425,8 +489,12 @@ mod tests {
 
     use super::*;
     use crate::display_color::tests::{adobe_rgb_photo_in, assert_shows_adobe_rgb_in_srgb};
+    use crate::loader::LOUPE_WORKERS;
     use crate::loader::Loader;
     use crate::loader::tests::{synthetic_items, wait_until};
+    use crate::picture_file::tests::{
+        PSD_RGB, grey_tiff_of, hold_the_large_picture_turn, psd_without_pixels,
+    };
     use crate::shooting_info::tests::raw_with_recorded_size_and_previews;
     use crate::synthetic;
 
@@ -498,7 +566,7 @@ mod tests {
         let (prefetched, _) = want_marked(1, MarksPriority::Prefetched);
         queue.replace(&[shown.clone(), prefetched], &Forgettings::default());
         assert!(queue.next_marks_job().is_none());
-        queue.take_first().unwrap();
+        queue.take_first(Lane::Ordinary).unwrap();
         give_a_screen_picture(&shown_textures);
         assert!(queue.next_marks_job().is_none());
 
@@ -512,7 +580,7 @@ mod tests {
         let queue = Queue::default();
         let (left, textures) = want_marked(0, MarksPriority::UnderCursor);
         queue.replace(std::slice::from_ref(&left), &Forgettings::default());
-        queue.take_first().unwrap();
+        queue.take_first(Lane::Ordinary).unwrap();
         give_a_screen_picture(&textures);
         queue.finish_decoding(0);
         let job = queue.next_marks_job().unwrap();
@@ -1014,23 +1082,64 @@ mod tests {
     #[test]
     fn a_zoom_asked_for_before_the_photo_was_forgotten_keeps_no_picture_for_the_next_one() {
         let folder = tempfile::tempdir().unwrap();
-        let photo = wide_jpeg_in(folder.path(), 3200, 200);
-        let loader = Loader::new(vec![photo.clone()].into(), false);
-        let zoomed_decodes = loader.hold_compare_and_zoom_decodes();
-        let asked_before = zoom_into(&loader, 0, half_at(0.0));
-        wait_until("a worker to take the detail", || {
-            loader.loupe_requests_not_started() == 0
-        });
+        let tiff = Item::File {
+            path: folder.path().join("wide.tif"),
+            companion: None,
+            voice_memo: None,
+        };
+        std::fs::write(tiff.path(), grey_tiff_of(3200, 200, DARK_GREY)).unwrap();
+        let jpeg = wide_jpeg_in(folder.path(), 3200, 200);
+        for photo in [jpeg, tiff] {
+            let loader = Loader::new(vec![photo.clone()].into(), false);
+            let zoomed_decodes = loader.hold_compare_and_zoom_decodes();
+            let asked_before = zoom_into(&loader, 0, half_at(0.0));
+            wait_until("a worker to take the detail", || {
+                loader.loupe_requests_not_started() == 0
+            });
 
-        loader.forget(0);
-        drop(zoomed_decodes);
-        wait_until("the crop asked for before", || {
-            asked_before.full.size().0 > 0
-        });
-        repaint(&photo, LIGHT_GREY);
-        let asked_after = zoom_into(&loader, 0, half_at(0.0));
+            loader.forget(0);
+            drop(zoomed_decodes);
+            wait_until("the crop asked for before", || {
+                asked_before.full.size().0 > 0
+            });
+            match photo.is_picture() {
+                true => std::fs::write(photo.path(), grey_tiff_of(3200, 200, LIGHT_GREY)).unwrap(),
+                false => repaint(&photo, LIGHT_GREY),
+            }
+            let asked_after = zoom_into(&loader, 0, half_at(0.0));
 
-        wait_until("the crop asked for after", || asked_after.full.size().0 > 0);
-        assert!(first_grey(&asked_after).abs_diff(LIGHT_GREY) <= 3);
+            wait_until("the crop asked for after", || asked_after.full.size().0 > 0);
+            assert!(first_grey(&asked_after).abs_diff(LIGHT_GREY) <= 3);
+        }
+    }
+
+    #[test]
+    fn large_pictures_waiting_their_turn_leave_the_loupe_to_the_other_photos() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut items: Vec<Item> = (0..=LOUPE_WORKERS)
+            .map(|number| {
+                let path = folder.path().join(format!("large{number}.psd"));
+                std::fs::write(&path, psd_without_pixels(5000, 5000, PSD_RGB)).unwrap();
+                Item::File {
+                    path,
+                    companion: None,
+                    voice_memo: None,
+                }
+            })
+            .collect();
+        let large = items.len();
+        items.push(wide_jpeg_in(folder.path(), 320, 200));
+        let loader = Loader::new(items.into(), false);
+        let turn = hold_the_large_picture_turn();
+
+        let (requests, textures): (Vec<_>, Vec<_>) = (0..=large)
+            .map(|index| want(index, LoupeResolution::Stage))
+            .unzip();
+        loader.want_loupe(&requests);
+
+        wait_until("the JPEG's screen picture", || {
+            textures[large].screen.size() != (0, 0)
+        });
+        drop(turn);
     }
 }

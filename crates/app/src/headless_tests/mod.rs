@@ -54,6 +54,7 @@ mod open_with_subfolders;
 mod paging;
 mod panel_scrollbars;
 mod panels;
+mod picture_files;
 mod preview_zoom;
 mod problem_details;
 mod raw_formats;

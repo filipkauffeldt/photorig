@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
-use photorig_core::is_video_path;
 use photorig_core::path::display_path;
+use photorig_core::{is_picture_path, is_video_path};
 use photorig_meta::{MetadataChange, PhotoMetadata};
 
 use super::in_camera_rating::read_photo_metadata_showing_the_in_camera_rating;
@@ -254,7 +254,7 @@ impl SaveCheck {
 pub(crate) fn one_file_per_photo(files: &[PathBuf]) -> Vec<PathBuf> {
     let other_than_jpeg: HashSet<(Option<&Path>, String)> = files
         .iter()
-        .filter(|file| !is_jpeg(file) && !is_video_path(file))
+        .filter(|file| !is_jpeg(file) && !is_never_paired(file))
         .map(|file| folder_and_stem(file))
         .collect();
     files
@@ -280,8 +280,13 @@ fn made_later(failed: MetadataChange, discarded: &MetadataChange) -> MetadataCha
 fn is_of_the_photo(file: &Path, photo: &Path) -> bool {
     file == photo
         || (is_jpeg(file)
-            && !is_video_path(photo)
+            && !is_never_paired(photo)
             && folder_and_stem(file) == folder_and_stem(photo))
+}
+
+// A video, TIFF, PNG or Photoshop file has no JPEG companion.
+fn is_never_paired(file: &Path) -> bool {
+    is_video_path(file) || is_picture_path(file)
 }
 
 fn folder_and_stem(file: &Path) -> (Option<&Path>, String) {
@@ -305,5 +310,12 @@ mod tests {
 
         assert!(check.refuse_unsaved(Path::new("a.MOV")).is_ok());
         assert!(check.refuse_unsaved(Path::new("a.NEF")).is_err());
+    }
+
+    #[test]
+    fn a_jpeg_beside_a_tiff_of_its_name_is_a_photo_of_its_own() {
+        let files = [PathBuf::from("a.jpg"), PathBuf::from("a.tif")];
+
+        assert_eq!(one_file_per_photo(&files), files);
     }
 }

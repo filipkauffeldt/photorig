@@ -17,7 +17,7 @@ use rune::Waker;
 
 use crate::contained_panic::StoppedUnexpectedly;
 use crate::detail_region::PixelBounds;
-use crate::error::{AppError, describe};
+use crate::error::{AppError, CannotShow, describe};
 use crate::facts::CaptureFacts;
 use crate::histogram::{Histogram, PictureKind};
 use crate::library::Item;
@@ -89,7 +89,7 @@ struct Shared {
     previews: Mutex<previews::Previews>,
     forgettings: Forgettings,
     unreadable: Mutex<HashSet<usize>>,
-    hevc_pictures: Mutex<HashSet<usize>>,
+    cannot_show: Mutex<HashMap<usize, CannotShow>>,
     video_lengths: Mutex<HashMap<usize, Duration>>,
     thumbnails: thumbnails::Queue,
     loupe: loupe::Queue,
@@ -156,18 +156,24 @@ impl Shared {
     }
 
     fn clear_unreadable(&self, index: usize) -> bool {
-        lock(&self.hevc_pictures).remove(&index);
+        lock(&self.cannot_show).remove(&index);
         lock(&self.unreadable).remove(&index)
     }
 
-    // A picture that is HEVC cannot be shown, which is no failure to report.
-    fn mark_hevc_picture(&self, asked: Asked) {
+    fn mark_as_not_shown(&self, asked: Asked, why: CannotShow) {
         self.forgettings.unless_forgotten_since(asked, || {
-            lock(&self.hevc_pictures).insert(asked.index);
+            lock(&self.cannot_show).insert(asked.index, why);
             if self.mark_unreadable(asked.index) {
                 self.publish(LoaderEvent::UnreadableChanged);
             }
         });
+    }
+
+    fn report_a_failed_decode(&self, asked: Asked, error: &AppError) {
+        match error.cannot_show() {
+            Some(why) => self.mark_as_not_shown(asked, why),
+            None => self.report_failure(asked, describe(error)),
+        }
     }
 
     fn publish_thumbnail_shape_changed_once_per_drain(&self) {
@@ -248,7 +254,7 @@ impl Loader {
             previews: Mutex::default(),
             forgettings: Forgettings::default(),
             unreadable: Mutex::default(),
-            hevc_pictures: Mutex::default(),
+            cannot_show: Mutex::default(),
             video_lengths: Mutex::default(),
             thumbnails: thumbnails::Queue::default(),
             loupe: loupe::Queue::default(),
@@ -283,8 +289,8 @@ impl Loader {
         lock(&self.shared.unreadable).contains(&index)
     }
 
-    pub(crate) fn is_hevc_picture(&self, index: usize) -> bool {
-        lock(&self.shared.hevc_pictures).contains(&index)
+    pub(crate) fn cannot_show(&self, index: usize) -> Option<CannotShow> {
+        lock(&self.shared.cannot_show).get(&index).cloned()
     }
 
     pub(crate) fn forget_unreadable(&self, index: usize) {
@@ -463,6 +469,13 @@ fn start_workers(shared: &Arc<Shared>) -> Result<(), AppError> {
     for number in 0..LOUPE_WORKERS {
         spawn_worker(format!("loupe-{number}"), shared, loupe::work)?;
     }
+    // Large TIFF, PNG and Photoshop files have threads of their own, so no other photo waits.
+    spawn_worker(
+        "large-thumbnail".into(),
+        shared,
+        thumbnails::work_on_large_pictures,
+    )?;
+    spawn_worker("large-loupe".into(), shared, loupe::work_on_large_pictures)?;
     // One, so that only one full-size picture is in memory for marking at a time.
     spawn_worker("focus-peaking".into(), shared, peaking::work)?;
     spawn_worker("histogram".into(), shared, histograms::work)?;

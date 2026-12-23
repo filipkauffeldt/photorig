@@ -1417,39 +1417,41 @@ mod tests {
     }
 
     #[test]
-    fn a_jpeg_and_a_heif_of_one_name_leave_each_other_their_sidecars() {
-        let jpeg_files = ["a.JPG", "a.xmp"];
-        let heif_files = ["a.HIF", "a.HIF.xmp"];
-        for (leaving, staying, renamed) in [
-            (jpeg_files, heif_files, ["b.JPG", "b.xmp"]),
-            (heif_files, jpeg_files, ["b.HIF", "b.HIF.xmp"]),
-        ] {
-            let folder = tempfile::tempdir().unwrap();
-            let destination = tempfile::tempdir().unwrap();
-            write_files(folder.path(), &["a.JPG", "a.HIF"]);
-            std::fs::write(folder.path().join("a.xmp"), RAW_SIDECAR).unwrap();
-            rate(&folder.path().join("a.HIF"));
-            let record = photo_in(folder.path(), leaving[0]);
-            let both = ["a.HIF", "a.HIF.xmp", "a.JPG", "a.xmp"];
+    fn two_photos_of_one_name_leave_each_other_their_sidecars() {
+        for [first, second] in [["a.JPG", "a.HIF"], ["a.NEF", "a.tif"]] {
+            let first_files = [first.to_owned(), "a.xmp".to_owned()];
+            let second_files = [second.to_owned(), format!("{second}.xmp")];
+            for (leaving, staying) in [(&first_files, &second_files), (&second_files, &first_files)]
+            {
+                let folder = tempfile::tempdir().unwrap();
+                let destination = tempfile::tempdir().unwrap();
+                write_files(folder.path(), &[first, second]);
+                std::fs::write(folder.path().join("a.xmp"), RAW_SIDECAR).unwrap();
+                rate(&folder.path().join(second));
+                let record = photo_in(folder.path(), &leaving[0]);
+                let mut both = [&first_files[..], &second_files[..]].concat();
+                both.sort_unstable();
 
-            assert_eq!(
-                photo_files_of(&record).files,
-                leaving.map(|name| folder.path().join(name))
-            );
-            let moved = move_photos(
-                std::slice::from_ref(&record),
-                destination.path(),
-                never_cancelled,
-            );
-            assert_eq!(sorted_names(destination.path()), leaving);
-            assert_eq!(sorted_names(folder.path()), staying);
-            undo_photos(&moved.placed, never_cancelled);
-            assert_eq!(sorted_names(folder.path()), both);
+                assert_eq!(
+                    photo_files_of(&record).files,
+                    leaving.clone().map(|name| folder.path().join(name))
+                );
+                let moved = move_photos(
+                    std::slice::from_ref(&record),
+                    destination.path(),
+                    never_cancelled,
+                );
+                assert_eq!(sorted_names(destination.path()), leaving);
+                assert_eq!(sorted_names(folder.path()), staying);
+                undo_photos(&moved.placed, never_cancelled);
+                assert_eq!(sorted_names(folder.path()), both);
 
-            rename_photo(&record, "b").unwrap();
-            let mut expected = [staying, renamed].concat();
-            expected.sort_unstable();
-            assert_eq!(sorted_names(folder.path()), expected);
+                rename_photo(&record, "b").unwrap();
+                let renamed = leaving.clone().map(|name| name.replacen('a', "b", 1));
+                let mut expected = [&staying[..], &renamed[..]].concat();
+                expected.sort_unstable();
+                assert_eq!(sorted_names(folder.path()), expected);
+            }
         }
     }
 

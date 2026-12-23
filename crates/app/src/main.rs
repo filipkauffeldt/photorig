@@ -42,6 +42,7 @@ mod metadata;
 mod notices;
 mod operating_system;
 mod options;
+mod picture_file;
 mod problem;
 mod release_notes;
 mod sample;
