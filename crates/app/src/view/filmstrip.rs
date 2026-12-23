@@ -12,7 +12,7 @@ use super::photo_name::photo_accessible_name;
 use super::picture::{ASSUMED_ASPECT, shown_aspect, turned_picture};
 use super::video::video_tile;
 use crate::loader::Loader;
-use crate::settings::{PanelEdge, Settings};
+use crate::panels::{PanelEdge, Panels};
 use crate::state::{Browsing, FILMSTRIP, PictureSources, State, UploadMarks, filmstrip_frame_key};
 use crate::strip_geometry::{
     FittedMarks, MarksWanted, StarsShown, StripMetrics, marks_that_fit, stars_text,
@@ -36,7 +36,7 @@ struct StripParts<'a> {
 impl<'a> StripParts<'a> {
     fn of(state: &'a State) -> Self {
         Self {
-            metrics: state.settings.filmstrip_metrics(),
+            metrics: state.window.panels.filmstrip_metrics(),
             pictures: state.picture_sources(),
             upload_marks: &state.uploads.marks,
             loader: &state.loader,
@@ -47,9 +47,9 @@ impl<'a> StripParts<'a> {
     }
 }
 
-pub(super) fn filmstrip(browsing: &Browsing, settings: &Settings) -> El {
-    let length = settings.panels.length_of(PanelEdge::Filmstrip);
-    let metrics = settings.filmstrip_metrics();
+pub(super) fn filmstrip(browsing: &Browsing, panels: &Panels) -> El {
+    let length = panels.length_of(PanelEdge::Filmstrip);
+    let metrics = panels.filmstrip_metrics();
     let scroller = row()
         .key(FILMSTRIP)
         .w_full()
@@ -61,7 +61,7 @@ pub(super) fn filmstrip(browsing: &Browsing, settings: &Settings) -> El {
         .on_layout_tx(|state: &mut State, _rect, transaction: &mut Tx| {
             state.reveal_cursor_in_filmstrip(transaction)
         })
-        .child(virtual_columns_of_frames(browsing, settings));
+        .child(virtual_columns_of_frames(browsing, panels));
     theme::filmstrip_scroll_bar_style()
         .fill_viewport(scroller)
         .child(filmstrip_scroll_hover_zone(room_under_the_marks(
@@ -81,8 +81,8 @@ fn room_under_the_marks(length: f32, metrics: &StripMetrics) -> f32 {
     ((length - frame_and_marks) / 2.0).floor().max(0.0)
 }
 
-fn virtual_columns_of_frames(browsing: &Browsing, settings: &Settings) -> El {
-    let metrics = settings.filmstrip_metrics();
+fn virtual_columns_of_frames(browsing: &Browsing, panels: &Panels) -> El {
+    let metrics = panels.filmstrip_metrics();
     let order = browsing.order();
     let cursor_key = filmstrip_frame_key(browsing.cursor());
     row()

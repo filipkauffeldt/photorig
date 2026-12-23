@@ -48,7 +48,7 @@ const VIEW_SEGMENTS: [ViewSegment; 3] = [
 
 pub(super) fn sheet_header(state: &State) -> El {
     let general = &state.settings.general;
-    let panels = &state.settings.panels;
+    let panels = &state.window.panels;
     let header_width = state.window.header_width();
     let filters = match header_folds_its_filters(header_width, panels.sidebar) {
         true => filter_button(state.browsing.filter(), &state.overlay.top),

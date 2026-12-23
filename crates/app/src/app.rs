@@ -12,6 +12,7 @@ use crate::library::{self, Item};
 use crate::loader::Loader;
 use crate::options::Options;
 use crate::problem::Problem;
+use crate::saved_state::{OldSettingsState, StateAtStart};
 use crate::settings::{Settings, SettingsError};
 use crate::state::{Folder, Overlay, State};
 use crate::update_source::update_source_for_this_run;
@@ -66,12 +67,15 @@ fn initial_state(options: &Options, items: &Arc<[Item]>) -> State {
     // `headless_run` only answers from `init` on, and a one-frame `--snap` needs inline decode.
     let is_headless_run = rune::tooling::headless_run().is_some();
     let mut config = config_files_for(options, is_headless_run);
-    let (settings, settings_problem) = load_settings_or_use_defaults(&mut config);
+    let state_at_start = StateAtStart::open_for(&config);
+    let (mut settings, old_settings, settings_problem) =
+        load_settings_or_use_defaults(&mut config, state_at_start.is_still_to_import_settings());
+    let restored = state_at_start.import_and_load(&config, old_settings);
+    if restored.has_taken_the_settings_state {
+        settings.state_once_kept_here.clear();
+    }
     let loader = Arc::new(Loader::new(items.clone(), is_headless_run));
     let mut state = State::new(items, loader, load_keys(&config), WINDOW.0);
-    if let Some(file) = &config.sidebar_layout {
-        state.sidebar_layout.use_file(file.clone());
-    }
     state.ingest.use_ledger(config.ingest_ledger.clone());
     state
         .ingest
@@ -80,18 +84,18 @@ fn initial_state(options: &Options, items: &Arc<[Item]>) -> State {
     state.config = config;
     state.note_the_keymap_file_as_seen();
     state.settings = settings;
+    state.restore_the_saved_state(restored.saved, restored.writer);
     state.restore_the_upload_presets();
     state.loupe.prefetch = options.loupe_prefetch;
     if is_headless_run {
         state.voice_memos.speaker = Speaker::Silent;
     }
-    state.load_the_folder_views();
     state.restore_the_upload_marks();
     open_initial_folder(&mut state, options);
     for folder in &options.card_folders {
         state.add_card_folder(folder);
     }
-    if let Some(problem) = settings_problem {
+    for problem in [settings_problem, restored.problem].into_iter().flatten() {
         state.notices.show_failure(problem);
     }
     state.announce_the_crash_from_the_last_run();
@@ -150,6 +154,7 @@ fn config_files_for(options: &Options, is_headless_run: bool) -> ConfigFiles {
     config.writable = writable;
     if options.config_directory.is_none() {
         config.ingest_ledger = photorig_ingest::default_ledger_path();
+        config.state_database = photorig_state::default_path();
     }
     if let Some(settings) = &options.settings {
         config.settings = Some(settings.clone());
@@ -157,31 +162,39 @@ fn config_files_for(options: &Options, is_headless_run: bool) -> ConfigFiles {
     if let Some(keymap) = &options.keymap {
         config.keymap = Some(keymap.clone());
     }
-    if let Some(sidebar_layout) = &options.sidebar_layout {
-        config.sidebar_layout = Some(sidebar_layout.clone());
-    }
     config
 }
 
-fn load_settings_or_use_defaults(config: &mut ConfigFiles) -> (Settings, Option<Problem>) {
-    match config.load_settings() {
-        Ok(settings) => (settings, None),
+// The old state is `None` when the settings file could not be read, to be imported another time.
+fn load_settings_or_use_defaults(
+    config: &mut ConfigFiles,
+    imports_old_state: bool,
+) -> (Settings, Option<OldSettingsState>, Option<Problem>) {
+    let loaded = config.load_settings().and_then(|settings| {
+        let old_settings = match imports_old_state {
+            true => config.old_state_in(&settings)?,
+            false => OldSettingsState::default(),
+        };
+        Ok((settings, old_settings))
+    });
+    let problem = match loaded {
+        Ok((settings, old_settings)) => return (settings, Some(old_settings), None),
         Err(error @ SettingsError::Invalid { .. }) => {
             let detail = move_invalid_settings_aside(config, &error);
-            (
-                Settings::default(),
-                Some(settings_problem(&error, "is invalid", detail)),
-            )
+            settings_problem(&error, "is invalid", detail)
         }
         Err(error @ SettingsError::Unreadable { .. }) => {
             let detail = format!("{}. Changes will not be saved.", describe(&error));
             config.block_saving_settings(detail.clone());
-            (
-                Settings::default(),
-                Some(settings_problem(&error, "could not be read", detail)),
-            )
+            settings_problem(&error, "could not be read", detail)
         }
-    }
+    };
+    let was_read = config.settings_save_blocked_reason().is_none();
+    (
+        Settings::default(),
+        was_read.then(OldSettingsState::default),
+        Some(problem),
+    )
 }
 
 fn move_invalid_settings_aside(config: &mut ConfigFiles, error: &SettingsError) -> String {
@@ -242,6 +255,7 @@ fn connect_waker(state: &mut State, waker: Waker) {
     state.file_operations.wake_through(waker.clone());
     state.voice_memos.wake_through(waker.clone());
     state.wake_settings_writes_through(waker.clone());
+    state.wake_state_writes_through(waker.clone());
     state.uploads.connect_waker(waker.clone());
     state.folder_list.wake_through(waker.clone());
     state.refresh.wake_through(waker.clone());
@@ -292,6 +306,7 @@ fn apply_pending_events(state: &mut State, now: f64, transaction: &mut Tx) -> bo
     let view_restored = state.apply_pending_view_once_loaded(transaction);
     let uploads_changed = state.apply_upload_events(transaction);
     let settings_write_failed = state.apply_settings_write_failures();
+    let state_write_failed = state.apply_state_write_failures();
     let ingest_changed = state.apply_ingest_messages(transaction);
     let capture_time_shifted = state.apply_capture_time_shift_events(transaction);
     let metadata_saves_shown = state.show_metadata_saves_when_slow(now, transaction);
@@ -317,6 +332,7 @@ fn apply_pending_events(state: &mut State, now: f64, transaction: &mut Tx) -> bo
         || view_restored
         || uploads_changed
         || settings_write_failed
+        || state_write_failed
         || ingest_changed
         || capture_time_shifted
         || metadata_saves_shown

@@ -11,7 +11,7 @@ use super::picture::turned_picture;
 use super::resize_handle::resize_handle;
 use super::video::video_tile;
 use crate::loader::ThumbnailCache;
-use crate::settings::PanelEdge;
+use crate::panels::PanelEdge;
 use crate::state::{PictureSources, QuarterTurns, State, ZoomedDetail, ZoomedPicture};
 use crate::zoom_geometry::fitted_area;
 
@@ -23,7 +23,7 @@ pub(super) fn single_view(state: &State, zoomed: bool, display_scale: f32) -> El
         .h_full()
         .child(stage(state, zoomed, display_scale))
         .child(resize_handle(PanelEdge::Filmstrip))
-        .child(filmstrip(&state.browsing, &state.settings))
+        .child(filmstrip(&state.browsing, &state.window.panels))
 }
 
 fn stage(state: &State, zoomed: bool, display_scale: f32) -> El {

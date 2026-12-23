@@ -1,4 +1,4 @@
-use crate::settings::PanelEdge;
+use crate::panels::PanelEdge;
 use photorig_core::Action;
 use rune::Key;
 
@@ -33,7 +33,7 @@ fn command_b_toggles_each_panel_and_the_choice_is_remembered() {
         },
     );
     assert!(!app.shows("inspector"));
-    assert!(app.saved_settings().contains("sidebar = false"));
+    assert!(!app.saved_state().panels.sidebar);
     let config = app.config;
     let reopened = synthetic_with_config(50, config);
 
@@ -126,7 +126,8 @@ fn dragging_the_sidebar_edge_resizes_it_within_limits_and_remembers_it() {
         width_of(&app, "sidebar"),
         PanelEdge::Sidebar.default_length() + 60.0
     );
-    assert!(app.saved_settings().contains("sidebar_width = 292"));
+    let saved_width = app.saved_state().panels.length_of(PanelEdge::Sidebar);
+    assert_eq!(saved_width, 292.0);
     drag_handle(&mut app, "resize-sidebar", (-900.0, 0.0));
 
     assert_eq!(

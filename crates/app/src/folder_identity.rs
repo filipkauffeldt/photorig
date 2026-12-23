@@ -85,6 +85,17 @@ impl ViewedFolders {
         }
     }
 
+    // Equal for two views exactly when they are equal. No path holds a NUL.
+    pub(crate) fn identity(&self) -> String {
+        match self {
+            ViewedFolders::These(set) => (set.folders().iter())
+                .map(|folder| comparison_key(folder))
+                .collect::<Vec<_>>()
+                .join("\0"),
+            ViewedFolders::All => "*".into(),
+        }
+    }
+
     pub(crate) fn is_a_set_of_folders(&self) -> bool {
         match self {
             ViewedFolders::These(set) => set.single().is_none(),

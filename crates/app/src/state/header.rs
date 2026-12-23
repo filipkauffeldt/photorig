@@ -44,6 +44,6 @@ impl State {
     }
 
     pub(crate) fn header_is_folded(&self) -> bool {
-        header_folds_its_filters(self.window.header_width(), self.settings.panels.sidebar)
+        header_folds_its_filters(self.window.header_width(), self.window.panels.sidebar)
     }
 }

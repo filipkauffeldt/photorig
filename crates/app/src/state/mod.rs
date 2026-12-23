@@ -84,6 +84,7 @@ mod send_option_choices;
 mod send_options_draft;
 mod settings_keys;
 mod settings_writer;
+mod state_saving;
 mod subfolder_scan;
 mod template_editor;
 mod template_picker;
@@ -114,8 +115,9 @@ use crate::keys::Keys;
 use crate::library::Item;
 use crate::loader::{Loader, LoaderEvent, ReadFacts, ThumbnailCache};
 use crate::metadata::{EditedPhotos, MemoryStore};
+use crate::saved_state::StateWriter;
 use crate::settings::Settings;
-use crate::sidebar_layout::SavedSidebarLayout;
+use crate::sidebar_layout::SidebarLayout;
 use crate::voice_memo::VoiceMemos;
 use crate::work_gate::WorkGate;
 
@@ -139,7 +141,7 @@ use capture_time_shift::CaptureTimeShifts;
 use changed_while_away::AwayCheck;
 pub(crate) use code_viewer::{CodeStep, CodeViewer, code_cell_key, code_row_key};
 pub(crate) use detail_filters::{DetailFilters, RangeBound};
-pub(crate) use dialog_places::{DialogPlace, titled};
+pub(crate) use dialog_places::{DialogFolders, DialogPlace, titled};
 use file_history::FileHistory;
 pub(crate) use filmstrip::{FILMSTRIP, filmstrip_frame_key};
 pub(crate) use filter::{Filter, PreparedFilter};
@@ -148,9 +150,9 @@ pub(crate) use folder::{
     Folder, canonical, library_is_empty, photo_count_of_every_folder, photo_count_of_row,
 };
 pub(crate) use folder_list::{
-    ALL_FOLDERS_ROW, Crumb, FOLDER_LIST, FOLDER_SWITCHER, FolderRow, Reach, SwitcherCard,
-    SwitcherStep, folder_row_key, folders_above_the_open_folder, reach_of, switcher_card_key,
-    switcher_card_removal_key,
+    ALL_FOLDERS_ROW, Crumb, FOLDER_LIST, FOLDER_SWITCHER, FolderRow, KEPT_FOLDER_VIEWS, Reach,
+    SwitcherCard, SwitcherStep, folder_row_key, folders_above_the_open_folder, reach_of,
+    switcher_card_key, switcher_card_removal_key,
 };
 pub(crate) use grid::{GridLayout, PointerPosition, cell_key};
 pub(crate) use grid_lines::{GridLine, GridLines};
@@ -221,6 +223,8 @@ pub(crate) struct State {
     pub(crate) settings: Settings,
     pub(crate) config: ConfigFiles,
     settings_writer: SettingsWriter,
+    state_writer: StateWriter,
+    pub(crate) dialog_folders: DialogFolders,
     pub(crate) wheel_travel: WheelTravel,
     pub(crate) overlay: OverlayStack,
     pub(crate) folder_list: FolderList,
@@ -243,7 +247,7 @@ pub(crate) struct State {
     pub(crate) histograms: Histograms,
     pub(crate) uploads: Uploads,
     pub(crate) uploads_ui: UploadsUi,
-    pub(crate) sidebar_layout: SavedSidebarLayout,
+    pub(crate) sidebar_layout: SidebarLayout,
     pub(crate) menus: Menus,
     pub(crate) file_history: FileHistory,
     pub(crate) updates: Updates,
@@ -267,6 +271,8 @@ impl State {
             settings: Settings::default(),
             config: ConfigFiles::default(),
             settings_writer: SettingsWriter::new(),
+            state_writer: StateWriter::default(),
+            dialog_folders: DialogFolders::default(),
             wheel_travel: WheelTravel::default(),
             overlay: OverlayStack::default(),
             folder_list: FolderList::new(),
@@ -288,7 +294,7 @@ impl State {
             histograms: Histograms::default(),
             uploads: Uploads::new(),
             uploads_ui: UploadsUi::new(),
-            sidebar_layout: SavedSidebarLayout::default(),
+            sidebar_layout: SidebarLayout::default(),
             menus: Menus::new(),
             file_history: FileHistory::new(),
             updates: Updates::default(),

@@ -1,7 +1,7 @@
 use rune::{Color, Cursor, Drag, El, Phase, Tx, el};
 
 use super::marks::cover;
-use crate::settings::PanelEdge;
+use crate::panels::PanelEdge;
 use crate::state::State;
 use crate::theme::{colors, size};
 
@@ -55,7 +55,7 @@ impl State {
         let is_double_click = drag.clicks >= 2;
         match drag.phase {
             Phase::Down if is_double_click => self.reset_panel(edge),
-            Phase::Down => drag.data = self.settings.panels.length_of(edge),
+            Phase::Down => drag.data = self.window.panels.length_of(edge),
             Phase::Move if !is_double_click => {
                 let dragged = edge.length_after_dragging(drag.data, (drag.dx, drag.dy));
                 self.resize_panel(edge, dragged);

@@ -44,8 +44,7 @@ impl State {
             .iter()
             .find(|preset| preset.default_destination);
         let last_used = self
-            .settings
-            .uploads
+            .uploads_ui
             .last_destination
             .as_deref()
             .and_then(|name| presets.find(name));

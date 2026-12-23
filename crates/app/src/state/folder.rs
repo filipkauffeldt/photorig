@@ -220,8 +220,8 @@ impl State {
     }
 
     fn join_all(&mut self, path: &Path, transaction: &mut Tx) {
-        self.settings.remember_folder(canonical(path));
-        self.save_settings();
+        self.folder_list.history.remember_folder(canonical(path));
+        self.save_folder_history();
         self.refresh_recent_folders();
         self.open_view(&ViewedFolders::All, transaction);
     }
@@ -258,19 +258,17 @@ impl State {
     pub(crate) fn remember_current_folder(&mut self) {
         if let Some(viewed) = self.folder.viewed() {
             match viewed.single() {
-                Some(folder) => self.settings.remember_folder(folder.to_owned()),
-                None => self.settings.remember_view(viewed),
+                Some(folder) => self.folder_list.history.remember_folder(folder.to_owned()),
+                None => self.folder_list.history.remember_view(viewed),
             }
-            self.save_settings();
+            self.save_folder_history();
         }
         self.refresh_recent_folders();
     }
 
     pub(crate) fn refresh_recent_folders(&mut self) {
         let counts_inline = self.loader.decodes_inline();
-        let listed = self
-            .folder_list
-            .rows_of_listed_folders(&self.settings.recent_folders, counts_inline);
+        let listed = self.folder_list.rows_of_listed_folders(counts_inline);
         self.folder_list.show_the_listed_folders(listed);
         self.cancel_scans_of_unlisted_folders();
     }
@@ -282,7 +280,7 @@ impl State {
 
     pub(crate) fn reopen_last_folder(&mut self, transaction: &mut Tx) -> bool {
         self.refresh_recent_folders();
-        let Some(wanted) = self.settings.view_to_reopen() else {
+        let Some(wanted) = self.folder_list.history.view_to_reopen() else {
             return false;
         };
         if self.folder_list.can_open(&wanted) {
@@ -331,10 +329,10 @@ impl State {
             .map(|row| row.path.clone())
             .collect();
         for folder in &listed {
-            self.settings.forget_folder(folder);
+            self.folder_list.history.forget_folder(folder);
             self.folder_list.forget_the_readings_of(folder);
         }
-        self.save_settings();
+        self.save_folder_history();
         self.refresh_recent_folders();
     }
 
@@ -355,11 +353,11 @@ impl State {
             .stop_awaiting_listings_that_involve(closed);
         self.remember_view_of_the_open_folder();
         for folder in closed {
-            self.settings.forget_folder(folder);
+            self.folder_list.history.forget_folder(folder);
             self.folder_list.forget_the_readings_of(folder);
         }
         self.save_the_folder_views();
-        self.save_settings();
+        self.save_folder_history();
         self.refresh_recent_folders();
         if !touches_the_view {
             return;
@@ -377,7 +375,8 @@ impl State {
 
     fn views_to_open_after_closing(&self, closed: &[PathBuf]) -> Vec<ViewedFolders> {
         let current = self.folder.viewed();
-        (self.settings.views_most_recently_opened_first().into_iter())
+        let history = &self.folder_list.history;
+        (history.views_most_recently_opened_first().into_iter())
             .filter(|viewed| Some(viewed) != current.as_ref())
             .filter(|viewed| !closed.iter().any(|folder| viewed.involves(folder)))
             .collect()

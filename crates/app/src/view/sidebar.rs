@@ -9,8 +9,9 @@ use super::marks::grouped_thousands;
 use super::name_cut::cut_to;
 use super::{cards, uploads_list};
 use super::{giving_way_first, greyed_out_without_photos};
+use crate::panels::PanelEdge;
 use crate::saved_filters::SavedFilter;
-use crate::settings::{NameKind, NameTruncation, PanelEdge};
+use crate::settings::{NameKind, NameTruncation};
 use crate::state::{
     ALL_FOLDERS_ROW, Browsing, FOLDER_LIST, Filter, Folder, FolderList, FolderRow, Overlay, Photos,
     State, Uploads, folder_row_key, photo_count_of_every_folder, photo_count_of_row,
@@ -38,7 +39,7 @@ pub(super) fn sidebar(state: &State) -> El {
     };
     let panel = col()
         .key("sidebar")
-        .w(state.settings.panels.length_of(PanelEdge::Sidebar))
+        .w(state.window.panels.length_of(PanelEdge::Sidebar))
         .h_full()
         .scroll(ScrollSpec {
             stick_bottom: false,

@@ -2,7 +2,7 @@ use photorig_core::{ColorLabel, Rating};
 use rune::Color;
 
 use super::*;
-use crate::settings::PanelEdge;
+use crate::panels::PanelEdge;
 use crate::theme::colors;
 
 fn record_marks(app: &Harness, index: usize) -> (Rating, Option<ColorLabel>, bool) {
@@ -246,7 +246,7 @@ fn every_mark_is_a_labelled_button() {
 fn the_narrowest_sidebar_still_holds_every_mark() {
     let mut app = synthetic(5);
     app.runtime.update(|state, _| {
-        state.settings.panels.set_length(PanelEdge::Metadata, 0.0);
+        state.window.panels.set_length(PanelEdge::Metadata, 0.0);
     });
     app.settle();
     select_three(&mut app);

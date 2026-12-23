@@ -4,7 +4,8 @@ use rune::Tx;
 
 use super::{Browsing, GridLine, GridLines, Order, State, ZoomStep};
 use crate::loader::{Loader, ThumbnailCache, thumbnail_edge_covering};
-use crate::settings::{PanelEdge, Panels, ThumbnailsPerRow};
+use crate::panels::{PanelEdge, Panels};
+use crate::settings::ThumbnailsPerRow;
 use crate::theme::size;
 
 pub(super) const RETAINED_VIEWPORTS: usize = 3;
@@ -63,7 +64,7 @@ impl State {
         let grid_width = self.browsing.grid().width();
         GridLayout::new(
             grid_width,
-            width_beside_panels(grid_width, &self.settings.panels),
+            width_beside_panels(grid_width, &self.window.panels),
             self.settings.general.thumbnails_per_row,
         )
     }

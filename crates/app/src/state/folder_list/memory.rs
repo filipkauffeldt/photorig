@@ -8,7 +8,7 @@ use super::super::{Filter, Photos, Selection, State};
 use super::FolderList;
 use crate::folder_identity::ViewedFolders;
 
-pub(in crate::state) const KEPT_FOLDER_VIEWS: usize = 200;
+pub(crate) const KEPT_FOLDER_VIEWS: usize = 200;
 const PHOTOS_KEPT_ON_EACH_SIDE_OF_THE_CURSOR: usize = 100;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -33,7 +33,7 @@ pub(crate) struct RememberedView {
 #[derive(Default)]
 pub(super) struct FolderMemory {
     views: Vec<Arc<RememberedView>>,
-    has_unsaved_changes: bool,
+    unsaved: Vec<Arc<RememberedView>>,
 }
 
 impl FolderMemory {
@@ -42,12 +42,12 @@ impl FolderMemory {
         for view in views {
             memory.keep(view);
         }
-        memory.has_unsaved_changes = false;
+        memory.unsaved.clear();
         memory
     }
 
     pub(in crate::state) fn take_unsaved_views(&mut self) -> Option<Vec<Arc<RememberedView>>> {
-        std::mem::take(&mut self.has_unsaved_changes).then(|| self.views.clone())
+        (!self.unsaved.is_empty()).then(|| std::mem::take(&mut self.unsaved))
     }
 
     pub(in crate::state) fn keep(&mut self, view: RememberedView) {
@@ -55,10 +55,12 @@ impl FolderMemory {
             return;
         }
         self.views.retain(|known| known.folders != view.folders);
-        self.views.push(Arc::new(view));
+        self.unsaved.retain(|known| known.folders != view.folders);
+        let view = Arc::new(view);
+        self.unsaved.push(view.clone());
+        self.views.push(view);
         let excess = self.views.len().saturating_sub(KEPT_FOLDER_VIEWS);
         self.views.drain(..excess);
-        self.has_unsaved_changes = true;
     }
 
     pub(in crate::state) fn view_of(&self, folders: &ViewedFolders) -> Option<&RememberedView> {
@@ -83,7 +85,7 @@ impl FolderList {
         self.memory.take_unsaved_views()
     }
 
-    pub(in crate::state) fn restore_the_folder_views(&mut self, views: Vec<RememberedView>) {
+    pub(super) fn restore_the_folder_views(&mut self, views: Vec<RememberedView>) {
         self.memory = FolderMemory::restored(views);
     }
 }
@@ -120,7 +122,7 @@ impl State {
 
     pub(in crate::state) fn listed_open_folders(&self) -> Option<ViewedFolders> {
         let folders = self.folder.viewed()?;
-        self.settings.can_show(&folders).then_some(folders)
+        (self.folder_list.history.can_show(&folders)).then_some(folders)
     }
 
     pub(in crate::state) fn carry_the_view_over_to(&mut self, folders: &ViewedFolders) {

@@ -23,9 +23,10 @@ use crate::ingest::{
 use crate::metadata::{
     CaptionStartRule, CaptionStartRules, CodeFile, CodeTables, Field, FoldedGroup, RuleKind,
 };
+use crate::panels::PanelEdge;
 use crate::release_notes::readable_release_notes;
 use crate::saved_filters::{SavedFilter, SentFilter};
-use crate::settings::{IngestFileTypes, PanelEdge, SortOrder, SwitcherLimit};
+use crate::settings::{IngestFileTypes, SortOrder, SwitcherLimit};
 use crate::state::{
     BatchJobHandle, EditorStep, Filter, JobProgress, LabelOption, MarkFilter, Overlay,
     ProblemSource, SettingsTab, ShownLicence, State, SwitcherStep, TagOption, TemplateChoice,
@@ -197,10 +198,7 @@ fn show_largest_filmstrip(state: &mut State) {
 fn show_filmstrip_of_length(state: &mut State, length: f32) {
     mark_the_first_photos(state);
     mark_the_portrait_photos(state);
-    state
-        .settings
-        .panels
-        .set_length(PanelEdge::Filmstrip, length);
+    state.window.panels.set_length(PanelEdge::Filmstrip, length);
     state.select(10);
     state.open_single_view();
 }
@@ -386,13 +384,13 @@ fn mark_the_portrait_photos(state: &mut State) {
 
 fn show_grid_without_panels(state: &mut State) {
     show_marked_grid(state);
-    state.settings.panels.sidebar = false;
-    state.settings.panels.metadata = false;
+    state.window.panels.sidebar = false;
+    state.window.panels.metadata = false;
 }
 
 fn show_grid_without_sidebar(state: &mut State) {
     show_marked_grid(state);
-    state.settings.panels.sidebar = false;
+    state.window.panels.sidebar = false;
 }
 
 fn show_large_thumbnails(state: &mut State) {
@@ -580,7 +578,7 @@ fn stage_keyword_suggestions(state: &mut State) {
 
 fn show_every_group_open(state: &mut State) {
     show_single_view(state);
-    state.sidebar_layout.current.open_groups = FoldedGroup::ALL.into_iter().collect();
+    state.sidebar_layout.open_groups = FoldedGroup::ALL.into_iter().collect();
     state.focus_field(Field::Headline);
 }
 
@@ -922,12 +920,9 @@ fn give_voice_memos(state: &mut State, indices: &[usize]) {
 }
 
 fn show_resized_panels(state: &mut State) {
-    state.settings.panels.set_length(PanelEdge::Sidebar, 280.0);
-    state.settings.panels.set_length(PanelEdge::Metadata, 400.0);
-    state
-        .settings
-        .panels
-        .set_length(PanelEdge::Filmstrip, 190.0);
+    state.window.panels.set_length(PanelEdge::Sidebar, 280.0);
+    state.window.panels.set_length(PanelEdge::Metadata, 400.0);
+    state.window.panels.set_length(PanelEdge::Filmstrip, 190.0);
     show_filmstrip_marks(state);
 }
 

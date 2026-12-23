@@ -360,7 +360,7 @@ mod tests {
             state.browsing.view_mode(),
             ViewMode::Single { zoomed: false }
         );
-        assert!(!state.settings.panels.sidebar && !state.settings.panels.metadata);
+        assert!(!state.window.panels.sidebar && !state.window.panels.metadata);
         apply(&mut state, Action::GridView);
         assert_eq!(state.browsing.view_mode(), ViewMode::Grid);
     }

@@ -1,7 +1,7 @@
 use photorig_core::Rating;
 use serde::{Deserialize, Serialize};
 
-use crate::folder_views_file::SavedChecks;
+use crate::saved_folder_view::SavedChecks;
 use crate::state::{
     CheckGroup, DetailFilters, Filter, LABEL_OPTIONS, LabelOption, MarkFilter, TAG_OPTIONS,
     TagOption, UploadMark, filterable_ratings,

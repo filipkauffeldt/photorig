@@ -5,9 +5,9 @@ use rune::Mods;
 
 use super::FolderList;
 use super::nesting::{Nesting, nested_under_open_ancestors};
+use crate::folder_history::FEWEST_FOLDERS_FOR_ALL;
 use crate::folder_identity::{ViewedFolders, plain_folder, same_folder};
 use crate::library;
-use crate::settings::FEWEST_FOLDERS_FOR_ALL;
 
 pub(crate) const ALL_FOLDERS: &str = "All";
 const NOT_CONNECTED: &str = "Not connected";
@@ -196,7 +196,6 @@ impl FolderList {
     pub(in crate::state) fn list_recent_folders_without_recounting(
         &mut self,
         newly_counted: Vec<FolderRow>,
-        listed_paths: &[PathBuf],
     ) {
         self.counts.remember_counted_rows(&newly_counted);
         let mut counted: HashMap<PathBuf, FolderRow> = std::mem::take(&mut self.folders)
@@ -204,7 +203,7 @@ impl FolderList {
             .chain(newly_counted)
             .map(|row| (row.path.clone(), row))
             .collect();
-        let listed = (listed_paths.iter())
+        let listed = (self.history.recent_folders.iter())
             .filter_map(|path| counted.remove(path))
             .collect();
         self.folders = nested_under_open_ancestors(listed);

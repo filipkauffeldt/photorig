@@ -121,7 +121,7 @@ fn a_range_selected_with_the_inspector_closed_opens_only_the_photos_the_cursor_v
     let mut app = synthetic(50);
     app.runtime
         .update(|state, transaction| state.toggle_metadata_panel(transaction));
-    assert!(!app.state().settings.panels.metadata);
+    assert!(!app.state().window.panels.metadata);
 
     app.click("c2");
     app.click_holding("c7", shift());

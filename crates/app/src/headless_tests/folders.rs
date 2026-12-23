@@ -16,7 +16,8 @@ fn command_o_asks_for_a_folder_and_opens_it() {
 
     assert_eq!(app.state().photos.image_count(), 2);
     assert!(!app.shows_text("NIKON D5"));
-    assert!(app.saved_settings().contains("recent_folders"));
+    let saved = app.saved_state().folder_history;
+    assert_eq!(saved.recent_folders, [canonical_of(&folder)]);
 }
 
 #[test]
@@ -246,10 +247,8 @@ fn a_middle_click_closes_a_folder_without_opening_it() {
         recent_folder_paths(&app),
         [canonical_of(&folders[2]), canonical_of(&folders[1])]
     );
-    assert!(
-        !app.saved_settings()
-            .contains(folders[0].path().to_str().unwrap())
-    );
+    let saved = app.saved_state().folder_history;
+    assert!(!saved.recent_folders.contains(&canonical_of(&folders[0])));
 }
 
 #[test]
@@ -297,7 +296,7 @@ fn closing_every_folder_shows_an_empty_library_with_an_open_folder_button() {
     assert!(app.state().folder_list.rows().is_empty());
     assert!(app.shows("open-folder-empty"));
     assert!(!app.shows_text("No images"));
-    assert!(app.saved_settings().contains("recent_folders = []"));
+    assert!(app.saved_state().folder_history.recent_folders.is_empty());
     assert!(
         folders
             .iter()
@@ -327,7 +326,10 @@ fn closing_the_sample_library_opens_the_most_recent_folder() {
     let folder = photo_folder(TWO_PHOTOS);
     let mut app = synthetic(5);
     app.runtime.update(|state, _| {
-        state.settings.remember_folder(folder.path().to_owned());
+        state
+            .folder_list
+            .history
+            .remember_folder(folder.path().to_owned());
         state.refresh_recent_folders();
     });
 

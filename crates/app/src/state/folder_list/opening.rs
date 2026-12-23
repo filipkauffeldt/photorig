@@ -66,8 +66,9 @@ impl FolderList {
         self.opening.scans.include(folder)
     }
 
-    pub(crate) fn cancel_scans_except(&mut self, is_still_wanted: impl Fn(&Path) -> bool) {
-        self.opening.scans.keep_only(is_still_wanted);
+    pub(crate) fn cancel_scans_of_unlisted_folders(&mut self) {
+        let history = &self.history;
+        (self.opening.scans).keep_only(|parent| history.lists_folder(parent));
     }
 
     pub(crate) fn start_subfolder_scan(&mut self, parent: PathBuf) -> std::io::Result<()> {
@@ -147,11 +148,11 @@ impl State {
             return;
         }
         let found: Vec<PathBuf> = subfolders.iter().map(|row| row.path.clone()).collect();
-        self.settings.remember_subfolders(parent, &found);
-        self.save_settings();
+        self.folder_list.history.remember_subfolders(parent, &found);
+        self.save_folder_history();
         self.menus.close_folder_menu();
         self.folder_list
-            .list_recent_folders_without_recounting(subfolders, &self.settings.recent_folders);
+            .list_recent_folders_without_recounting(subfolders);
     }
 
     fn apply_folder_dialog_answer(&mut self, answer: FileDialogChoiceResult, transaction: &mut Tx) {
@@ -214,7 +215,7 @@ impl State {
             return;
         }
         self.list_in_chosen_order(folders);
-        self.save_settings();
+        self.save_folder_history();
         self.refresh_recent_folders();
         self.open_view(&ViewedFolders::All, transaction);
     }
@@ -241,13 +242,13 @@ impl State {
         if listed.is_empty() {
             return;
         }
-        self.save_settings();
+        self.save_folder_history();
         self.refresh_recent_folders();
     }
 
     fn list_in_chosen_order(&mut self, folders: &[&Path]) {
         for folder in folders.iter().rev() {
-            self.settings.remember_folder(canonical(folder));
+            self.folder_list.history.remember_folder(canonical(folder));
         }
     }
 

@@ -7,11 +7,10 @@ use super::super::mark_filter::{CheckGroup, MarkFilter};
 use super::super::{Filter, State};
 use super::FolderList;
 use super::memory::{RememberedPlace, RememberedView};
-use super::view_writer::FolderViewsToWrite;
-use crate::config_files;
-use crate::config_files::ConfigFiles;
-use crate::folder_identity::{FolderSet, ViewedFolders};
-use crate::folder_views_file::{self, FolderViewsFile, SavedChecks, SavedFolderView, SavedPlace};
+use crate::folder_history::FolderHistory;
+use crate::folder_identity::ViewedFolders;
+use crate::saved_folder_view::{SavedChecks, SavedFolderView, SavedPlace};
+use crate::saved_state::Change;
 
 const SECONDS_BETWEEN_SAVES: f64 = 1.0;
 
@@ -59,36 +58,20 @@ impl FolderList {
         };
     }
 
-    pub(super) fn write_the_folder_views_in_the_background(&mut self, request: FolderViewsToWrite) {
-        self.view_writer.write_the_latest(request);
-    }
-
-    pub(crate) fn wait_for_the_folder_views_to_be_written(&self) {
-        self.view_writer.wait_until_written();
-    }
-
-    fn remember_the_folder_views_of(&mut self, file: FolderViewsFile) {
-        let views = file.folders.into_iter().map(restored_view_of).collect();
-        self.restore_the_folder_views(views);
+    pub(in crate::state) fn restore_the_saved_folders(
+        &mut self,
+        history: FolderHistory,
+        views_oldest_first: Vec<SavedFolderView>,
+    ) {
+        self.history = history;
+        let views = views_oldest_first.into_iter().map(restored_view_of);
+        self.restore_the_folder_views(views.collect());
     }
 }
 
 impl State {
-    pub(crate) fn load_the_folder_views(&mut self) {
-        let Some(path) = self.config.folder_views_path() else {
-            return;
-        };
-        match folder_views_file::load(&path) {
-            Ok(Some(file)) => self.folder_list.remember_the_folder_views_of(file),
-            Ok(None) => {}
-            Err(_) => {
-                config_files::set_aside_as_bad(&path).ok();
-            }
-        }
-    }
-
     pub(crate) fn save_the_folder_views_when_due(&mut self, now: f64, transaction: &mut Tx) {
-        if self.config.folder_views_path().is_none() || self.listed_open_folders().is_none() {
+        if !self.state_writer.saves() || self.listed_open_folders().is_none() {
             return;
         }
         match self.folder_list.saving_turn_at(now) {
@@ -105,14 +88,14 @@ impl State {
     }
 
     pub(in crate::state) fn save_the_folder_views(&mut self) {
-        let Some(destination) = self.config.folder_views_path() else {
+        if !self.state_writer.saves() {
             return;
-        };
+        }
         let Some(views) = self.folder_list.take_unsaved_views() else {
             return;
         };
-        self.folder_list
-            .write_the_folder_views_in_the_background(FolderViewsToWrite { destination, views });
+        let changed = views.iter().map(|view| saved_view_of(view)).collect();
+        self.state_writer.save(Change::FolderViews(changed));
     }
 
     fn save_the_open_folder_view_if_it_changed(&mut self, now: f64) {
@@ -123,13 +106,7 @@ impl State {
     }
 }
 
-impl ConfigFiles {
-    fn folder_views_path(&self) -> Option<PathBuf> {
-        self.folder_views.clone().filter(|_| self.writable)
-    }
-}
-
-pub(super) fn saved_view_of(view: &RememberedView) -> SavedFolderView {
+fn saved_view_of(view: &RememberedView) -> SavedFolderView {
     let single = view.folders.single();
     let name_of = |photo: &PathBuf| match single {
         Some(folder) => name_in_folder(folder, photo),
@@ -171,6 +148,7 @@ pub(super) fn saved_view_of(view: &RememberedView) -> SavedFolderView {
 }
 
 fn restored_view_of(saved: SavedFolderView) -> RememberedView {
+    let folders = saved.viewed_folders();
     let photo_named = |name: &String| saved.path.join(name);
     RememberedView {
         selected: saved.selected.iter().map(photo_named).collect(),
@@ -196,15 +174,7 @@ fn restored_view_of(saved: SavedFolderView) -> RememberedView {
             photo: photo_named(&place.photo),
             screen_y: place.screen_y,
         }),
-        folders: viewed_folders_of(saved.path, saved.folders, saved.all),
-    }
-}
-
-fn viewed_folders_of(path: PathBuf, several: Vec<PathBuf>, all: bool) -> ViewedFolders {
-    match (all, several.is_empty()) {
-        (true, _) => ViewedFolders::All,
-        (false, false) => ViewedFolders::These(FolderSet::of(several)),
-        (false, true) => ViewedFolders::These(FolderSet::one(&path)),
+        folders,
     }
 }
 

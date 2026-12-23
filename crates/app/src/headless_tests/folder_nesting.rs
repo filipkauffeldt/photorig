@@ -3,7 +3,7 @@ use std::path::Path;
 use rune::PhysicalKeyCode;
 
 use super::*;
-use crate::settings::PanelEdge;
+use crate::panels::PanelEdge;
 use crate::state::canonical;
 
 const PARENT: &str = "20261129 Degerfors";
@@ -462,7 +462,7 @@ fn long_nested_folder_in_a_window(width: f32) -> (Shoot, Harness) {
 impl Harness {
     fn drag_the_sidebar_to_its_narrowest(&mut self) {
         self.runtime.update(|state, _| {
-            state.settings.panels.set_length(PanelEdge::Sidebar, 0.0);
+            state.window.panels.set_length(PanelEdge::Sidebar, 0.0);
         });
         self.settle();
     }
@@ -619,11 +619,18 @@ fn removing_with_subfolders_takes_the_whole_tree_out_of_the_list_and_the_setting
     app.remove_with_subfolders("folder0");
 
     assert_eq!(app.listed_paths(), [shoot.path(AWAY)]);
-    assert_eq!(app.state().settings.recent_folders, [shoot.path(AWAY)]);
-    assert_eq!(app.state().settings.folders_by_recency, [shoot.path(AWAY)]);
+    assert_eq!(
+        app.state().folder_list.history.recent_folders,
+        [shoot.path(AWAY)]
+    );
+    assert_eq!(
+        app.state().folder_list.history.folders_by_recency,
+        [shoot.path(AWAY)]
+    );
     assert_eq!(app.state().folder.path, Some(shoot.path(AWAY)));
     assert!(!app.shows(REMOVE_TREE));
-    assert!(!app.saved_settings().contains("Degerfors"));
+    let saved = app.saved_state().folder_history;
+    assert_eq!(saved.recent_folders, [shoot.path(AWAY)]);
 }
 
 #[test]
@@ -675,7 +682,7 @@ fn removing_the_only_tree_leaves_the_library_empty() {
 
     assert!(app.listed_paths().is_empty());
     assert!(app.state().library_is_empty());
-    assert!(app.state().settings.recent_folders.is_empty());
+    assert!(app.state().folder_list.history.recent_folders.is_empty());
 }
 
 #[test]

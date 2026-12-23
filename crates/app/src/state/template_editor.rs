@@ -103,8 +103,8 @@ impl State {
         {
             return;
         }
-        self.settings.forget_template(path);
-        self.save_settings();
+        self.metadata_tools.recent_templates.forget(path);
+        self.save_recent_templates();
         self.list_templates_in_the_editor();
     }
 
@@ -338,8 +338,10 @@ impl State {
     }
 
     fn use_the_saved_template(&mut self, path: &Path) {
-        self.settings.remember_template(path.to_owned());
-        self.save_settings();
+        self.metadata_tools
+            .recent_templates
+            .remember(path.to_owned());
+        self.save_recent_templates();
         if self.settings.metadata_template.as_deref() == Some(path) {
             self.apply_metadata_settings();
         }

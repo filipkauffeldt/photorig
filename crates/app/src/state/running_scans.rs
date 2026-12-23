@@ -94,8 +94,6 @@ impl RunningScans {
 
 impl State {
     pub(super) fn cancel_scans_of_unlisted_folders(&mut self) {
-        let settings = &self.settings;
-        self.folder_list
-            .cancel_scans_except(|parent| settings.lists_folder(parent));
+        self.folder_list.cancel_scans_of_unlisted_folders();
     }
 }

@@ -317,7 +317,7 @@ fn control_tab_does_nothing_with_a_single_folder() {
 
     assert!(!app.switcher_is_open());
     assert!(app.shows_open(&folder));
-    assert!(app.state().settings.panels.sidebar);
+    assert!(app.state().window.panels.sidebar);
 }
 
 #[test]
@@ -434,7 +434,8 @@ fn clicking_the_cross_does_not_switch_folders() {
     assert!(app.shows_open(&folders.c));
     assert!(
         app.state()
-            .settings
+            .folder_list
+            .history
             .lists_folder(&canonical(folders.b.path()))
     );
 }
@@ -613,7 +614,8 @@ impl Harness {
 
     fn lists(&self, folder: &TempDir) -> bool {
         self.state()
-            .settings
+            .folder_list
+            .history
             .lists_folder(&canonical(folder.path()))
     }
 
@@ -851,6 +853,7 @@ fn the_switcher_limit_survives_a_restart() {
 #[test]
 fn a_settings_file_without_the_limit_loads_with_five() {
     let (folders, mut app) = opened_in_turn(7);
+    app.runtime.update(|state, _| state.toggle_auto_advance());
     app.runtime.state.save_before_closing();
     let Harness { runtime, config } = app;
     drop(runtime);

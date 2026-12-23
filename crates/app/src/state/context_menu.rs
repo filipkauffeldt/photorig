@@ -94,7 +94,7 @@ mod tests {
             std::fs::create_dir(folder).unwrap();
         }
         let mut state = five_column_state(1);
-        state.settings.recent_folders = folders.clone();
+        state.folder_list.history.recent_folders = folders.clone();
         state.refresh_recent_folders();
 
         state
@@ -103,7 +103,7 @@ mod tests {
         state.remove_folder_menu_target_from_list(&mut rune::Tx::default());
 
         assert_eq!(
-            state.settings.recent_folders,
+            state.folder_list.history.recent_folders,
             [folders[0].clone(), folders[2].clone()]
         );
         assert_eq!(state.folder_list.rows().len(), 2);

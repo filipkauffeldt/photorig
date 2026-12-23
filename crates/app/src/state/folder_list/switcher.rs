@@ -191,8 +191,10 @@ impl State {
             return;
         }
         let removed = self.folder_list.take_switcher_card(position);
-        self.settings.remove_from_the_switcher(&removed.folders);
-        self.save_settings();
+        self.folder_list
+            .history
+            .remove_from_the_switcher(&removed.folders);
+        self.save_folder_history();
         match self.folder_list.switcher_cards().is_empty() {
             true => self.close_overlay(),
             false => {
@@ -222,9 +224,10 @@ impl State {
     }
 
     fn views_to_switch_between(&self) -> Vec<ViewedFolders> {
-        (self.settings.views_most_recently_opened_first().into_iter())
+        let history = &self.folder_list.history;
+        (history.views_most_recently_opened_first().into_iter())
             .filter(|viewed| self.folder_list.can_open(viewed))
-            .filter(|viewed| !self.settings.hides_from_the_switcher(viewed))
+            .filter(|viewed| !history.hides_from_the_switcher(viewed))
             .take(self.settings.general.folders_in_switcher.most_views())
             .collect()
     }

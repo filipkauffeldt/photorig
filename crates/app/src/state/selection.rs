@@ -43,7 +43,7 @@ impl State {
 
     pub(super) fn open_summarized_selection(&mut self) {
         self.background_opens.selection = None;
-        let summarized = self.settings.panels.metadata
+        let summarized = self.window.panels.metadata
             && self.browsing.has_several_selected()
             && !self.browsing.has_too_many_selected_to_summarize();
         if !summarized {

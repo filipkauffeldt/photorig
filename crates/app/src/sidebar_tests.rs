@@ -138,7 +138,7 @@ fn start(folder: &Path) -> Runtime<State> {
         folder: Some(folder.to_owned()),
         keymap: Some(PathBuf::from("no-such-keymap.toml")),
         settings: Some(folder.join("settings.toml")),
-        sidebar_layout: Some(folder.join("sidebar.toml")),
+        config_directory: Some(folder.join("config")),
         ..Options::default()
     };
     let mut runtime = app::build(&options)

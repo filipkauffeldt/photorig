@@ -64,7 +64,10 @@ impl State {
     fn set_active_template_from_ingest(&mut self, path: Option<PathBuf>) {
         self.settings.ingest.apply_template |= path.is_some();
         if let Some(chosen) = &path {
-            self.settings.remember_template(chosen.clone());
+            self.metadata_tools
+                .recent_templates
+                .remember(chosen.clone());
+            self.save_recent_templates();
         }
         self.set_metadata_template(path);
         self.ingest.problem = None;

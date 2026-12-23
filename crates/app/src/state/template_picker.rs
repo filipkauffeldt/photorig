@@ -142,7 +142,10 @@ impl State {
     }
 
     fn make_template_active(&mut self, path: &Path) {
-        self.settings.remember_template(path.to_owned());
+        self.metadata_tools
+            .recent_templates
+            .remember(path.to_owned());
+        self.save_recent_templates();
         self.set_metadata_template(Some(path.to_owned()));
     }
 
@@ -154,11 +157,12 @@ impl State {
             .map(saved_templates_in)
             .unwrap_or_default()
             .into_iter()
-            .filter(|path| !self.settings.has_forgotten_template(path))
+            .filter(|path| !self.metadata_tools.recent_templates.has_forgotten(path))
             .collect::<Vec<_>>();
         let recent = self
-            .settings
+            .metadata_tools
             .recent_templates
+            .recent
             .iter()
             .filter(|path| path.is_file() && !saved.contains(path))
             .cloned();

@@ -2178,6 +2178,7 @@ dependencies = [
  "photorig-ingest",
  "photorig-meta",
  "photorig-preview",
+ "photorig-state",
  "photorig-transfer",
  "photorig-update",
  "png",
@@ -2187,6 +2188,7 @@ dependencies = [
  "rune",
  "rune-kit",
  "rune-theme-opencode",
+ "rusqlite",
  "russh",
  "rustls",
  "serde",
@@ -2278,6 +2280,17 @@ dependencies = [
  "weezl",
  "zune-core",
  "zune-jpeg",
+]
+
+[[package]]
+name = "photorig-state"
+version = "0.0.0-dev"
+dependencies = [
+ "dirs",
+ "photorig-core",
+ "rusqlite",
+ "tempfile",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

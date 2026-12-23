@@ -59,7 +59,7 @@ impl State {
         let hidden = !matches!(self.overlay.top, Overlay::None)
             || self.menus.has_an_open_menu()
             || self.metadata_tools.template_menu().is_some()
-            || !self.settings.panels.metadata
+            || !self.window.panels.metadata
             || self.browsing.has_several_selected()
             || !self.inspector.editor(Field::Keywords).text.focused;
         (!hidden).then_some(&self.inspector.keywords)
