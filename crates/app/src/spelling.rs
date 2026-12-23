@@ -23,7 +23,11 @@ impl SpellCheck<'_> {
             return built;
         }
         let on = self.on;
-        let ours = token_ranges(text, self.codes);
+        let ours = if on {
+            token_ranges(text, self.codes)
+        } else {
+            Vec::new()
+        };
         let text: Rc<str> = text.into();
         configure_the_editor(built, &|editor| configure(editor, on, &ours, text.clone()))
             .on_spellcheck(on, |state: &mut State, on, _: &mut Tx| {

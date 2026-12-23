@@ -82,7 +82,8 @@ impl State {
     pub(crate) fn add_spelling_word(&mut self, word: &str) {
         rune::spell::learn(word);
         let words = &mut self.settings.general.added_words;
-        if !words.iter().any(|added| added == word) {
+        // why: Windows and macOS keep learned words themselves; Linux holds them until exit.
+        if cfg!(target_os = "linux") && !words.iter().any(|added| added == word) {
             words.push(word.to_owned());
             self.save_settings();
         }

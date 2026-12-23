@@ -152,7 +152,12 @@ fn added_words_and_chosen_languages_are_kept_and_given_to_the_checker_again() {
 
     let app = restart_synthetic(app);
 
-    assert_eq!(app.state().settings.general.added_words, ["wrnog"]);
+    let saved: &[&str] = if cfg!(target_os = "linux") {
+        &["wrnog"]
+    } else {
+        &[]
+    };
+    assert_eq!(app.state().settings.general.added_words, saved);
     assert_eq!(app.state().settings.general.spelling_languages, ["sv-SE"]);
     let handed_over = rune::spell::thread_learn_count() - learned_before;
     assert_eq!(handed_over, u64::from(cfg!(target_os = "linux")));
