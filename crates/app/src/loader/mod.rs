@@ -1,5 +1,6 @@
 mod facts_scan;
 mod folder_covers;
+mod forgettings;
 mod histograms;
 mod loupe;
 mod peaking;
@@ -21,6 +22,7 @@ use crate::facts::CaptureFacts;
 use crate::histogram::{Histogram, PictureKind};
 use crate::library::Item;
 use crate::work_gate::WorkGate;
+use forgettings::{Asked, Forgettings};
 
 pub(crate) use folder_covers::{CoverRequest, CoverTiles, FolderCovers, KnownCaptureTimes};
 pub(crate) use histograms::HistogramRequest;
@@ -54,6 +56,21 @@ pub(crate) enum LoaderEvent {
     },
 }
 
+impl LoaderEvent {
+    fn is_about(&self, photo_index: usize) -> bool {
+        match self {
+            LoaderEvent::DetailDecoded { index, .. }
+            | LoaderEvent::Failed { index, .. }
+            | LoaderEvent::HistogramComputed { index, .. } => *index == photo_index,
+            LoaderEvent::UnreadableChanged
+            | LoaderEvent::VideoLengthRead
+            | LoaderEvent::MarksMade
+            | LoaderEvent::FactsRead(_)
+            | LoaderEvent::PictureShapeChanged => false,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct ReadFacts {
     pub(crate) index: usize,
@@ -70,6 +87,7 @@ pub(crate) struct ThumbnailStats {
 struct Shared {
     items: RwLock<Vec<Item>>,
     previews: Mutex<previews::Previews>,
+    forgettings: Forgettings,
     unreadable: Mutex<HashSet<usize>>,
     hevc_pictures: Mutex<HashSet<usize>>,
     video_lengths: Mutex<HashMap<usize, Duration>>,
@@ -111,18 +129,30 @@ impl Shared {
         lock(&self.unreadable).insert(index)
     }
 
-    fn show_as_unreadable(&self, index: usize) {
-        if self.mark_unreadable(index) {
-            self.publish(LoaderEvent::UnreadableChanged);
-        }
+    fn show_as_unreadable(&self, asked: Asked) {
+        self.forgettings.unless_forgotten_since(asked, || {
+            if self.mark_unreadable(asked.index) {
+                self.publish(LoaderEvent::UnreadableChanged);
+            }
+        });
     }
 
-    fn report_a_stopped_decode(&self, index: usize, stopped: StoppedUnexpectedly) {
-        self.show_as_unreadable(index);
-        self.publish(LoaderEvent::Failed {
-            index,
-            reason: stopped.to_string(),
+    fn show_as_readable(&self, asked: Asked) {
+        self.forgettings.unless_forgotten_since(asked, || {
+            if self.clear_unreadable(asked.index) {
+                self.publish(LoaderEvent::UnreadableChanged);
+            }
         });
+    }
+
+    fn report_a_stopped_decode(&self, asked: Asked, stopped: StoppedUnexpectedly) {
+        self.show_as_unreadable(asked);
+        self.report_failure(asked, stopped.to_string());
+    }
+
+    fn report_failure(&self, asked: Asked, reason: String) {
+        let index = asked.index;
+        self.publish_unless_forgotten(asked, LoaderEvent::Failed { index, reason });
     }
 
     fn clear_unreadable(&self, index: usize) -> bool {
@@ -131,11 +161,13 @@ impl Shared {
     }
 
     // A picture that is HEVC cannot be shown, which is no failure to report.
-    fn mark_hevc_picture(&self, index: usize) {
-        lock(&self.hevc_pictures).insert(index);
-        if self.mark_unreadable(index) {
-            self.publish(LoaderEvent::UnreadableChanged);
-        }
+    fn mark_hevc_picture(&self, asked: Asked) {
+        self.forgettings.unless_forgotten_since(asked, || {
+            lock(&self.hevc_pictures).insert(asked.index);
+            if self.mark_unreadable(asked.index) {
+                self.publish(LoaderEvent::UnreadableChanged);
+            }
+        });
     }
 
     fn publish_thumbnail_shape_changed_once_per_drain(&self) {
@@ -143,6 +175,11 @@ impl Shared {
         if newly_queued {
             self.wake();
         }
+    }
+
+    fn publish_unless_forgotten(&self, asked: Asked, event: LoaderEvent) {
+        self.forgettings
+            .unless_forgotten_since(asked, || self.publish(event));
     }
 
     fn publish(&self, event: LoaderEvent) {
@@ -171,6 +208,10 @@ impl QueuedEvents {
             self.events.push(LoaderEvent::PictureShapeChanged);
         }
         newly_queued
+    }
+
+    fn drop_those_about(&mut self, photo_index: usize) {
+        self.events.retain(|event| !event.is_about(photo_index));
     }
 
     fn drain(&mut self) -> Vec<LoaderEvent> {
@@ -205,6 +246,7 @@ impl Loader {
         let shared = Arc::new(Shared {
             items: RwLock::new(items.to_vec()),
             previews: Mutex::default(),
+            forgettings: Forgettings::default(),
             unreadable: Mutex::default(),
             hevc_pictures: Mutex::default(),
             video_lengths: Mutex::default(),
@@ -271,16 +313,21 @@ impl Loader {
         lock(&self.shared.video_lengths).remove(&index);
     }
 
+    pub(crate) fn forget(&self, index: usize) {
+        self.shared.forgettings.add(index);
+        lock(&self.shared.events).drop_those_about(index);
+        self.shared.clear_unreadable(index);
+        lock(&self.shared.previews).forget(index);
+        self.shared.loupe.forget_decoded_full(index);
+        lock(&self.shared.video_lengths).remove(&index);
+    }
+
     pub(crate) fn offer_preview(&self, index: usize, jpeg: Vec<u8>, orientation: Orientation) {
         let preview = previews::IngestPreview {
             jpeg: jpeg.into(),
             orientation,
         };
         lock(&self.shared.previews).keep(index, preview);
-    }
-
-    pub(crate) fn forget_offered_preview(&self, index: usize) {
-        lock(&self.shared.previews).forget(index);
     }
 
     pub(crate) fn decodes_inline(&self) -> bool {
@@ -334,20 +381,29 @@ impl Loader {
         if self.decode_inline {
             self.shared.loupe.note_wanted(requests);
             for request in requests.iter().filter(|request| request.is_new) {
-                loupe::decode_into(&self.shared, request);
+                let asked = self.shared.forgettings.asked_now(request.index);
+                loupe::decode_into(&self.shared, asked, request);
             }
             while let Some(job) = self.shared.loupe.next_marks_job() {
                 peaking::make_marks(&self.shared, &job);
             }
             return;
         }
-        self.shared.loupe.replace(requests);
+        self.shared
+            .loupe
+            .replace(requests, &self.shared.forgettings);
     }
 
     pub(crate) fn want_histogram(&self, request: HistogramRequest) {
         match self.decode_inline {
-            true => histograms::compute_into(&self.shared, &request),
-            false => self.shared.histograms.want(request),
+            true => {
+                let asked = self.shared.forgettings.asked_now(request.index);
+                histograms::compute_into(&self.shared, asked, &request);
+            }
+            false => self
+                .shared
+                .histograms
+                .want(request, &self.shared.forgettings),
         }
     }
 

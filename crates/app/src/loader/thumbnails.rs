@@ -7,6 +7,7 @@ use std::time::Instant;
 use photorig_preview::{RgbaImage, decode_jpeg, orient};
 use rune::Pixels;
 
+use super::forgettings::Asked;
 use super::previews::IngestPreview;
 use super::{Loader, LoaderEvent, Shared, lock};
 use crate::contained_panic::contain_a_panic;
@@ -29,6 +30,7 @@ pub(crate) fn thumbnail_edge_covering(device_pixels: f32) -> u32 {
 }
 
 struct Job {
+    asked: Asked,
     texture: Pixels,
     edge: u32,
 }
@@ -53,7 +55,7 @@ impl Queue {
         self.ready.notify_one();
     }
 
-    fn take_most_urgent(&self) -> Option<(usize, Job)> {
+    fn take_most_urgent(&self) -> Option<Job> {
         let mut pending = lock(&self.pending);
         loop {
             if pending.closed {
@@ -68,7 +70,7 @@ impl Queue {
                 && let Some(job) = pending.jobs.remove(&index)
             {
                 pending.running += 1;
-                return Some((index, job));
+                return Some(job);
             }
             pending = self
                 .ready
@@ -104,22 +106,23 @@ impl Queue {
 }
 
 pub(super) fn work(shared: &Shared) {
-    while let Some((index, job)) = shared.thumbnails.take_most_urgent() {
-        if contain_a_panic(|| decode_into(shared, index, &job)).is_err() {
+    while let Some(job) = shared.thumbnails.take_most_urgent() {
+        if contain_a_panic(|| decode_into(shared, &job)).is_err() {
             shared.failed.fetch_add(1, Ordering::Relaxed);
-            shared.show_as_unreadable(index);
+            shared.show_as_unreadable(job.asked);
         }
         shared.thumbnails.finish_one();
     }
 }
 
-fn decode_into(shared: &Shared, index: usize, job: &Job) {
+fn decode_into(shared: &Shared, job: &Job) {
     shared.thumbnail_gate.wait_while_held();
+    let index = job.asked.index;
     let Some(item) = shared.item(index) else {
         return;
     };
     if item.is_video() {
-        read_video_length(shared, index, &item);
+        read_video_length(shared, job.asked, &item);
         return;
     }
     let started = Instant::now();
@@ -142,31 +145,29 @@ fn decode_into(shared: &Shared, index: usize, job: &Job) {
             if (aspect - ASSUMED_ASPECT).abs() > ASPECT_TOLERANCE {
                 shared.publish_thumbnail_shape_changed_once_per_drain();
             }
-            if shared.clear_unreadable(index) {
-                shared.publish(LoaderEvent::UnreadableChanged);
-            }
+            shared.show_as_readable(job.asked);
         }
-        Err(error) if error.is_hevc_picture() => shared.mark_hevc_picture(index),
+        Err(error) if error.is_hevc_picture() => shared.mark_hevc_picture(job.asked),
         Err(error) => {
             shared.failed.fetch_add(1, Ordering::Relaxed);
             eprintln!("thumbnail {}: {}", item.name(), describe(&error));
-            if shared.mark_unreadable(index) {
-                shared.publish(LoaderEvent::UnreadableChanged);
-            }
+            shared.show_as_unreadable(job.asked);
         }
     }
 }
 
 // A video has no picture to decode. Its tile asks for a thumbnail all the same, which keeps
 // reading its length off the UI thread and in the order the cells are needed.
-fn read_video_length(shared: &Shared, index: usize, video: &Item) {
+fn read_video_length(shared: &Shared, asked: Asked, video: &Item) {
     let Some(length) = read_movie_info(&video.path()).and_then(|movie| movie.duration) else {
         return;
     };
-    if shared.item(index).as_ref() == Some(video) {
-        lock(&shared.video_lengths).insert(index, length);
-        shared.publish(LoaderEvent::VideoLengthRead);
-    }
+    shared.forgettings.unless_forgotten_since(asked, || {
+        if shared.item(asked.index).as_ref() == Some(video) {
+            lock(&shared.video_lengths).insert(asked.index, length);
+            shared.publish(LoaderEvent::VideoLengthRead);
+        }
+    });
 }
 
 fn decode_ingest_preview(preview: &IngestPreview, edge: u32) -> Option<RgbaImage> {
@@ -255,11 +256,12 @@ impl ThumbnailCache {
         };
         self.held.borrow_mut().insert(index, held);
         let job = Job {
+            asked: loader.shared.forgettings.asked_now(index),
             texture: texture.clone(),
             edge,
         };
         if loader.decode_inline {
-            decode_into(&loader.shared, index, &job);
+            decode_into(&loader.shared, &job);
         } else {
             loader.shared.thumbnails.push(index, job);
         }
@@ -448,5 +450,23 @@ mod tests {
         let texture = ThumbnailCache::default().texture_at(0, 64, &loader);
 
         assert_shows_adobe_rgb_in_srgb(&texture);
+    }
+
+    #[test]
+    fn a_thumbnail_asked_for_before_its_photo_was_forgotten_cannot_leave_it_unreadable() {
+        let missing_photo = Item::File {
+            path: "no/such/photo.jpg".into(),
+            companion: None,
+            voice_memo: None,
+        };
+        let loader = Loader::new(vec![missing_photo].into(), false);
+        loader.hold_thumbnail_decodes();
+        ThumbnailCache::default().any_texture(0, &loader);
+
+        loader.forget(0);
+        loader.release_thumbnail_decodes();
+
+        wait_until("the thumbnail", || loader.thumbnails_outstanding() == 0);
+        assert!(!loader.is_unreadable(0));
     }
 }

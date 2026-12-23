@@ -275,9 +275,8 @@ impl State {
             return;
         };
         self.thumbnails.forget(index);
-        self.loader.forget_unreadable(index);
+        self.loader.forget(index);
         self.loupe.images.remove(&index);
-        self.loader.forget_offered_preview(index);
         self.histograms.forget(photo);
         self.metadata.forget_what_was_read_of(photo);
     }

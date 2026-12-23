@@ -3,6 +3,7 @@ use std::sync::Mutex;
 
 use rune::Pixels;
 
+use super::forgettings::{Asked, Forgettings};
 use super::{LoaderEvent, Shared, lock, loupe};
 use crate::contained_panic::contain_a_panic;
 use crate::display_color::DisplayColors;
@@ -30,7 +31,7 @@ impl HistogramRequest {
 
 #[derive(Default)]
 struct Pending {
-    newest_first: Vec<HistogramRequest>,
+    newest_first: Vec<(Asked, HistogramRequest)>,
     closed: bool,
 }
 
@@ -41,18 +42,19 @@ pub(super) struct Queue {
 }
 
 impl Queue {
-    pub(super) fn want(&self, request: HistogramRequest) {
+    pub(super) fn want(&self, request: HistogramRequest, forgettings: &Forgettings) {
+        let asked = forgettings.asked_now(request.index);
         let mut pending = lock(&self.pending);
         pending
             .newest_first
-            .retain(|waiting| waiting.index != request.index);
-        pending.newest_first.insert(0, request);
+            .retain(|(waiting, _)| waiting.index != asked.index);
+        pending.newest_first.insert(0, (asked, request));
         pending.newest_first.truncate(MOST_WAITING);
         drop(pending);
         self.ready.notify_one();
     }
 
-    fn take_newest(&self) -> Option<HistogramRequest> {
+    fn take_newest(&self) -> Option<(Asked, HistogramRequest)> {
         let mut pending = lock(&self.pending);
         loop {
             if pending.closed {
@@ -75,19 +77,19 @@ impl Queue {
 }
 
 pub(super) fn work(shared: &Shared) {
-    while let Some(request) = shared.histograms.take_newest() {
+    while let Some((asked, request)) = shared.histograms.take_newest() {
         let computed = contain_a_panic(|| {
             shared.histogram_gate.wait_while_held();
-            compute_into(shared, &request);
+            compute_into(shared, asked, &request);
         });
         if let Err(stopped) = computed {
-            shared.report_a_stopped_decode(request.index, stopped);
+            shared.report_a_stopped_decode(asked, stopped);
         }
     }
 }
 
-pub(super) fn compute_into(shared: &Shared, request: &HistogramRequest) {
-    let index = request.index;
+pub(super) fn compute_into(shared: &Shared, asked: Asked, request: &HistogramRequest) {
+    let index = asked.index;
     if (shared.item(index)).is_some_and(|item| item.has_no_full_picture()) {
         return;
     }
@@ -105,16 +107,16 @@ pub(super) fn compute_into(shared: &Shared, request: &HistogramRequest) {
         }
     };
     match histogram {
-        Ok(histogram) => shared.publish(LoaderEvent::HistogramComputed {
-            index,
-            histogram: Box::new(histogram),
-            kind: request.kind,
-        }),
-        Err(error) if error.is_hevc_picture() => shared.mark_hevc_picture(index),
-        Err(error) => shared.publish(LoaderEvent::Failed {
-            index,
-            reason: describe(&error),
-        }),
+        Ok(histogram) => shared.publish_unless_forgotten(
+            asked,
+            LoaderEvent::HistogramComputed {
+                index,
+                histogram: Box::new(histogram),
+                kind: request.kind,
+            },
+        ),
+        Err(error) if error.is_hevc_picture() => shared.mark_hevc_picture(asked),
+        Err(error) => shared.report_failure(asked, describe(&error)),
     }
 }
 
@@ -226,10 +228,13 @@ mod tests {
         let queue = Queue::default();
 
         for index in [3, 4, 5, 4] {
-            queue.want(HistogramRequest::from_the_file(index));
+            queue.want(
+                HistogramRequest::from_the_file(index),
+                &Forgettings::default(),
+            );
         }
 
-        let newest = || queue.take_newest().map(|request| request.index);
+        let newest = || queue.take_newest().map(|(asked, _)| asked.index);
         assert_eq!(newest(), Some(4));
         assert_eq!(newest(), Some(5));
         assert_eq!(newest(), Some(3));
@@ -238,7 +243,7 @@ mod tests {
     #[test]
     fn a_closed_queue_hands_out_nothing() {
         let queue = Queue::default();
-        queue.want(HistogramRequest::from_the_file(1));
+        queue.want(HistogramRequest::from_the_file(1), &Forgettings::default());
 
         queue.close();
 
