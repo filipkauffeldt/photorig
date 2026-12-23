@@ -494,7 +494,7 @@ impl State {
         known: &mut KnownReadings,
     ) -> crate::metadata::SaveFence {
         let photos_to_scan = (self.photos.records().iter().enumerate())
-            .filter(|(index, _)| !known.knows(*index))
+            .filter(|(index, _)| !known.knows_marks_of(*index))
             .map(|(_, record)| (record.id, record.path.clone()))
             .collect();
         let saves_flushed = self.read_metadata_from_files_of(photos_to_scan);
@@ -509,7 +509,7 @@ impl State {
 
     fn replace_photos(&mut self, items: &Arc<[Item]>, known: &mut KnownReadings) {
         let facts_to_read: Vec<usize> = (indices_of_files(items).into_iter())
-            .filter(|&index| !known.knows(index))
+            .filter(|&index| !known.knows_facts_of(index))
             .collect();
         let facts_awaited = facts_to_read.len();
         let loader = Loader::reading_facts_of(
