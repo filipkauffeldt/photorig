@@ -167,7 +167,7 @@ fn current_photo_metadata_settled(state: &State) -> bool {
 }
 
 fn wait_until(runtime: &mut Runtime<State>, awaited: &str, done: impl Fn(&State) -> bool) {
-    for _ in 0..2_000 {
+    for () in crate::headless_tests::attempts_until_given_up() {
         settle_frames(runtime);
         if done(&runtime.state) {
             return;

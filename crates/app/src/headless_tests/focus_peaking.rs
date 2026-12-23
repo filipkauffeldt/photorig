@@ -158,7 +158,7 @@ fn drawn(app: &mut Harness, key: &str) -> Vec<Drawn> {
 }
 
 fn wait_for_the_drawn(app: &mut Harness, key: &str) -> Drawn {
-    for _ in 0..2_000 {
+    for () in attempts_until_given_up() {
         app.settle();
         if let Some(found) = drawn(app, key).pop() {
             return found;
@@ -272,7 +272,7 @@ fn at_actual_size_the_marks_follow_the_full_size_pixels() {
     app.wait_for_the_shown_picture();
     let zoomed = rect_of(&app, "zoomed-picture");
     let [left, _, width, _] = rect_of(&app, "detail0");
-    for _ in 0..2_000 {
+    for () in attempts_until_given_up() {
         app.settle();
         let layers = drawn(&mut app, "peaking0");
         if layers.len() == 1 && layers[0].size != fitted.size {
@@ -334,7 +334,7 @@ fn in_compare_only_the_sharp_one_of_two_photos_is_marked_at_fit_and_zoomed_in() 
         "every pane's detail",
         State::every_pane_holds_the_detail_it_shows,
     );
-    for _ in 0..2_000 {
+    for () in attempts_until_given_up() {
         app.settle();
         let is_marked_anew = |app: &mut Harness, index: usize, at_fit: &Drawn| {
             let layers = drawn(app, &format!("peaking{index}"));
