@@ -52,6 +52,20 @@ fn the_header_button_hides_and_shows_the_metadata_panel() {
 }
 
 #[test]
+fn a_metadata_panel_opened_to_type_a_caption_is_still_open_after_a_restart() {
+    let mut app = synthetic(50);
+    app.click("toggle-metadata");
+
+    app.command_key('i');
+
+    assert!(app.shows("inspector"));
+    app.runtime.state.save_before_closing();
+    let Harness { runtime, config } = app;
+    drop(runtime);
+    assert!(synthetic_with_config(50, config).shows("inspector"));
+}
+
+#[test]
 fn tab_hides_the_panels_and_the_grid_takes_the_width() {
     let mut app = synthetic(200);
     let columns_with_panels = app.state().grid_layout().columns;

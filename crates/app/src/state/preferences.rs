@@ -42,7 +42,7 @@ impl State {
         if !self.window.panels.metadata {
             self.window.panels.metadata = true;
             self.open_summarized_selection();
-            self.save_settings();
+            self.save_panels();
         }
     }
 
