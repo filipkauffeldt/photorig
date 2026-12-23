@@ -133,6 +133,7 @@ impl Photos {
     ) -> Option<ImageId> {
         let record = self.records.get_mut(index)?;
         facts.apply_to(record);
+        self.reread_since_listed.insert(index);
         record.rating = marks.rating;
         record.label = marks.label;
         record.tagged = marks.tagged;
