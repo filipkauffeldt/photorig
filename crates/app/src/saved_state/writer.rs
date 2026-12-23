@@ -89,10 +89,10 @@ fn save_what_arrives(
         match work {
             Work::Save(change) => {
                 unsaved.add(change);
-                unsaved.save_until_one_fails(&mut save, report);
+                unsaved.save_until_the_database_fails(&mut save, report);
             }
             Work::RetryThenAnswer(answer) => {
-                unsaved.save_until_one_fails(&mut save, report);
+                unsaved.save_until_the_database_fails(&mut save, report);
                 answer.send(()).ok();
             }
         }
@@ -116,23 +116,30 @@ impl Unsaved {
         self.oldest_first.push(change);
     }
 
-    fn save_until_one_fails(
+    fn save_until_the_database_fails(
         &mut self,
         save: &mut impl FnMut(&Change) -> Result<(), SaveError>,
         report: &Post<SaveError>,
     ) {
         while let Some(change) = self.oldest_first.first() {
             let saved = contain_a_panic(|| save(change)).unwrap_or(Err(SaveError::WriterStopped));
-            if let Err(failure) = saved {
-                eprintln!("saved state: {failure}");
-                if !self.has_reported_a_failure {
-                    report.send(failure);
-                }
-                self.has_reported_a_failure = true;
+            let is_worth_retrying = matches!(saved, Err(SaveError::Database(_)));
+            self.note_the_outcome(saved, report);
+            if is_worth_retrying {
                 return;
             }
-            self.has_reported_a_failure = false;
             self.oldest_first.remove(0);
+        }
+    }
+
+    fn note_the_outcome(&mut self, saved: Result<(), SaveError>, report: &Post<SaveError>) {
+        let had_reported_a_failure = self.has_reported_a_failure;
+        self.has_reported_a_failure = saved.is_err();
+        if let Err(failure) = saved {
+            eprintln!("saved state: {failure}");
+            if !had_reported_a_failure {
+                report.send(failure);
+            }
         }
     }
 }
@@ -141,16 +148,43 @@ impl Unsaved {
 mod tests {
     use std::path::PathBuf;
 
+    use photorig_state::StateError;
+
     use super::*;
     use crate::saved_folder_view::SavedFolderView;
     use crate::saved_state::saved_in;
+
+    fn database_failure() -> SaveError {
+        SaveError::Database(StateError::Damaged {
+            path: PathBuf::new(),
+        })
+    }
+
+    #[test]
+    fn a_change_that_can_never_be_saved_does_not_hold_up_the_others() {
+        let (saved, saves) = mpsc::channel();
+        let writer = StateWriter::start_saving_with(move |change| match change {
+            Change::FolderViews(_) => panic!("cannot be saved"),
+            _ => {
+                saved.send(()).unwrap();
+                Ok(())
+            }
+        })
+        .unwrap();
+
+        writer.save(Change::FolderViews(Vec::new()));
+        writer.save(Change::LastDestination("agency".into()));
+        writer.wait_until_written();
+
+        assert_eq!(saves.try_iter().count(), 1);
+    }
 
     #[test]
     fn a_failing_save_is_reported_once_until_a_save_succeeds() {
         let mut outcomes = [false, false, true, false].into_iter();
         let writer = StateWriter::start_saving_with(move |_| match outcomes.next() {
             Some(true) => Ok(()),
-            _ => Err(SaveError::WriterStopped),
+            _ => Err(database_failure()),
         })
         .unwrap();
 
@@ -171,7 +205,7 @@ mod tests {
         let mut is_first = true;
         let writer =
             StateWriter::start_saving_with(move |change| match std::mem::take(&mut is_first) {
-                true => Err(SaveError::WriterStopped),
+                true => Err(database_failure()),
                 false => records.save(change),
             })
             .unwrap();
