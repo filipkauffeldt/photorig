@@ -43,6 +43,17 @@ pub(super) fn videos_row(unchanged: &'static str, key: &'static str) -> El {
     labelled_row("Videos", line)
 }
 
+pub(super) fn size_row(line: String, key: &'static str) -> El {
+    let line = text(line)
+        .key(key)
+        .grow(1.0)
+        .min_w(0.0)
+        .wrap()
+        .font(type_::BODY)
+        .color(colors().muted);
+    labelled_row("Size", line)
+}
+
 pub(super) fn group_title(name: &'static str) -> El {
     row()
         .w_full()

@@ -53,6 +53,8 @@ Press <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="Shif
 
 A JPEG cannot be made from a HEIF or from a raw shot in HDR PQ, so resizing one fails with that reason. A raw paired with a HEIF is converted from the raw.
 
+Some cameras, such as the Sony α7 III, α9 II and α6400, put only a 1616 px preview in their raw files, so a resized JPEG from such a raw is no larger than that. The Export dialog says how many of the selected photos this applies to. For full size, export from a raw editor.
+
 Export never overwrites existing files in the destination folder. An export that needs the metadata of a photo, to rename or resize it, stops with an error when that metadata cannot be read.
 
 ## Drag and drop

@@ -4,6 +4,7 @@ mod invariants;
 mod marks;
 mod path_index;
 mod placeholders;
+mod preview_sizes;
 mod readings;
 #[cfg(test)]
 mod shooting_info_tests;
@@ -21,6 +22,7 @@ pub(crate) use counts::LibraryCounts;
 pub(in crate::state) use files::{follow_rename, follow_rename_of_optional, renames_by_origin};
 use path_index::PathIndex;
 pub(crate) use placeholders::{Placeholder, Placeholders};
+use preview_sizes::PreviewSizes;
 
 use crate::facts::synthetic_capture_facts;
 use crate::inbox::Inbox;
@@ -50,6 +52,7 @@ pub(crate) struct Photos {
     mark_scan: Option<MarkScan>,
     marks_loaded: bool,
     shows_sample_content: bool,
+    preview_sizes: PreviewSizes,
 }
 
 impl Photos {
@@ -74,6 +77,7 @@ impl Photos {
             mark_scan: None,
             marks_loaded: true,
             shows_sample_content: false,
+            preview_sizes: PreviewSizes::default(),
         };
         photos.index_every_path();
         photos

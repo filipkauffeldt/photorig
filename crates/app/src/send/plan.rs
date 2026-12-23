@@ -64,6 +64,10 @@ pub(crate) fn plan_files(request: &SendRequest) -> Vec<PlannedFile> {
     planned
 }
 
+pub(crate) fn renders_from_the_raw(record: &ImageRecord, options: &SendOptions) -> bool {
+    options.saves_as_jpeg() && photo_files_to_send(record, options).contains(&record.path)
+}
+
 fn photo_files_to_send(record: &ImageRecord, options: &SendOptions) -> Vec<PathBuf> {
     let Some(companion) = &record.companion else {
         return vec![record.path.clone()];

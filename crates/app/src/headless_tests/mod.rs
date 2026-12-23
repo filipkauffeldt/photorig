@@ -72,6 +72,7 @@ mod settings;
 mod settings_file;
 mod settings_keys;
 mod sidebar_marks;
+mod small_previews;
 mod sort;
 mod ssh_server;
 mod startup;
