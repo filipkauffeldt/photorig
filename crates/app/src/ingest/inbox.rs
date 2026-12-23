@@ -5,11 +5,15 @@ use photorig_ingest::{Card, CardSurvey, FolderEvent, IngestHistory, MediaLeftOnC
 
 use super::eject::EjectError;
 use super::media::Media;
+use crate::metadata::HalvesRead;
 use crate::problem::Problem;
 
 #[derive(Debug)]
 pub(crate) enum IngestMessage {
-    Copy(Box<IngestEvent>),
+    Copy {
+        event: Box<IngestEvent>,
+        halves: Option<Box<HalvesRead>>,
+    },
     CardRejected {
         card: CardId,
         problem: Problem,

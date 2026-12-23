@@ -1,12 +1,13 @@
 use std::path::{Path, PathBuf};
 
 use photorig_core::{CardId, ImageId, ImageRecord};
+use photorig_meta::PhotoMetadata;
 use rune::Tx;
 
 use super::{Photos, Placeholder, State, unculled_record};
 use crate::ingest::{Arrival, ArrivalKey, ArrivalState};
 use crate::library::{self, Item};
-use crate::metadata::scan_sidecar;
+use crate::metadata::{HalvesRead, Marks, scan_sidecar};
 
 impl State {
     pub(super) fn list_arrivals(&mut self, card: CardId, files: Vec<(ImageId, PathBuf)>) {
@@ -21,6 +22,7 @@ impl State {
                 source: source.clone(),
                 destination: destination.clone(),
                 state: ArrivalState::Copying,
+                partner: None,
             });
             if shows_destination {
                 self.append_placeholder(key, source, Placeholder::Copying);
@@ -33,13 +35,27 @@ impl State {
         key: ArrivalKey,
         record: ImageRecord,
         preview_jpeg: Option<Vec<u8>>,
+        halves: Option<HalvesRead>,
         transaction: &mut Tx,
     ) {
-        let Some(arrival) = self.ingest.arrivals.get_mut(key) else {
+        let Some(arrival) = self.ingest.arrivals.land(key, record.clone()) else {
             return;
         };
-        arrival.state = ArrivalState::Landed(Box::new(record.clone()));
         let destination = arrival.destination.clone();
+        let partner = arrival.partner.clone();
+        let lone_half = partner.as_deref().and_then(|partner| {
+            let listed = self.photos.index_of_path(partner)?;
+            let has_no_other = self.photos.record(listed)?.companion.is_none();
+            has_no_other.then_some(listed)
+        });
+        let mut joined = None;
+        if let Some(partner) = partner {
+            self.ingest.arrivals.withdraw_other_halves(key, &record);
+            joined = Some(self.join_metadata(lone_half, &partner, &record, halves));
+            if partner != record.path {
+                self.uploads.follow_the_shown_file(&partner, &record.path);
+            }
+        }
         if self.is_following_into_the_receiving_folder(&destination, &record) {
             self.follow_into_the_receiving_folder(&record, preview_jpeg, transaction);
             return;
@@ -51,7 +67,8 @@ impl State {
             self.photos.withdraw(placeholder);
             return;
         }
-        let index = match (bound, self.photos.index_of_path(&record.path)) {
+        let listed = lone_half.or_else(|| self.photos.index_of_path(&record.path));
+        let index = match (bound, listed) {
             (Some(placeholder), Some(listed)) if placeholder != listed => {
                 self.photos.withdraw(placeholder);
                 listed
@@ -62,7 +79,32 @@ impl State {
         };
         self.ingest.record_of_arrival.insert(key, index);
         self.photos.withdraw_companion_listed_alone(index, &record);
-        self.fill_record(index, record, preview_jpeg);
+        match joined {
+            Some(of_the_pair) => self.fill_joined_record(index, record, preview_jpeg, of_the_pair),
+            None => self.fill_record(index, record, preview_jpeg),
+        }
+        if lone_half.is_some() {
+            self.photos.adopt_marks_held_for(&[index], &self.metadata);
+        }
+    }
+
+    fn join_metadata(
+        &mut self,
+        lone_half: Option<usize>,
+        partner: &Path,
+        pair: &ImageRecord,
+        halves: Option<HalvesRead>,
+    ) -> Option<PhotoMetadata> {
+        let listed = lone_half.and_then(|index| self.photos.record(index));
+        let photo = listed.map(|record| record.id);
+        match self.metadata.join_halves(photo, partner, pair, halves) {
+            Ok(of_the_pair) => of_the_pair,
+            Err(error) => {
+                self.notices
+                    .report_problem("Metadata not copied to the other file", &error);
+                None
+            }
+        }
     }
 
     fn is_following_into_the_receiving_folder(
@@ -99,18 +141,49 @@ impl State {
     }
 
     fn fill_record(&mut self, index: usize, landed: ImageRecord, preview_jpeg: Option<Vec<u8>>) {
-        let orientation = landed.orientation;
-        self.loader.replace(index, item_of(&landed));
-        if let Some(preview) = preview_jpeg {
-            self.loader.offer_preview(index, preview, orientation);
-        }
-        let Some((photo, path)) = self.photos.fill_placeholder(index, landed) else {
+        let Some((photo, path)) = self.show_landed_file(index, landed, preview_jpeg) else {
             return;
         };
         if let Some(found) = scan_sidecar(photo, &path, &self.metadata.unsaved()) {
             self.show_scanned_photo(found);
         }
         self.metadata.note_scanned(&[photo]);
+    }
+
+    // What a join read is shown instead of reading the sidecar here.
+    fn fill_joined_record(
+        &mut self,
+        index: usize,
+        landed: ImageRecord,
+        preview_jpeg: Option<Vec<u8>>,
+        of_the_pair: Option<PhotoMetadata>,
+    ) {
+        let Some((photo, _)) = self.show_landed_file(index, landed, preview_jpeg) else {
+            return;
+        };
+        if let Some(of_the_pair) = of_the_pair {
+            self.photos
+                .show_marks_of_joined_halves(photo, Marks::of(&of_the_pair));
+            if let Some(crop) = of_the_pair.crop {
+                self.photos.show_crop_read_from_disk(photo, crop);
+            }
+            self.metadata.note_scanned_fields(photo, of_the_pair.fields);
+        }
+        self.metadata.note_scanned(&[photo]);
+    }
+
+    fn show_landed_file(
+        &mut self,
+        index: usize,
+        landed: ImageRecord,
+        preview_jpeg: Option<Vec<u8>>,
+    ) -> Option<(ImageId, PathBuf)> {
+        let orientation = landed.orientation;
+        self.loader.replace(index, item_of(&landed));
+        if let Some(preview) = preview_jpeg {
+            self.loader.offer_preview(index, preview, orientation);
+        }
+        self.photos.fill_placeholder(index, landed)
     }
 
     pub(super) fn append_record(&mut self, record: ImageRecord) -> usize {

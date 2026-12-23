@@ -5,6 +5,7 @@ use super::grid::PlaceInGrid;
 use super::{Placeholder, State, ViewMode};
 use crate::contained_panic::StoppedUnexpectedly;
 use crate::ingest::{ArrivalKey, CardOrigin, CardStatus, FailedFile, IngestMessage, IngestState};
+use crate::metadata::HalvesRead;
 use crate::problem::Problem;
 
 impl State {
@@ -54,7 +55,10 @@ impl State {
 
     fn apply_ingest_message(&mut self, message: IngestMessage, transaction: &mut Tx) -> bool {
         match message {
-            IngestMessage::Copy(event) => return self.apply_copy_event(*event, transaction),
+            IngestMessage::Copy { event, halves } => {
+                let halves = halves.map(|read| *read);
+                return self.apply_copy_event(*event, halves, transaction);
+            }
             IngestMessage::CardRejected { card, problem } => self.reject_card(card, problem),
             IngestMessage::NotStarted { cards, problem } => {
                 for card in cards {
@@ -99,7 +103,12 @@ impl State {
         }
     }
 
-    fn apply_copy_event(&mut self, event: IngestEvent, transaction: &mut Tx) -> bool {
+    fn apply_copy_event(
+        &mut self,
+        event: IngestEvent,
+        halves: Option<HalvesRead>,
+        transaction: &mut Tx,
+    ) -> bool {
         match event {
             IngestEvent::CardListed {
                 card,
@@ -108,6 +117,13 @@ impl State {
             } => {
                 self.ingest.record_card_listing(card, total_bytes);
                 self.list_arrivals(card, files);
+            }
+            IngestEvent::HalfJoined {
+                card, id, partner, ..
+            } => {
+                let key = ArrivalKey { card, photo: id };
+                self.ingest.arrivals.note_partner(key, partner);
+                return false;
             }
             IngestEvent::FileCopied {
                 card,
@@ -118,7 +134,7 @@ impl State {
                     card,
                     photo: record.id,
                 };
-                self.land(key, record, preview_jpeg, transaction);
+                self.land(key, record, preview_jpeg, halves, transaction);
             }
             IngestEvent::FileSkipped { card, id, .. } => {
                 self.give_up_on(ArrivalKey { card, photo: id }, Placeholder::Withdrawn);

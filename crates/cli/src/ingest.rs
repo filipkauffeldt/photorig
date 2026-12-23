@@ -237,6 +237,12 @@ fn describe_event(
             let size = megabytes(total_bytes);
             (card, format!("listed    {count} files, {size:.1} MB"))
         }
+        IngestEvent::HalfJoined {
+            card, id, partner, ..
+        } => {
+            let name = names.get(&id).map_or("?", String::as_str);
+            (card, format!("joined    {name} with {}", partner.display()))
+        }
         IngestEvent::FileCopied {
             card,
             record,

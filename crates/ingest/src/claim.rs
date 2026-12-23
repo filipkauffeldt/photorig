@@ -57,6 +57,15 @@ impl ReservedStems {
         !is_reserved_by_others
     }
 
+    pub(crate) fn join(&self, stem_key: &str, own_files: &[FileKey]) {
+        let mut stems = reserved_stems();
+        let reservation = stems.entry(stem_key.to_owned()).or_insert(Reservation {
+            session_number: self.session_number,
+            holders: Vec::new(),
+        });
+        reservation.holders.extend_from_slice(own_files);
+    }
+
     pub(crate) fn release(&self, stem_key: &str) {
         reserved_stems().remove(stem_key);
     }

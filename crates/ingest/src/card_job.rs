@@ -101,6 +101,9 @@ fn write_in_filename_order(job: &CardJob, staged_shots: Receiver<StagedShot>, ta
         tally.record(staged.readable_shot(), &staged.outcome, staged.measures);
         let timing = timing_event(job, staged.pending, &staged.outcome, staged.measures.timing);
         report_skipped_metadata(job, &staged.outcome, tally);
+        if let Some(event) = joined_event(job.card.id(), staged.pending, &staged.outcome) {
+            job.emit(event);
+        }
         if let Some(event) = shot_event(job.card.id(), staged.pending, staged.outcome) {
             job.emit(event);
         }
@@ -250,6 +253,20 @@ fn voice_memo_failure_event(card: CardId, memo: Box<UnreadVoiceMemo>) -> IngestE
         name: file_name_of(&memo.source),
         error: memo.failure.to_string(),
     }
+}
+
+fn joined_event(card: CardId, pending: &PendingShot, outcome: &ShotOutcome) -> Option<IngestEvent> {
+    let ShotOutcome::CopiedWithRecord(copied) = outcome else {
+        return None;
+    };
+    copied.record.as_ref()?;
+    let partner = copied.partner.clone()?;
+    Some(IngestEvent::HalfJoined {
+        card,
+        id: pending.id,
+        partner: partner.path,
+        partner_is_the_cameras_jpeg: partner.is_the_cameras_jpeg,
+    })
 }
 
 fn shot_event(card: CardId, pending: &PendingShot, outcome: ShotOutcome) -> Option<IngestEvent> {

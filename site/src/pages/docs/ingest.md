@@ -83,6 +83,23 @@ The ledger alone never causes a file to be skipped. PhotoRig also checks that th
 - **Edited files.** Sidecars, and images that carry their metadata inside (JPEG, TIFF, HEIC, DNG), can be edited in the destination without being copied again or overwritten.
 - **Unreadable folders.** If the destination or backup cannot be read, the files fail with an error instead of being skipped.
 
+## RAW and JPEG on two cards
+
+A camera that writes RAW to one card and JPEG to the other gives you one photo. Ingest both cards, together or one after the other in either order: the second file takes the folder and name of the first, whatever **Rename** would have given it.
+
+PhotoRig joins two files only when their contents show that they are one shot:
+
+- The original filename, camera and capture time are the same, including the fraction of a second and the serial number where the camera writes them.
+- A camera that writes no serial number or no fraction of a second must also agree on lens, shutter speed, aperture, ISO and focal length.
+
+Otherwise the second file is its own photo. So is a JPEG whose RAW you have deleted, moved or renamed in the destination or the backup, and one whose RAW was ingested before PhotoRig could join them. No file is overwritten in any of these cases.
+
+The joined file uses no number of its own, so with `{seq}` the numbering can have gaps.
+
+The two files then behave as any RAW and JPEG pair: one photo that you rename, move, delete and send as one. What you set on the first file while you waited for the second (rating, tag, color label, caption, keywords) is written to the second, and undoing it changes both. What only the camera wrote into the first file stays there.
+
+A file that was queued or sent before the second one arrived stays as it was queued. Send the photo again to include the other file.
+
 ## Summary and ejecting
 
 The summary after an ingest counts files: copied, already there, missing, failed, without metadata (the template could not be applied), and verified from cache (the system would not read the file back past its memory cache, so the check did not reach the drive). Only counts above zero are shown, and a file can be in more than one.

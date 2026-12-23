@@ -1,8 +1,8 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
-use photorig_core::{ColorLabel, ImageId, MetadataFields, Orientation, Rating};
+use photorig_core::{ColorLabel, ImageId, ImageRecord, MetadataFields, Orientation, Rating};
 use photorig_meta::{MetaError, MetadataChange, MetadataPart, PhotoMetadata};
 use rune::Waker;
 
@@ -11,6 +11,7 @@ use super::background_open::{
 };
 use super::background_read::{BackgroundRead, FieldsRead, read_fields_in_background};
 use super::field::{Field, search_text_of};
+use super::halves::{HalvesRead, JoinReader, newcomer_of};
 use super::history::{
     Direction, FileChange, History, NextStep, OutsideStep, PhotoChange, Step, StepId,
 };
@@ -39,6 +40,17 @@ pub(crate) struct Marks {
     pub(crate) label: Option<ColorLabel>,
     pub(crate) tagged: bool,
     pub(crate) orientation: Option<Orientation>,
+}
+
+impl Marks {
+    pub(crate) fn of(metadata: &PhotoMetadata) -> Self {
+        Self {
+            rating: metadata.rating,
+            label: metadata.label,
+            tagged: metadata.tagged,
+            orientation: metadata.orientation,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,6 +107,26 @@ impl OpenPhoto {
     fn search_text(&self) -> &str {
         self.search_text
             .get_or_init(|| search_text_of(&self.metadata.fields))
+    }
+
+    // Without what is being typed.
+    fn committed(&self) -> PhotoMetadata {
+        let mut committed = self.metadata.clone();
+        if let Some(before_typing) = &self.fields_before_typing {
+            committed.fields.clone_from(before_typing);
+        }
+        committed
+    }
+
+    // Takes on another file's values, keeping what is being typed on top of them.
+    fn show_over(&mut self, metadata: PhotoMetadata) {
+        let typed = MetadataChange::between(&self.committed(), &self.metadata);
+        if let Some(before_typing) = &mut self.fields_before_typing {
+            before_typing.clone_from(&metadata.fields);
+        }
+        self.metadata = metadata;
+        typed.apply_to(&mut self.metadata);
+        self.search_text = OnceLock::new();
     }
 
     fn fields_mut(&mut self) -> &mut MetadataFields {
@@ -268,6 +300,11 @@ impl EditedPhotos {
     }
 
     #[cfg(test)]
+    pub(crate) fn background_reads_at_the_gate(&self) -> usize {
+        self.open_gate.arrivals()
+    }
+
+    #[cfg(test)]
     pub(crate) fn release_background_opens(&self) {
         self.open_gate.release();
     }
@@ -285,7 +322,8 @@ impl EditedPhotos {
             if self.open.contains_key(&read.photo) {
                 continue;
             }
-            if let Some(now) = self.renamed_since(read.photo, &read.path) {
+            let companion_read = read.companion.as_ref().map(|jpeg| jpeg.path.as_path());
+            if let Some(now) = self.renamed_since(read.photo, &read.path, companion_read) {
                 match self.open(read.photo, &now.path, now.companion.as_deref()) {
                     Ok(()) => opened.push(read.photo),
                     Err(error) => failures.push(error),
@@ -310,11 +348,122 @@ impl EditedPhotos {
         }
     }
 
-    fn renamed_since(&self, photo: ImageId, path_read: &Path) -> Option<PhotoPaths> {
+    // A second half landing adds a file without moving the first.
+    fn renamed_since(
+        &self,
+        photo: ImageId,
+        path_read: &Path,
+        companion_read: Option<&Path>,
+    ) -> Option<PhotoPaths> {
         self.renamed
             .get(&photo)
-            .filter(|now| now.path != path_read)
+            .filter(|now| now.path != path_read || now.companion.as_deref() != companion_read)
             .cloned()
+    }
+
+    pub(crate) fn join_reader(&self) -> JoinReader {
+        let read = self.store.reader_after_queued_saves();
+        let gate = self.open_gate.clone();
+        Arc::new(move |photo| {
+            let metadata = read(photo);
+            gate.wait_while_held();
+            metadata
+        })
+    }
+
+    // The half that was there first holds what the user did: it is written to the other, never
+    // the other way round. `photo` is the listed photo that showed the first half alone. Returns
+    // what the grid is to show of a photo that is not open, which the join leaves closed.
+    pub(crate) fn join_halves(
+        &mut self,
+        photo: Option<ImageId>,
+        partner: &Path,
+        pair: &ImageRecord,
+        read: Option<HalvesRead>,
+    ) -> Result<Option<PhotoMetadata>, MetadataError> {
+        // A HEIF shares its raw's sidecar, so there is nothing to write.
+        let (Some(newcomer), Some(read)) = (newcomer_of(pair, partner), read) else {
+            if let Some(photo) = photo {
+                self.follow_rename(photo, &pair.path, None);
+            }
+            return Ok(None);
+        };
+        let was_the_raw_alone = partner == pair.path;
+        let held_open = photo.and_then(|photo| self.open.get(&photo).map(OpenPhoto::committed));
+        let held = match held_open {
+            Some(held) => held,
+            None => read.held.map_err(|source| MetadataError::Load {
+                path: partner.to_owned(),
+                source,
+            })?,
+        };
+        let edited = photo.map_or_else(BTreeSet::new, |photo| self.history.parts_edited(photo));
+        // An unreadable file is still written to, so that the failure is reported and retried.
+        let found = read.found.unwrap_or_default();
+        // What only the camera wrote was not set by anyone: the other file keeps its own.
+        let filled_before = match read.held_is_the_cameras_jpeg {
+            true => &PhotoMetadata::default(),
+            false => &held,
+        };
+        let mut carried = carried_over(&held, filled_before, &found, &edited);
+        if was_the_raw_alone {
+            carried = carried.without(MetadataPart::Orientation);
+        }
+        let mut written = found;
+        carried.apply_to(&mut written);
+        save_if_changed(self.store.as_mut(), newcomer, carried);
+        let of_the_pair = match was_the_raw_alone {
+            true => held,
+            false => written.clone(),
+        };
+        let Some(photo) = photo else {
+            return Ok(Some(of_the_pair));
+        };
+        self.history.give_to_both_halves(photo, was_the_raw_alone);
+        if self.open.contains_key(&photo) {
+            self.show_as_a_pair(photo, pair, partner, written);
+            return Ok(None);
+        }
+        self.follow_the_join_of_a_closed_photo(photo, pair);
+        Ok(Some(of_the_pair))
+    }
+
+    fn follow_the_join_of_a_closed_photo(&mut self, photo: ImageId, pair: &ImageRecord) {
+        let companion = pair.companion_with_own_metadata();
+        self.follow_rename(photo, &pair.path, companion);
+        if let Some(forgotten) = self.forgotten.get_mut(&photo) {
+            forgotten.companion = companion.map(Path::to_owned);
+        }
+    }
+
+    fn show_as_a_pair(
+        &mut self,
+        photo: ImageId,
+        pair: &ImageRecord,
+        partner: &Path,
+        of_the_newcomer: PhotoMetadata,
+    ) {
+        let Some(open) = self.open.get_mut(&photo) else {
+            return;
+        };
+        self.fields_version += 1;
+        self.scanned.remove(&photo);
+        let Some(companion) = pair.companion_with_own_metadata() else {
+            return;
+        };
+        if partner == pair.path {
+            open.companion = Some(Companion {
+                path: companion.to_owned(),
+                metadata: of_the_newcomer,
+            });
+            return;
+        }
+        open.companion = Some(Companion {
+            path: partner.to_owned(),
+            metadata: open.committed(),
+        });
+        open.path.clone_from(&pair.path);
+        open.show_over(of_the_newcomer);
     }
 
     pub(crate) fn follow_rename(&mut self, photo: ImageId, path: &Path, companion: Option<&Path>) {
@@ -841,6 +990,28 @@ impl EditedPhotos {
     }
 }
 
+// What the first half shows, over whatever the other file holds. Only the parts filled before the
+// join or edited by the user are carried, so that an emptied one is emptied there too.
+fn carried_over(
+    held: &PhotoMetadata,
+    filled_before: &PhotoMetadata,
+    found: &PhotoMetadata,
+    edited: &BTreeSet<MetadataPart>,
+) -> MetadataChange {
+    let filled: BTreeSet<MetadataPart> =
+        MetadataChange::between(&PhotoMetadata::default(), filled_before)
+            .parts()
+            .collect();
+    let differing = MetadataChange::between(found, held);
+    let left_alone: Vec<MetadataPart> = differing
+        .parts()
+        .filter(|part| !filled.contains(part) && !edited.contains(part))
+        .collect();
+    left_alone
+        .into_iter()
+        .fold(differing, MetadataChange::without)
+}
+
 fn is_the_caption(part: MetadataPart) -> bool {
     part == MetadataPart::Field(Field::Description)
 }
@@ -890,6 +1061,27 @@ mod tests {
     const FIRST: ImageId = ImageId(1);
     const SECOND: ImageId = ImageId(2);
     const THIRD: ImageId = ImageId(3);
+
+    #[test]
+    fn what_is_being_typed_survives_the_raw_landing_beside_its_jpeg() {
+        let mut photos = EditedPhotos::new(MemoryStore::default());
+        photos.open(FIRST, Path::new("a.JPG"), None).unwrap();
+        photos.unsaved_fields_mut(FIRST).unwrap().description = Some("Kickoff".to_owned());
+        let pair = ImageRecord {
+            companion: Some(PathBuf::from("a.JPG")),
+            ..crate::state::tests::record_named("a.NEF")
+        };
+
+        let read = HalvesRead::of(Path::new("a.JPG"), false, &pair, &photos.join_reader());
+
+        photos
+            .join_halves(Some(FIRST), Path::new("a.JPG"), &pair, read)
+            .unwrap();
+        photos.commit_unsaved_fields(FIRST);
+
+        let saved = photos.store.load(Path::new("a.NEF")).unwrap();
+        assert_eq!(saved.fields.description.as_deref(), Some("Kickoff"));
+    }
 
     fn three_photos() -> EditedPhotos {
         let mut photos = EditedPhotos::new(MemoryStore::default());

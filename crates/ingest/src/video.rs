@@ -34,6 +34,7 @@ pub(crate) fn record_copied_video(
     measures.timing.metadata = metadata_started.elapsed();
     CopiedShot {
         record: pending.work[0].to_destination.then_some(record),
+        partner: None,
         skipped_metadata: skipped_metadata.into_iter().collect(),
         preview_jpeg: None,
         measures,

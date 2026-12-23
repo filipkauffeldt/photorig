@@ -14,6 +14,8 @@ mod filters;
 mod first_file;
 mod folder_watch;
 mod free_space;
+mod identity;
+mod join;
 mod ledger;
 mod left_on_card;
 mod listing;

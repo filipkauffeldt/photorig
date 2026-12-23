@@ -32,6 +32,19 @@ pub(super) fn read_capture_time(
     }
 }
 
+pub(super) fn has_capture_subseconds(
+    source: &mut impl Source,
+    directories: &Directories,
+) -> Result<bool> {
+    let Some(exif) = &directories.exif else {
+        return Ok(false);
+    };
+    let subseconds = exif
+        .tiff
+        .read_text(source, &exif.ifd, tag::SUBSEC_TIME_ORIGINAL)?;
+    Ok(subseconds.is_some_and(|digits| digits.bytes().any(|byte| byte.is_ascii_digit())))
+}
+
 pub(super) fn read_capture_offset(
     source: &mut impl Source,
     directories: &Directories,

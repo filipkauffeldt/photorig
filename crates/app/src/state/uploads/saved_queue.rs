@@ -1,5 +1,5 @@
 use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use photorig_meta::CodeReplacementSet;
@@ -55,6 +55,13 @@ impl SavedQueue {
         self.sent.retain(|earlier| *earlier != record);
         self.sent.push_back(record);
         self.drop_the_oldest_sent_records();
+        self.note_a_change();
+    }
+
+    pub(super) fn follow_sent_photo(&mut self, from: &Path, to: &Path) {
+        for record in self.sent.iter_mut().filter(|record| record.photo == from) {
+            record.photo = to.to_owned();
+        }
         self.note_a_change();
     }
 

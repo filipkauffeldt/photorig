@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 use photorig_core::ImageId;
 use photorig_meta::{MetadataChange, MetadataPart, PhotoMetadata};
@@ -52,6 +52,13 @@ impl FileChange {
 
     pub(crate) fn parts(&self) -> impl Iterator<Item = MetadataPart> + '_ {
         self.done.parts()
+    }
+
+    fn without(self, part: MetadataPart) -> Self {
+        Self {
+            done: self.done.without(part),
+            undone: self.undone.without(part),
+        }
     }
 }
 
@@ -127,6 +134,37 @@ impl History {
         let id = StepId(self.steps_recorded);
         self.push_done(Entry::Metadata(Step { id, changes }));
         id
+    }
+
+    pub(crate) fn parts_edited(&self, photo: ImageId) -> BTreeSet<MetadataPart> {
+        let steps = (self.done.iter().chain(&self.undone)).filter_map(|entry| match entry {
+            Entry::Metadata(step) => Some(step),
+            Entry::Outside(_) => None,
+        });
+        steps
+            .flat_map(|step| &step.changes)
+            .filter(|change| change.photo == photo)
+            .flat_map(|change| change.primary.parts())
+            .collect()
+    }
+
+    // What was done while the photo had one file is undone and redone on both from now on. A
+    // JPEG beside its raw keeps its own orientation.
+    pub(crate) fn give_to_both_halves(&mut self, photo: ImageId, was_the_raw_alone: bool) {
+        for entry in self.done.iter_mut().chain(&mut self.undone) {
+            let Entry::Metadata(step) = entry else {
+                continue;
+            };
+            for change in &mut step.changes {
+                if change.photo == photo && change.companion.is_none() {
+                    let of_the_other = change.primary.clone();
+                    change.companion = Some(match was_the_raw_alone {
+                        true => of_the_other.without(MetadataPart::Orientation),
+                        false => of_the_other,
+                    });
+                }
+            }
+        }
     }
 
     pub(crate) fn record_outside(&mut self, step: OutsideStep) {

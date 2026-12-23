@@ -174,12 +174,7 @@ pub(crate) fn scan_sidecar(
     let metadata = unsaved
         .applied_to(path, read_photo_metadata_showing_the_in_camera_rating)
         .ok()?;
-    let marks = Marks {
-        rating: metadata.rating,
-        label: metadata.label,
-        tagged: metadata.tagged,
-        orientation: metadata.orientation,
-    };
+    let marks = Marks::of(&metadata);
     let has_search_text = !search_text_of(&metadata.fields).trim().is_empty();
     let crop = metadata.crop;
     (marks != Marks::default() || has_search_text || crop.is_some()).then_some(ScannedPhoto {

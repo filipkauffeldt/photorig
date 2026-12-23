@@ -23,6 +23,7 @@ pub(crate) struct Arrival {
     pub(crate) source: PathBuf,
     pub(crate) destination: PathBuf,
     pub(crate) state: ArrivalState,
+    pub(crate) partner: Option<PathBuf>,
 }
 
 impl Arrival {
@@ -39,6 +40,7 @@ impl Arrival {
 pub(crate) struct Arrivals {
     in_listing_order: Vec<Arrival>,
     positions: HashMap<ArrivalKey, usize>,
+    landed_at: HashMap<PathBuf, Vec<usize>>,
 }
 
 impl Arrivals {
@@ -49,6 +51,40 @@ impl Arrivals {
                 self.positions
                     .insert(arrival.key, self.in_listing_order.len());
                 self.in_listing_order.push(arrival);
+            }
+        }
+    }
+
+    pub(crate) fn land(&mut self, key: ArrivalKey, record: ImageRecord) -> Option<&Arrival> {
+        let position = *self.positions.get(&key)?;
+        let arrival = self.in_listing_order.get_mut(position)?;
+        self.landed_at
+            .entry(record.path.clone())
+            .or_default()
+            .push(position);
+        arrival.state = ArrivalState::Landed(Box::new(record));
+        Some(arrival)
+    }
+
+    pub(crate) fn note_partner(&mut self, key: ArrivalKey, partner: PathBuf) {
+        if let Some(arrival) = self.get_mut(key) {
+            arrival.partner = Some(partner);
+        }
+    }
+
+    // What landed as one half alone is shown by the pair from now on.
+    pub(crate) fn withdraw_other_halves(&mut self, key: ArrivalKey, pair: &ImageRecord) {
+        let files = [Some(&pair.path), pair.companion.as_ref()];
+        for file in files.into_iter().flatten() {
+            for &position in self.landed_at.get(file).into_iter().flatten() {
+                let arrival = &mut self.in_listing_order[position];
+                let landed_there = matches!(
+                    &arrival.state,
+                    ArrivalState::Landed(record) if record.path == *file
+                );
+                if arrival.key != key && landed_there {
+                    arrival.state = ArrivalState::Withdrawn;
+                }
             }
         }
     }
@@ -96,6 +132,7 @@ mod tests {
             source: format!("/card/{photo}.NEF").into(),
             destination: "/photos".into(),
             state: ArrivalState::Copying,
+            partner: None,
         }
     }
 
