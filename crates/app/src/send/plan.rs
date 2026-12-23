@@ -24,6 +24,8 @@ pub(crate) struct SendRequest<'a> {
     pub(crate) sequence: u32,
     pub(crate) include_sidecar: bool,
     pub(crate) codes: &'a Arc<CodeReplacementSet>,
+    // The name another file of the photo already has on the server, which a rename keeps.
+    pub(crate) stem_already_taken: Option<&'a str>,
 }
 
 #[derive(Debug, Clone)]
@@ -50,6 +52,17 @@ impl PlannedFile {
         self.metadata_source.as_deref().unwrap_or(&self.source)
     }
 
+    pub(crate) fn template_sequence(&self) -> Option<u64> {
+        let template = match &self.content {
+            Content::Original => None,
+            Content::TemplatedCopy(template) | Content::TemplatedSidecar(template) => {
+                Some(template)
+            }
+            Content::Rendered { template, .. } => template.as_ref(),
+        };
+        template.and_then(|template| template.expansion.sequence)
+    }
+
     pub(crate) fn is_sent_as_it_is(&self) -> bool {
         matches!(self.content, Content::Original)
     }
@@ -68,7 +81,7 @@ pub(crate) fn renders_from_the_raw(record: &ImageRecord, options: &SendOptions) 
     options.saves_as_jpeg() && photo_files_to_send(record, options).contains(&record.path)
 }
 
-fn photo_files_to_send(record: &ImageRecord, options: &SendOptions) -> Vec<PathBuf> {
+pub(crate) fn photo_files_to_send(record: &ImageRecord, options: &SendOptions) -> Vec<PathBuf> {
     let Some(companion) = &record.companion else {
         return vec![record.path.clone()];
     };
@@ -217,6 +230,7 @@ fn template_use(request: &SendRequest) -> Option<TemplateUse> {
 
 fn remote_name(request: &SendRequest, source: &Path, output_extension: &str) -> String {
     let base = match request.options.rename() {
+        Some(_) if let Some(taken) = request.stem_already_taken => taken.to_owned(),
         Some(template) => without_path_separators(&expand_hot_codes_then_variables(
             &template,
             &sequenced_context(request),
@@ -314,6 +328,7 @@ mod tests {
         let request = SendRequest {
             record: &scenario.record,
             sent_as: &scenario.record,
+            stem_already_taken: None,
             fields: &fields,
             orientation: Orientation::Normal,
             crop: None,
@@ -366,6 +381,7 @@ mod tests {
         let request = SendRequest {
             record: &scenario.record,
             sent_as: &scenario.record,
+            stem_already_taken: None,
             fields: &fields,
             orientation: Orientation::Normal,
             crop: None,
@@ -433,6 +449,7 @@ mod tests {
         let request = SendRequest {
             record: &scenario.record,
             sent_as: &scenario.record,
+            stem_already_taken: None,
             fields: &fields,
             orientation: Orientation::Normal,
             crop: None,

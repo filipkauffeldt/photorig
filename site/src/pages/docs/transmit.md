@@ -66,3 +66,13 @@ Select **Uploads** in the left sidebar at any time to check progress, view compl
 You can rename or move photos, or undo either, while they upload: each upload stays with its photo and arrives under the name it had when you sent it. Deleting a photo ends its unfinished uploads with **Photo deleted**, except a file that is already going out. If PhotoRig closes while photos are being renamed or moved, their unfinished uploads ask to be sent again.
 
 Retry uses the server, user name, sign-in, and trusted certificate the destination has now, so you can correct a destination or trust its certificate and send again. The remote folder and file name stay as they were. An upload that had already sent part of a file is not moved to another server: send the photo again. When a saved destination starts to name another server, its unfinished uploads fail instead of signing in to the old one; one that is already transferring may finish.
+
+### When the second file of a pair arrives later
+
+With **Auto-send tagged** on, a photo you tag while only its RAW or only its JPEG has arrived is completed when the other file lands, also in a folder you aren't looking at. This is for presets that have already taken the photo, whether it is still waiting or has been sent, and it follows the preset's **RAW + JPEG** choice:
+
+- A file that hasn't started going out is swapped or added to, so the server gets what a send of the pair would give it. What has gone out stays, and the other file is added if the preset wants it. A failed file waits for your retry.
+- With **Save as JPEG** the client gets one picture: nothing more is sent once it has gone out.
+- Canceled sends, untagged photos and presets whose **Auto-send tagged** you have since turned off get nothing.
+
+The second file gets the same name as the first, without using another `{seq}` number. The exception is a `{seq}` name whose first send is no longer in the uploads list, for instance after a restart: the second file then takes the next number. A send you started yourself stays as it was queued, unless it went to a preset that has Auto-send on: that preset counts as having taken the photo.

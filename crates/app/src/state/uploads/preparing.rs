@@ -164,6 +164,33 @@ impl Preparations {
         self.planning.get(&job)
     }
 
+    pub(super) fn rows_to_plan(&self) -> impl Iterator<Item = (JobId, &PhotoToPlan)> {
+        (self.planning.iter().chain(&self.unplanned)).map(|(&job, photo)| (job, photo))
+    }
+
+    // What was being planned for the job is thrown away, and it is planned as `change` leaves it.
+    pub(super) fn plan_again(
+        &mut self,
+        job: JobId,
+        change: impl FnOnce(&mut PhotoToPlan),
+        check: SaveCheck,
+        sink: NoticeSink,
+    ) -> Result<(), String> {
+        if let Some(photo) = self.unplanned.get_mut(&job) {
+            change(photo);
+            return Ok(());
+        }
+        let Some(mut photo) = self.planning.get(&job).cloned() else {
+            return Ok(());
+        };
+        change(&mut photo);
+        if let Some(cancel) = self.preparing.remove(&job) {
+            cancel.cancel();
+        }
+        self.parked.retain(|&parked| parked != job);
+        self.start_planning(job, photo, check, sink)
+    }
+
     pub(super) fn photo_not_yet_planned(&self, job: JobId) -> Option<&PathBuf> {
         let photo = self.planning.get(&job).or_else(|| self.unplanned.get(&job));
         photo.map(|photo| &photo.record.path)
@@ -184,7 +211,7 @@ impl Preparations {
         self.unplanned.insert(placeholder, photo);
     }
 
-    fn finish_planning(&mut self, placeholder: JobId) -> bool {
+    pub(crate) fn finish_planning(&mut self, placeholder: JobId) -> bool {
         let was_planning = self.planning.remove(&placeholder).is_some();
         if was_planning {
             self.preparing.remove(&placeholder);
@@ -321,7 +348,10 @@ impl Uploads {
         refused
     }
 
-    fn start_planned_file(&mut self, upload: QueuedUpload) -> Option<RefusedPreparation> {
+    pub(super) fn start_planned_file(
+        &mut self,
+        upload: QueuedUpload,
+    ) -> Option<RefusedPreparation> {
         if !upload.needs_preparing() {
             self.enqueue(upload);
             return None;
@@ -494,6 +524,7 @@ mod tests {
                 log_folder: None,
             },
             sent_as: None,
+            joined: None,
         }
     }
 

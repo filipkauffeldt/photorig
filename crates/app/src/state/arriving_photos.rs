@@ -50,11 +50,14 @@ impl State {
         });
         let mut joined = None;
         if let Some(partner) = partner {
+            let first_half = self.first_half_of(key, &partner, lone_half, &record);
             self.ingest.arrivals.withdraw_other_halves(key, &record);
             joined = Some(self.join_metadata(lone_half, &partner, &record, halves));
             if partner != record.path {
                 self.uploads.follow_the_shown_file(&partner, &record.path);
             }
+            let of_the_pair = joined.as_ref().and_then(Option::as_ref);
+            self.auto_send_the_second_half(first_half, lone_half, &record, of_the_pair);
         }
         if self.is_following_into_the_receiving_folder(&destination, &record) {
             self.follow_into_the_receiving_folder(&record, preview_jpeg, transaction);
@@ -85,6 +88,26 @@ impl State {
         }
         if lone_half.is_some() {
             self.photos.adopt_marks_held_for(&[index], &self.metadata);
+        }
+    }
+
+    // As it was while it was the only file of the shot.
+    fn first_half_of(
+        &self,
+        newcomer: ArrivalKey,
+        partner: &Path,
+        lone_half: Option<usize>,
+        pair: &ImageRecord,
+    ) -> ImageRecord {
+        let listed = lone_half.and_then(|index| self.photos.record(index));
+        let landed = || self.ingest.arrivals.landed_before(newcomer, partner);
+        match listed.or_else(landed) {
+            Some(first_half) => first_half.clone(),
+            None => ImageRecord {
+                path: partner.to_owned(),
+                companion: None,
+                ..pair.clone()
+            },
         }
     }
 
