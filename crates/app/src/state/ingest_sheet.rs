@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use photorig_core::CardId;
-use photorig_ingest::{Card, CardSurvey, IngestHistory, survey_card};
+use photorig_ingest::{Card, CardSurvey, IngestHistory, media_left_on_card, survey_card};
 use rune::{TextEdit, Tx};
 
 use super::{DialogPlace, Overlay, State, ViewMode, canonical, titled};
@@ -197,19 +197,28 @@ impl State {
         let history = self.ingest.history_of(&self.settings.ingest);
         let filters = self.settings.ingest.ingest_filters();
         let post = self.ingest.inbox.post();
+        let known = self.ingest.available.find(card.id());
+        let is_left_on_card_counted = known.is_some_and(|known| known.left_on_card.is_some());
         let card = card.clone();
         let surveying = std::thread::Builder::new()
             .name("card-survey".into())
-            .spawn(
-                move || match survey_card(&card, history.as_ref(), &filters) {
+            .spawn(move || {
+                match survey_card(&card, history.as_ref(), &filters) {
                     Ok(survey) => post.send(IngestMessage::CardSurveyed {
                         card: card.id(),
                         history,
                         survey,
                     }),
                     Err(error) => eprintln!("card survey: {}", error),
-                },
-            );
+                }
+                // Counted after the survey is posted, so a large volume never holds it back.
+                if !is_left_on_card_counted {
+                    post.send(IngestMessage::LeftOnCardCounted {
+                        card: card.id(),
+                        left: media_left_on_card(card.root()),
+                    });
+                }
+            });
         if let Err(error) = surveying {
             eprintln!("card survey: {error}");
         }

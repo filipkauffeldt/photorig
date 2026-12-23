@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::*;
-use crate::state::Overlay;
+use crate::state::{IngestPath, Overlay};
 
 const KIB: u64 = 1024;
 const MIB: u64 = 1024 * KIB;
@@ -160,4 +160,67 @@ fn a_total_larger_than_the_free_space_is_warned_about_and_can_still_be_ingested(
     app.click("start-ingest");
     assert!(matches!(app.state().overlay.top, Overlay::None));
     app.wait_until("the card to finish", |state| state.ingest.is_idle());
+}
+
+#[test]
+fn a_card_says_how_many_photos_and_videos_stay_in_folders_that_are_not_read() {
+    let root = tempfile::tempdir().unwrap();
+    let stray = card_of(root.path(), "A", &[("a1.NEF", MIB)]);
+    std::fs::create_dir(stray.join("EXPORT")).unwrap();
+    for name in ["holiday.jpg", "EXPORT/a.tif", "EXPORT/b.mov"] {
+        std::fs::write(stray.join(name), b"x").unwrap();
+    }
+    let clean = card_of(root.path(), "B", &[("b1.NEF", MIB)]);
+    let mut app = sheet_with_cards(&root.path().join("match day"), &[&stray, &clean]);
+    app.wait_until("what stays on the cards", |state| {
+        let cards = state.ingest.available.all();
+        cards.iter().all(|known| known.left_on_card.is_some())
+    });
+    app.settle();
+
+    assert_eq!(
+        text_of(&app, "left-on-card0"),
+        "3 photos or videos in other folders stay on the card"
+    );
+    assert!(!app.shows("left-on-card1"));
+
+    let (x, y) = app.position("left-on-card0");
+    app.runtime.pointer_move(x, y);
+    for _ in 0..180 {
+        app.runtime.frame(1.0 / 60.0);
+    }
+    assert_eq!(
+        app.runtime.help_tooltip().map(|(text, _)| text),
+        Some("top level, EXPORT")
+    );
+}
+
+#[test]
+fn what_stays_on_a_card_is_counted_once_however_often_the_card_is_surveyed_again() {
+    let root = tempfile::tempdir().unwrap();
+    let card = card_of(root.path(), "A", &[("a1.NEF", MIB)]);
+    std::fs::write(card.join("holiday.jpg"), b"x").unwrap();
+    let mut app = sheet_with_cards(&root.path().join("match day"), &[&card]);
+    app.wait_until("what stays on the card", |state| {
+        state.ingest.available.all()[0].left_on_card.is_some()
+    });
+    std::fs::remove_file(card.join("holiday.jpg")).unwrap();
+    std::fs::write(card.join("DCIM/100NCZ_6/a2.NEF"), b"x").unwrap();
+
+    let other_destination = root.path().join("cup final");
+    app.runtime.update(|state, _| {
+        state.set_ingest_path(IngestPath::Destination, Some(other_destination));
+    });
+    app.wait_until("the card surveyed again", |state| {
+        let filters = state.settings.ingest.ingest_filters();
+        state.ingest.available.all()[0]
+            .selection(&filters)
+            .is_some_and(|selection| selection.count.total == 2)
+    });
+    app.settle();
+
+    assert_eq!(
+        text_of(&app, "left-on-card0"),
+        "1 photo or video in another folder stays on the card"
+    );
 }

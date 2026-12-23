@@ -15,6 +15,7 @@ mod first_file;
 mod folder_watch;
 mod free_space;
 mod ledger;
+mod left_on_card;
 mod listing;
 mod metadata;
 mod name_probe;
@@ -46,6 +47,7 @@ pub use folder_watch::{
 };
 pub use free_space::available_space_for;
 pub use ledger::default_ledger_path;
+pub use left_on_card::{MediaLeftOnCard, media_left_on_card};
 pub use metadata::{FileForMetadata, MetadataOutput, MetadataWriter};
 pub use naming::{Layout, NameCodes, NamedFile, TemplateError};
 pub use no_replace_rename::rename_without_replacing;

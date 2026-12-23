@@ -455,6 +455,8 @@ pub(crate) mod size {
     pub(crate) const SHORTCUT_COLUMN: f32 = 250.0;
     pub(crate) const SHORTCUT_ROW: f32 = 22.0;
     pub(crate) const CARD_ROW: f32 = 30.0;
+    // Under the card's name: past the checkbox, its trailing gap and the row's gap.
+    pub(crate) const CARD_NOTE_INDENT: f32 = 38.0;
     pub(crate) const CARD_LIST: f32 = 150.0;
     pub(crate) const CARD_AMOUNT: f32 = 180.0;
     pub(crate) const CARD_CANCEL: f32 = 18.0;

@@ -17,6 +17,8 @@ use crate::view_text::byte_size_text;
 
 pub(crate) use fields::ingest_fields;
 
+const MOST_FOLDERS_NAMED: usize = 8;
+
 pub(super) fn ingest_dialog(state: &State) -> El {
     let (width, _) = size::DIALOG;
     col()
@@ -74,8 +76,63 @@ fn card_list(settings: &Settings, ingest: &IngestState) -> El {
         cards
             .iter()
             .enumerate()
-            .map(|(position, card)| card_row(settings, ingest, position, card)),
+            .map(|(position, card)| card_entry(settings, ingest, position, card)),
     )
+}
+
+fn card_entry(
+    settings: &Settings,
+    ingest: &IngestState,
+    position: usize,
+    known: &AvailableCard,
+) -> El {
+    col()
+        .key(format!("card-entry{position}"))
+        .w_full()
+        .child(card_row(settings, ingest, position, known))
+        .children(left_on_card_line(position, known))
+}
+
+fn left_on_card_line(position: usize, known: &AvailableCard) -> Option<El> {
+    let left = known.left_on_card.as_ref().filter(|left| left.count > 0)?;
+    Some(
+        text(left_on_card_text(left.count))
+            .key(format!("left-on-card{position}"))
+            .font(type_::SECONDARY)
+            .color(colors().dim)
+            .w_full()
+            .min_w(0.0)
+            .pl(size::CARD_NOTE_INDENT)
+            .pb(space::S)
+            .truncate()
+            .help(folder_list_text(&left.folders)),
+    )
+}
+
+fn left_on_card_text(count: u32) -> String {
+    match count {
+        1 => "1 photo or video in another folder stays on the card".to_owned(),
+        _ => format!(
+            "{} photos or videos in other folders stay on the card",
+            grouped_thousands(count as usize)
+        ),
+    }
+}
+
+fn folder_list_text(folders: &[String]) -> String {
+    let listed: Vec<&str> = folders
+        .iter()
+        .take(MOST_FOLDERS_NAMED)
+        .map(|folder| match folder.as_str() {
+            "" => "top level",
+            name => name,
+        })
+        .collect();
+    let named = listed.join(", ");
+    match folders.len() - listed.len() {
+        0 => named,
+        more => format!("{named} and {} more", grouped_thousands(more)),
+    }
 }
 
 fn card_row(

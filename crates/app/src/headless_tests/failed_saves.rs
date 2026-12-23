@@ -69,6 +69,7 @@ fn delete_the_photo(app: &mut Harness, folder: &TempDir) {
     let request = app.runtime.take_trash_requests().remove(0);
     std::fs::remove_file(folder.path().join("a.jpg")).unwrap();
     app.runtime.complete_trash(request.id, Ok(()));
+    app.settle();
     app.runtime.state.metadata.wait_for_saves();
     app.settle();
 }
