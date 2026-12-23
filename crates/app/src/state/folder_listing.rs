@@ -1,9 +1,10 @@
+use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use rune::Tx;
 
-use super::{Folder, State};
+use super::{Folder, Reach, State};
 use crate::error::{AppError, describe};
 use crate::folder_identity::{ViewedFolders, same_folder};
 use crate::inbox::Inbox;
@@ -254,9 +255,10 @@ impl State {
         match listed {
             Ok(listed) => self.show_listed(listed, awaited.recency, transaction),
             Err(error) => {
+                self.note_the_folder_that_could_not_be_listed(&error);
                 failures.push(error);
                 self.save_settings();
-                self.probe_and_refresh_recent_folders();
+                self.refresh_recent_folders();
                 // A replacement that fails is not replaced again, which could go on for ever.
                 if !awaited.replaces_gone_folders {
                     self.leave_the_shown_view_if_any_of_it_is_gone(transaction);
@@ -264,6 +266,18 @@ impl State {
             }
         }
         self.report_failed_folders(&failures);
+    }
+
+    // From the error alone: a stat on a drive that just went can hang the window.
+    fn note_the_folder_that_could_not_be_listed(&mut self, error: &AppError) {
+        let AppError::ListFolder { path, source } = error else {
+            return;
+        };
+        let reach = match source.kind() {
+            ErrorKind::NotFound | ErrorKind::NotADirectory => Reach::NotConnected,
+            _ => Reach::Unreadable,
+        };
+        self.folder_list.note_reach_of(path, reach);
     }
 
     fn show_listed(

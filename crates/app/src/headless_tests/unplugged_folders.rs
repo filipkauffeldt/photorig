@@ -5,7 +5,7 @@ use rune::Mods;
 
 use super::*;
 use crate::folder_identity::{FolderSet, ViewedFolders};
-use crate::state::canonical;
+use crate::state::{REACH_CHECKS, canonical};
 
 const UNPLUGGED: &str = "unplugged";
 
@@ -479,6 +479,32 @@ fn a_folder_being_opened_that_is_unplugged_too_leaves_the_most_recent_available_
 }
 
 #[test]
+fn a_folder_that_fails_to_open_is_dimmed_without_checking_the_disk() {
+    let (drive, mut app) = the_shoots();
+    drive.unplug("aik");
+    drive.unplug("hammarby");
+    let chosen = drive.folder("hammarby");
+
+    app.runtime.update(|state, transaction| {
+        state.open_folder(&chosen, transaction);
+        let checks = REACH_CHECKS.get();
+        state.finish_listing_folders(transaction);
+        assert_eq!(REACH_CHECKS.get(), checks);
+        let rows = state.folder_list.rows();
+        assert!(
+            rows.iter()
+                .any(|row| row.path == chosen && row.is_out_of_reach())
+        );
+    });
+
+    let fallback = Some(drive.folder("mjallby"));
+    app.wait_until(
+        "the periodic check to leave the unplugged folder",
+        |state| state.folder.path == fallback,
+    );
+}
+
+#[test]
 fn closing_the_folder_being_opened_leaves_an_unplugged_shown_one() {
     let (drive, mut app) = the_shoots();
     drive.unplug("aik");
@@ -487,7 +513,9 @@ fn closing_the_folder_being_opened_leaves_an_unplugged_shown_one() {
     app.runtime.update(|state, transaction| {
         state.open_folder(&chosen, transaction);
         state.check_the_listed_folders(transaction);
+        let checks = REACH_CHECKS.get();
         state.close_folder(&chosen, transaction);
+        assert_eq!(REACH_CHECKS.get(), checks);
     });
     app.wait_until_listed();
 

@@ -190,7 +190,11 @@ impl State {
         &mut self,
         transaction: &mut Tx,
     ) {
-        let is_gone = |folder: &PathBuf| reach_of(folder) != Reach::Readable;
+        let missing: Vec<&PathBuf> = (self.folder_list.rows().iter())
+            .filter(|row| row.is_out_of_reach())
+            .map(|row| &row.path)
+            .collect();
+        let is_gone = |member: &PathBuf| missing.iter().any(|path| same_folder(path, member));
         if self.folder.members.iter().any(is_gone) {
             self.replace_the_gone_folders_of_the_shown_view(transaction);
         }

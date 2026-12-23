@@ -32,6 +32,8 @@ mod folder_list;
 mod folder_listing;
 pub(crate) use context_menu::folders_removed_with_the_subfolders_of_the_menu_target;
 pub(crate) use folder_list::FolderList;
+#[cfg(test)]
+pub(crate) use folder_list::REACH_CHECKS;
 pub(crate) use folder_listing::FolderListing;
 #[cfg(test)]
 mod background_batches_tests;
