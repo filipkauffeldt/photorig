@@ -1,15 +1,17 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::sync::{Condvar, Mutex};
 use std::time::Instant;
 
-use photorig_preview::{RgbaImage, decode_jpeg, orient};
+use photorig_preview::{MovieInfo, RgbaImage, decode_jpeg, orient};
 use rune::Pixels;
 
 use super::forgettings::Asked;
 use super::previews::IngestPreview;
-use super::{Loader, LoaderEvent, Shared, lock};
+use super::{Loader, LoaderEvent, Shared, VideoFacts, lock};
+use crate::clip_picture::decode_picture_of_movie;
 use crate::contained_panic::contain_a_panic;
 use crate::display_color::DisplayColors;
 use crate::error::{AppError, describe};
@@ -193,7 +195,7 @@ fn decode_into(shared: &Shared, job: &Job, is_wanted: &dyn Fn() -> bool) {
     };
     shared.thumbnail_gate.wait_while_held();
     if item.is_video() {
-        read_video_length(shared, job.asked, &item);
+        show_video(shared, job, &item);
         return;
     }
     let started = Instant::now();
@@ -206,16 +208,7 @@ fn decode_into(shared: &Shared, job: &Job, is_wanted: &dyn Fn() -> bool) {
     };
     match decoded {
         Ok((image, colors)) => {
-            let microseconds = started.elapsed().as_micros() as u64;
-            shared
-                .decode_microseconds
-                .fetch_add(microseconds, Ordering::Relaxed);
-            shared.decoded.fetch_add(1, Ordering::Relaxed);
-            let aspect = image.width as f32 / image.height.max(1) as f32;
-            colors.show(&job.texture, image);
-            if (aspect - ASSUMED_ASPECT).abs() > ASPECT_TOLERANCE {
-                shared.publish_thumbnail_shape_changed_once_per_drain();
-            }
+            show_thumbnail(shared, &job.texture, image, &colors, started);
             shared.show_as_readable(job.asked);
         }
         // Given up on half way, which says nothing about the file.
@@ -224,6 +217,25 @@ fn decode_into(shared: &Shared, job: &Job, is_wanted: &dyn Fn() -> bool) {
             Some(why) => shared.mark_as_not_shown(job.asked, why),
             None => report_an_unreadable_thumbnail(shared, job.asked, &item, &error),
         },
+    }
+}
+
+fn show_thumbnail(
+    shared: &Shared,
+    texture: &Pixels,
+    image: RgbaImage,
+    colors: &DisplayColors,
+    started: Instant,
+) {
+    let microseconds = started.elapsed().as_micros() as u64;
+    shared
+        .decode_microseconds
+        .fetch_add(microseconds, Ordering::Relaxed);
+    shared.decoded.fetch_add(1, Ordering::Relaxed);
+    let aspect = image.width as f32 / image.height.max(1) as f32;
+    colors.show(texture, image);
+    if (aspect - ASSUMED_ASPECT).abs() > ASPECT_TOLERANCE {
+        shared.publish_thumbnail_shape_changed_once_per_drain();
     }
 }
 
@@ -247,16 +259,46 @@ fn read_thumbnail_following_a_rename(
         })
 }
 
-// A video has no picture to decode. Its tile asks for a thumbnail all the same, which keeps
-// reading its length off the UI thread and in the order the cells are needed.
-fn read_video_length(shared: &Shared, asked: Asked, video: &Item) {
-    let Some(length) = read_movie_info(&video.path()).and_then(|movie| movie.duration) else {
+// A video's tile asks for a thumbnail whether or not the clip holds a picture, which keeps reading
+// its length off the UI thread and in the order the cells are needed.
+fn show_video(shared: &Shared, job: &Job, video: &Item) {
+    let path = video.path();
+    let Some(movie) = read_movie_info(&path) else {
         return;
     };
+    let picture_size = show_picture_of_movie(shared, job, &path, &movie);
+    let facts = VideoFacts {
+        length: movie.duration,
+        picture_size,
+    };
+    keep_video_facts(shared, job.asked, video, facts);
+}
+
+fn show_picture_of_movie(
+    shared: &Shared,
+    job: &Job,
+    video: &Path,
+    movie: &MovieInfo,
+) -> Option<(u32, u32)> {
+    let largest = movie.pictures.last()?;
+    let started = Instant::now();
+    match decode_picture_of_movie(video, movie, job.edge) {
+        Ok((image, colors)) => {
+            show_thumbnail(shared, &job.texture, image, &colors, started);
+            Some(movie.upright_size(largest))
+        }
+        Err(error) => {
+            eprintln!("thumbnail: {}", describe(&error));
+            None
+        }
+    }
+}
+
+fn keep_video_facts(shared: &Shared, asked: Asked, video: &Item, facts: VideoFacts) {
     shared.forgettings.unless_forgotten_since(asked, || {
         if shared.item(asked.index).as_ref() == Some(video) {
-            lock(&shared.video_lengths).insert(asked.index, length);
-            shared.publish(LoaderEvent::VideoLengthRead);
+            lock(&shared.videos).insert(asked.index, facts);
+            shared.publish(LoaderEvent::VideoRead);
         }
     });
 }
@@ -362,7 +404,6 @@ impl ThumbnailCache {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
     use std::sync::Arc;
 
     use photorig_core::Orientation;

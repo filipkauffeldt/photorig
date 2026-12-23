@@ -5,6 +5,7 @@ mod app;
 mod bench;
 mod build_info;
 mod chords;
+mod clip_picture;
 mod config_files;
 mod contained_panic;
 mod crash_log;

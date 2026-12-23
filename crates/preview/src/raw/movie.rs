@@ -1,15 +1,21 @@
 mod makers;
+mod pictures;
+mod track;
 
 use std::io::{Read, Seek};
 use std::time::Duration;
 
 use chrono::{Local, NaiveDate, NaiveDateTime, TimeDelta, TimeZone};
-use photorig_core::CameraInfo;
+use photorig_core::{CameraInfo, Orientation};
 
 use self::makers::read_maker_facts;
+use self::pictures::find_movie_pictures;
+use self::track::read_video_track;
+use super::Preview;
 use super::iso_boxes::{IsoBox, find, read_children};
-use crate::Result;
+use crate::decode::{crop_to_shape, size_cropped_to_shape};
 use crate::tiff::{PagedSource, Source, none_if_damaged};
+use crate::{Result, RgbaImage, decode_jpeg, orient};
 
 // ISO/IEC 14496-12, 8.2: the movie box and its header.
 const MOVIE_BOX: &str = "moov";
@@ -31,6 +37,13 @@ pub struct MovieInfo {
     /// The movie header's time, which the standard states in UTC.
     pub utc_time: Option<NaiveDateTime>,
     pub camera: CameraInfo,
+    /// The size the video track is shown at, before it is turned. The stored frames of an
+    /// anamorphic clip differ from it.
+    pub frame_size: Option<(u32, u32)>,
+    /// How the video track is turned for showing.
+    pub rotation: Orientation,
+    /// The JPEGs the camera stored beside the clip, smallest first.
+    pub pictures: Vec<Preview>,
 }
 
 impl MovieInfo {
@@ -39,6 +52,59 @@ impl MovieInfo {
     pub fn from_reader<R: Read + Seek>(reader: &mut R) -> Result<Self> {
         let mut source = PagedSource::new(reader)?;
         Ok(none_if_damaged(read_movie(&mut source))?.unwrap_or_default())
+    }
+
+    /// The smallest picture whose long edge covers `long_edge`, else the largest.
+    pub fn picture_for(&self, long_edge: u32) -> Option<&Preview> {
+        self.pictures
+            .iter()
+            .find(|picture| picture.long_edge() >= long_edge)
+            .or_else(|| self.pictures.last())
+    }
+
+    /// The size [`upright_picture`](Self::upright_picture) gives at full size.
+    pub fn upright_size(&self, picture: &Preview) -> (u32, u32) {
+        let stored = (picture.width, picture.height);
+        let (shape, turn) = self.shape_and_turn_of(stored);
+        let (width, height) = match shape {
+            Some(shape) => size_cropped_to_shape(stored, shape),
+            None => stored,
+        };
+        match turn.swaps_dimensions() {
+            true => (height, width),
+            false => (width, height),
+        }
+    }
+
+    /// Decodes a stored picture as the clip is shown: without the bars that fill it out to
+    /// another shape than the clip's, and the same way up.
+    pub fn upright_picture(
+        &self,
+        picture_bytes: &[u8],
+        max_edge: Option<u32>,
+    ) -> Result<RgbaImage> {
+        let stored = decode_jpeg(picture_bytes, max_edge)?;
+        let (shape, turn) = self.shape_and_turn_of((stored.width, stored.height));
+        let without_bars = match shape {
+            Some(shape) => crop_to_shape(stored, shape),
+            None => stored,
+        };
+        Ok(orient(without_bars, turn))
+    }
+
+    // What a stored picture is cut to, then turned by. One taller than wide, beside landscape
+    // frames shown on their side, can only have been stored upright.
+    fn shape_and_turn_of(&self, (width, height): (u32, u32)) -> (Option<(u32, u32)>, Orientation) {
+        match self.frame_size {
+            Some((frame_width, frame_height))
+                if self.rotation.swaps_dimensions()
+                    && frame_width > frame_height
+                    && height > width =>
+            {
+                (Some((frame_height, frame_width)), Orientation::Normal)
+            }
+            shape => (shape, self.rotation),
+        }
     }
 
     /// The camera's clock where it is stated, else the header's time on this computer's clock.
@@ -61,6 +127,11 @@ fn read_movie(source: &mut impl Source) -> Result<MovieInfo> {
         info.camera_time = stated.camera_time;
         info.camera = stated.camera;
     }
+    if let Some(track) = none_if_damaged(read_video_track(source, &movie))?.flatten() {
+        info.frame_size = track.frame_size;
+        info.rotation = track.rotation;
+    }
+    info.pictures = find_movie_pictures(source, &movie)?;
     Ok(info)
 }
 

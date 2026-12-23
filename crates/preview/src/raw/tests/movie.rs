@@ -309,3 +309,206 @@ fn a_file_of_nothing_but_empty_boxes_is_not_walked_to_its_end() {
     assert_eq!(info, MovieInfo::default());
     assert!(file.bytes_read < A_FEW_READS, "{}", file.bytes_read);
 }
+
+const BLACK: [u8; 4] = [0, 0, 0, 255];
+const GREY: [u8; 4] = [128, 128, 128, 255];
+
+fn jpeg_of(width: u32, height: u32, row_colour: impl Fn(u32) -> [u8; 4]) -> Vec<u8> {
+    let pixels = (0..height)
+        .flat_map(|row| std::iter::repeat_n(row_colour(row), width as usize))
+        .flatten()
+        .collect();
+    let image = RgbaImage {
+        width,
+        height,
+        pixels,
+    };
+    encode_jpeg(&image, 95).unwrap()
+}
+
+fn grey_jpeg(width: u32, height: u32) -> Vec<u8> {
+    jpeg_of(width, height, |_| GREY)
+}
+
+fn track(handler: &[u8; 4], matrix_turn: [i32; 4], (width, height): (u32, u32)) -> Vec<u8> {
+    let [a, b, c, d] = matrix_turn.map(|quarter| quarter << 16);
+    let matrix = [a, b, 0, c, d, 0, 0, 0, 1 << 30];
+    let mut header = vec![0; 40];
+    header.extend(matrix.map(i32::to_be_bytes).concat());
+    header.extend([width << 16, height << 16].map(u32::to_be_bytes).concat());
+    let handler = iso_box(b"hdlr", &[&[0; 8][..], handler, &[0; 13]].concat());
+    let children = [iso_box(b"tkhd", &header), iso_box(b"mdia", &handler)];
+    iso_box(b"trak", &children.concat())
+}
+
+fn nikon_pictures(boxes: &[(&[u8; 4], Vec<u8>)]) -> Vec<u8> {
+    let boxes: Vec<u8> = (boxes.iter())
+        .flat_map(|(name, bytes)| iso_box(name, bytes))
+        .collect();
+    user_data(&[iso_box(b"NCDT", &boxes)])
+}
+
+fn sizes_of(info: &MovieInfo) -> Vec<(u32, u32)> {
+    (info.pictures.iter())
+        .map(|picture| (picture.width, picture.height))
+        .collect()
+}
+
+#[test]
+fn each_makers_boxes_give_their_pictures_smallest_first() {
+    let nikon = nikon_pictures(&[
+        (b"NCTH", grey_jpeg(16, 12)),
+        (b"NCVW", grey_jpeg(192, 108)),
+        (b"NCM1", grey_jpeg(64, 36)),
+    ]);
+    let canon = user_data(&[iso_box(b"CNTH", &iso_box(b"CNDA", &grey_jpeg(16, 12)))]);
+    let canon_thumbnail = grey_jpeg(16, 12);
+    let thumbnail_header = [
+        &[0; 8][..],
+        &u32::try_from(canon_thumbnail.len()).unwrap().to_be_bytes(),
+        &[0; 4],
+    ]
+    .concat();
+    let canon_metadata = uuid_box(
+        CANON_METADATA_UUID,
+        &iso_box(b"THMB", &[thumbnail_header, canon_thumbnail].concat()),
+    );
+    let fujifilm = {
+        const JPEG_POSITION: u32 = 30;
+        let jpeg = grey_jpeg(16, 12);
+        let entry = |tag: u16, value: u32| {
+            let head = [tag, 4].map(u16::to_le_bytes).concat();
+            [head, [1, value].map(u32::to_le_bytes).concat()].concat()
+        };
+        let directory = [
+            &2u16.to_le_bytes()[..],
+            &entry(0x0201, JPEG_POSITION),
+            &entry(0x0202, u32::try_from(jpeg.len()).unwrap()),
+            &[0; 4],
+            &jpeg,
+        ]
+        .concat();
+        user_data(&[iso_box(b"MVTG", &[vec![0; 16], directory].concat())])
+    };
+    let panasonic = user_data(&[iso_box(
+        b"PANA",
+        &[vec![0; 0x5c], grey_jpeg(48, 24), vec![0; 100]].concat(),
+    )]);
+    let cases = [
+        ("Nikon", nikon, vec![(16, 12), (64, 36), (192, 108)]),
+        ("Canon", canon, vec![(16, 12)]),
+        ("Canon, as in its raws", canon_metadata, vec![(16, 12)]),
+        ("Fujifilm", fujifilm, vec![(16, 12)]),
+        ("Panasonic", panasonic, vec![(48, 24)]),
+    ];
+
+    for (maker, boxes, expected) in cases {
+        let info = read(&movie_of(&[movie_header(0, 1000, 4000), boxes]));
+
+        assert_eq!(sizes_of(&info), expected, "{maker}");
+    }
+}
+
+#[test]
+fn a_box_that_holds_no_jpeg_or_too_large_a_one_is_left_out() {
+    let oversized = [grey_jpeg(64, 36), vec![0; 8 << 20]].concat();
+    let mut overlong = iso_box(b"NCM1", &grey_jpeg(64, 36));
+    overlong[..4].copy_from_slice(&u32::MAX.to_be_bytes());
+    let boxes = [
+        iso_box(b"NCTH", b"not a picture"),
+        iso_box(b"NCVW", &oversized),
+        overlong,
+    ];
+    let damaged = iso_box(b"NCDT", &boxes.concat());
+    let whole = iso_box(b"CNTH", &iso_box(b"CNDA", &grey_jpeg(16, 12)));
+    let boxes = user_data(&[damaged, whole]);
+
+    let info = read(&movie_of(&[movie_header(0, 1000, 4000), boxes]));
+
+    assert_eq!(info.duration, Some(Duration::from_secs(4)));
+    assert_eq!(sizes_of(&info), [(16, 12)]);
+}
+
+#[test]
+fn the_video_track_gives_the_frames_size_and_their_turn() {
+    let sound = track(b"soun", [1, 0, 0, 1], (0, 0));
+    let cases = [
+        ([1, 0, 0, 1], Orientation::Normal),
+        ([0, 1, -1, 0], Orientation::Rotate90),
+        ([-1, 0, 0, -1], Orientation::Rotate180),
+        ([0, -1, 1, 0], Orientation::Rotate270),
+        ([-1, 0, 0, 1], Orientation::Normal),
+    ];
+
+    for (matrix_turn, rotation) in cases {
+        let video = track(b"vide", matrix_turn, (1920, 1080));
+
+        let info = read(&movie_of(&[sound.clone(), video]));
+
+        assert_eq!(info.rotation, rotation, "{matrix_turn:?}");
+        assert_eq!(info.frame_size, Some((1920, 1080)));
+    }
+}
+
+#[test]
+fn a_picture_loses_the_bars_around_the_frames_shape_and_stands_as_they_do() {
+    // A 16:9 frame inside 4:3 has 6 rows of black above and below it at this size.
+    let barred = jpeg_of(64, 48, |row| match (6..42).contains(&row) {
+        true => GREY,
+        false => BLACK,
+    });
+    let portrait = track(b"vide", [0, 1, -1, 0], (1920, 1080));
+    let boxes = nikon_pictures(&[(b"NCVW", barred.clone())]);
+    let info = read(&movie_of(&[portrait, boxes]));
+
+    let shown = info.upright_picture(&barred, None).unwrap();
+
+    assert_eq!((shown.width, shown.height), (36, 64));
+    assert_eq!(info.upright_size(&info.pictures[0]), (36, 64));
+    let darkest = shown
+        .pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|pixel| pixel[0])
+        .min();
+    assert!(darkest > Some(100), "{darkest:?}");
+}
+
+#[test]
+fn a_picture_stored_upright_beside_frames_on_their_side_is_cut_and_not_turned() {
+    let upright = jpeg_of(48, 64, |row| if row < 32 { GREY } else { BLACK });
+    let portrait = track(b"vide", [0, 1, -1, 0], (1920, 1080));
+    let boxes = nikon_pictures(&[(b"NCVW", upright.clone())]);
+    let info = read(&movie_of(&[portrait, boxes]));
+
+    let shown = info.upright_picture(&upright, None).unwrap();
+
+    assert_eq!((shown.width, shown.height), (36, 64));
+    assert_eq!(info.upright_size(&info.pictures[0]), (36, 64));
+    let red_at = |row: u32| shown.pixels[(row * shown.width * 4) as usize];
+    assert!(red_at(0) > 100 && red_at(63) < 30);
+}
+
+#[test]
+fn a_picture_within_a_hundredth_of_the_frames_shape_is_not_cut() {
+    let whole = grey_jpeg(161, 90);
+    let landscape = track(b"vide", [1, 0, 0, 1], (1920, 1080));
+    let info = read(&movie_of(&[landscape]));
+
+    let shown = info.upright_picture(&whole, None).unwrap();
+
+    assert_eq!((shown.width, shown.height), (161, 90));
+}
+
+#[test]
+fn the_smallest_picture_covering_the_asked_edge_is_chosen_else_the_largest() {
+    let boxes = nikon_pictures(&[(b"NCTH", grey_jpeg(16, 12)), (b"NCVW", grey_jpeg(192, 108))]);
+    let info = read(&movie_of(&[boxes]));
+    let chosen = |long_edge| info.picture_for(long_edge).map(|picture| picture.width);
+
+    assert_eq!(
+        [chosen(16), chosen(17), chosen(4000)],
+        [Some(16), Some(192), Some(192)]
+    );
+}

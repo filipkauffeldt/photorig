@@ -2,8 +2,8 @@ use std::borrow::Cow;
 
 use photorig_core::ImageRecord;
 use rune::{
-    Color, El, GridSection, GridSectionItem, MagnifyEvent, ScrollSpec, Tx, WheelEvent, col, el,
-    row, text,
+    Color, El, GridSection, GridSectionItem, MagnifyEvent, ScrollSpec, SurfaceFit, Tx, WheelEvent,
+    col, el, row, text,
 };
 use rune_kit::{Button, ButtonVariant, ScrollBar};
 
@@ -17,6 +17,7 @@ use super::name_cut::cut_to;
 use super::no_picture;
 use super::photo_name::photo_accessible_name;
 use super::picture::turned_picture;
+use super::video::video_tile;
 use crate::loader::{Loader, ThumbnailCache};
 use crate::settings::{NameKind, NameTruncation, ThumbnailsPerRow};
 use crate::state::{
@@ -263,6 +264,7 @@ struct CellParts<'a> {
     selection: &'a Selection,
     layout: GridLayout,
     thumbnail_edge: u32,
+    display_scale: f32,
     file_name_truncation: NameTruncation,
     show_crop: bool,
 }
@@ -280,6 +282,7 @@ impl<'a> CellParts<'a> {
             selection: state.browsing.selection(),
             layout,
             thumbnail_edge: layout.thumbnail_edge(state.window.display_scale()),
+            display_scale: state.window.display_scale(),
             file_name_truncation: state.settings.general.truncation_of(NameKind::File),
             show_crop: state.settings.general.show_crop,
         }
@@ -314,7 +317,7 @@ fn cell(parts: &CellParts, index: usize, record: &ImageRecord) -> El {
         .map(placeholder_label)
         .filter(|label| !label.is_empty())
         .or_else(|| {
-            (parts.pictures().has_no_thumbnail_of(index))
+            (parts.pictures().has_no_thumbnail_of(index) || parts.photos.is_video(index))
                 .then(|| no_picture::spoken_state(parts.pictures(), index))
         });
     let cell = col()
@@ -363,15 +366,12 @@ fn picture_frame(parts: &CellParts, index: usize) -> El {
             .key(format!("placeholder{index}"))
             .fill(colors().raised)
             .radius(size::PLACEHOLDER_RADIUS),
+        false if parts.photos.is_video(index) => frame
+            .radius(size::IMAGE_RADIUS)
+            .child(video_picture(parts, index)),
         false if parts.pictures().has_no_thumbnail_of(index) => frame
             .radius(size::IMAGE_RADIUS)
-            .child(no_picture::placeholder(
-                parts.pictures(),
-                index,
-                layout.cell_width,
-                layout.frame_height,
-                format!("unreadable{index}"),
-            )),
+            .child(placeholder_tile(parts, index)),
         false => {
             let texture = parts
                 .thumbnails
@@ -404,6 +404,39 @@ fn picture_frame(parts: &CellParts, index: usize) -> El {
         size::OUTLINE_OFFSET,
         selection_outline(parts.cursor, parts.selection, index),
     )
+}
+
+fn placeholder_tile(parts: &CellParts, index: usize) -> El {
+    no_picture::placeholder(
+        parts.pictures(),
+        index,
+        parts.layout.cell_width,
+        parts.layout.frame_height,
+        format!("unreadable{index}"),
+    )
+}
+
+fn video_picture(parts: &CellParts, index: usize) -> El {
+    // Asking at the cell's size before the clip's picture is known spares a second decode.
+    let texture = parts
+        .thumbnails
+        .texture_at(index, parts.thumbnail_edge, parts.loader);
+    if parts.pictures().has_no_thumbnail_of(index) {
+        return placeholder_tile(parts, index);
+    }
+    video_tile(
+        parts.pictures(),
+        index,
+        [parts.layout.cell_width, parts.layout.frame_height],
+        parts.display_scale,
+        format!("video{index}"),
+        |area, _| {
+            let loading = (texture.size() == (0, 0)).then(placeholder);
+            area.children(loading)
+                .child(cover().pixels_fit(&texture, SurfaceFit::Fit))
+        },
+    )
+    .opacity(picture_opacity(parts.photos, index))
 }
 
 fn placeholder() -> El {

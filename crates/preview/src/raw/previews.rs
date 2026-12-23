@@ -26,7 +26,7 @@ pub(super) struct JpegTags {
     pub(super) length: u16,
 }
 
-const STANDARD_JPEG_TAGS: JpegTags = JpegTags {
+pub(super) const STANDARD_JPEG_TAGS: JpegTags = JpegTags {
     offset: tag::JPEG_OFFSET,
     length: tag::JPEG_LENGTH,
 };

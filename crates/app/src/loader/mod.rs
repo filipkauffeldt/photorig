@@ -45,7 +45,7 @@ pub(crate) enum LoaderEvent {
         reason: String,
     },
     UnreadableChanged,
-    VideoLengthRead,
+    VideoRead,
     MarksMade,
     FactsRead(Vec<ReadFacts>),
     PictureShapeChanged,
@@ -63,7 +63,7 @@ impl LoaderEvent {
             | LoaderEvent::Failed { index, .. }
             | LoaderEvent::HistogramComputed { index, .. } => *index == photo_index,
             LoaderEvent::UnreadableChanged
-            | LoaderEvent::VideoLengthRead
+            | LoaderEvent::VideoRead
             | LoaderEvent::MarksMade
             | LoaderEvent::FactsRead(_)
             | LoaderEvent::PictureShapeChanged => false,
@@ -84,13 +84,19 @@ pub(crate) struct ThumbnailStats {
     pub(crate) mean_decode_time: Duration,
 }
 
+#[derive(Clone, Copy)]
+struct VideoFacts {
+    length: Option<Duration>,
+    picture_size: Option<(u32, u32)>,
+}
+
 struct Shared {
     items: RwLock<Vec<Item>>,
     previews: Mutex<previews::Previews>,
     forgettings: Forgettings,
     unreadable: Mutex<HashSet<usize>>,
     cannot_show: Mutex<HashMap<usize, CannotShow>>,
-    video_lengths: Mutex<HashMap<usize, Duration>>,
+    videos: Mutex<HashMap<usize, VideoFacts>>,
     thumbnails: thumbnails::Queue,
     loupe: loupe::Queue,
     histograms: histograms::Queue,
@@ -255,7 +261,7 @@ impl Loader {
             forgettings: Forgettings::default(),
             unreadable: Mutex::default(),
             cannot_show: Mutex::default(),
-            video_lengths: Mutex::default(),
+            videos: Mutex::default(),
             thumbnails: thumbnails::Queue::default(),
             loupe: loupe::Queue::default(),
             histograms: histograms::Queue::default(),
@@ -298,7 +304,11 @@ impl Loader {
     }
 
     pub(crate) fn video_length(&self, index: usize) -> Option<Duration> {
-        lock(&self.shared.video_lengths).get(&index).copied()
+        lock(&self.shared.videos).get(&index)?.length
+    }
+
+    pub(crate) fn video_picture_size(&self, index: usize) -> Option<(u32, u32)> {
+        lock(&self.shared.videos).get(&index)?.picture_size
     }
 
     pub(crate) fn items(&self) -> Arc<[Item]> {
@@ -316,7 +326,7 @@ impl Loader {
             }
         });
         self.shared.loupe.forget_decoded_full(index);
-        lock(&self.shared.video_lengths).remove(&index);
+        lock(&self.shared.videos).remove(&index);
     }
 
     pub(crate) fn forget(&self, index: usize) {
@@ -325,7 +335,7 @@ impl Loader {
         self.shared.clear_unreadable(index);
         lock(&self.shared.previews).forget(index);
         self.shared.loupe.forget_decoded_full(index);
-        lock(&self.shared.video_lengths).remove(&index);
+        lock(&self.shared.videos).remove(&index);
     }
 
     pub(crate) fn offer_preview(&self, index: usize, jpeg: Vec<u8>, orientation: Orientation) {

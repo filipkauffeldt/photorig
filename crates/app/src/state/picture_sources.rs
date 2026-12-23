@@ -11,17 +11,26 @@ pub(crate) struct PictureSources<'a> {
 
 impl PictureSources<'_> {
     pub(crate) fn has_no_thumbnail_of(&self, index: usize) -> bool {
-        self.photos.is_video(index) || self.loader.is_unreadable(index)
+        self.is_a_video_without_a_picture(index) || self.loader.is_unreadable(index)
     }
 
     pub(crate) fn has_nothing_to_show_of(&self, index: usize) -> bool {
-        self.photos.has_no_full_picture(index)
-            || (self.loader.is_unreadable(index)
-                && !self
-                    .loupe
-                    .images
-                    .get(&index)
-                    .is_some_and(|image| image.textures.screen.size().0 > 0))
+        match self.photos.is_video(index) {
+            true => self.is_a_video_without_a_picture(index),
+            false => {
+                self.photos.has_no_full_picture(index)
+                    || (self.loader.is_unreadable(index)
+                        && !self
+                            .loupe
+                            .images
+                            .get(&index)
+                            .is_some_and(|image| image.textures.screen.size().0 > 0))
+            }
+        }
+    }
+
+    fn is_a_video_without_a_picture(&self, index: usize) -> bool {
+        self.photos.is_video(index) && self.loader.video_picture_size(index).is_none()
     }
 }
 

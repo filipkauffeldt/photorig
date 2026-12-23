@@ -107,7 +107,7 @@ pub(super) fn read_maker_facts(
     Ok(None)
 }
 
-fn read_user_data(source: &mut impl Source, movie: &[IsoBox]) -> Result<Vec<IsoBox>> {
+pub(super) fn read_user_data(source: &mut impl Source, movie: &[IsoBox]) -> Result<Vec<IsoBox>> {
     match find(movie, USER_DATA_BOX) {
         Some(user_data) => read_children(source, user_data.body.clone()),
         None => Ok(Vec::new()),
@@ -190,21 +190,24 @@ fn read_fujifilm_tags(
     source: &mut impl Source,
     user_data: &[IsoBox],
 ) -> Result<Option<MakerFacts>> {
-    let Some(tags) = find(user_data, FUJIFILM_TAGS_BOX)
-        .filter(|tags| tags.holds(FUJIFILM_DIRECTORY_POSITION, 0))
-    else {
+    let Some(header) = fujifilm_tags_header(user_data) else {
         return Ok(None);
     };
-    let header = TiffHeader {
+    let directories = read_directories(source, header)?;
+    Ok(Some(describe(source, &directories, Vec::new())?.into()))
+}
+
+pub(super) fn fujifilm_tags_header(user_data: &[IsoBox]) -> Option<TiffHeader> {
+    let tags = find(user_data, FUJIFILM_TAGS_BOX)
+        .filter(|tags| tags.holds(FUJIFILM_DIRECTORY_POSITION, 0))?;
+    Some(TiffHeader {
         tiff: Tiff {
             base: tags.body.start + FUJIFILM_DIRECTORY_POSITION,
             byte_order: ByteOrder::Little,
         },
         first_ifd_offset: 0,
         magic: Magic::Tiff,
-    };
-    let directories = read_directories(source, header)?;
-    Ok(Some(describe(source, &directories, Vec::new())?.into()))
+    })
 }
 
 fn read_panasonic_exif(
@@ -269,7 +272,7 @@ fn text_up_to_the_first_nul(bytes: &[u8]) -> Option<String> {
     Some(text).filter(|text| !text.is_empty())
 }
 
-fn descend(
+pub(super) fn descend(
     source: &mut impl Source,
     boxes: &[IsoBox],
     path: &[&str],

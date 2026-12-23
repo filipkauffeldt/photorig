@@ -20,6 +20,7 @@ struct PaneParts<'a> {
     cursor: usize,
     file_name_truncation: NameTruncation,
     zoom_is_grabbed: bool,
+    display_scale: f32,
 }
 
 pub(super) fn compare_view(state: &State, display_scale: f32) -> El {
@@ -31,6 +32,7 @@ pub(super) fn compare_view(state: &State, display_scale: f32) -> El {
         cursor: state.browsing.cursor(),
         file_name_truncation: state.settings.general.truncation_of(NameKind::File),
         zoom_is_grabbed: state.browsing.zoom_is_grabbed(),
+        display_scale,
     };
     row()
         .key("compare")
@@ -70,8 +72,9 @@ fn pane(
         Color::TRANSPARENT
     };
     let is_zoomed = zoomed.is_some();
-    let state = (!is_zoomed && parts.pictures.has_nothing_to_show_of(index))
-        .then(|| no_picture::spoken_state(parts.pictures, index));
+    let has_a_spoken_state = parts.pictures.photos.is_video(index)
+        || (!is_zoomed && parts.pictures.has_nothing_to_show_of(index));
+    let state = has_a_spoken_state.then(|| no_picture::spoken_state(parts.pictures, index));
     let stage = el()
         .key(format!("pane-stage{index}"))
         .size(width, height)
@@ -95,6 +98,7 @@ fn pane(
             index,
             [width, height],
             outline,
+            parts.display_scale,
         )),
     };
     let pane = col()
@@ -133,6 +137,7 @@ fn fitted_pane_picture(
     index: usize,
     [width, height]: [f32; 2],
     outline: Color,
+    display_scale: f32,
 ) -> El {
     let (photo_width, photo_height) = fitted_size(shown_aspect(pictures, index), width, height);
     let area = el().size(photo_width, photo_height);
@@ -144,7 +149,13 @@ fn fitted_pane_picture(
             photo_height,
             format!("pane-unreadable{index}"),
         )),
-        false => photo_layers(pictures, index, area, photo_width, photo_height),
+        false => photo_layers(
+            pictures,
+            index,
+            area,
+            [photo_width, photo_height],
+            display_scale,
+        ),
     };
     picture
         .radius(size::IMAGE_RADIUS)

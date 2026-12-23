@@ -85,6 +85,15 @@ pub(super) fn find<'a>(boxes: &'a [IsoBox], kind: &str) -> Option<&'a IsoBox> {
         .filter(|found| !found.is_cut_short)
 }
 
+pub(super) fn find_each<'a>(
+    boxes: &'a [IsoBox],
+    kind: &'a str,
+) -> impl Iterator<Item = &'a IsoBox> {
+    boxes
+        .iter()
+        .filter(move |candidate| candidate.is(kind) && !candidate.is_cut_short)
+}
+
 pub(super) fn require<'a>(boxes: &'a [IsoBox], kind: &'static str) -> Result<&'a IsoBox> {
     let Some(found) = boxes.iter().find(|candidate| candidate.is(kind)) else {
         return Err(Error::MissingBox(kind));

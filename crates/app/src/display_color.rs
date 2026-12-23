@@ -9,12 +9,13 @@ use moxcms::{
     ColorProfile, DataColorSpace, Layout, ParsingOptions, RenderingIntent, ToneReprCurve,
     Transform8BitExecutor, TransformOptions, WHITE_POINT_D50, Xyzd,
 };
-use photorig_core::is_picture_path;
+use photorig_core::{is_picture_path, is_video_path};
 use photorig_meta::{JpegSegments, adobe_rgb_1998_compatible_profile, read_jpeg_segments};
 use photorig_preview::{CameraColorSpace, Preview, PreviewFormat, RawInfo, RgbaImage};
 use rune::Pixels;
 
-use crate::facts::is_jpeg;
+use crate::clip_picture::read_stored_picture;
+use crate::facts::{is_jpeg, read_movie_info};
 use crate::library::Item;
 use crate::picture_file;
 
@@ -69,6 +70,10 @@ impl DisplayColors {
         Self::of_profile(profile.as_deref())
     }
 
+    pub(crate) fn of_jpeg(jpeg: &[u8]) -> Self {
+        Self::of_profile(profile_in_jpeg(jpeg).as_deref())
+    }
+
     pub(crate) fn changes_pixels(&self) -> bool {
         self.to_srgb.is_some()
     }
@@ -109,6 +114,9 @@ fn transform_for_display(profile: &[u8]) -> Option<Arc<Transform8BitExecutor>> {
 }
 
 fn profile_of_file(path: &Path) -> Option<Vec<u8>> {
+    if is_video_path(path) {
+        return profile_of_clip(path);
+    }
     match (is_jpeg(path), is_picture_path(path)) {
         (true, _) => profile_of_jpeg(path),
         (_, true) => picture_file::header_of(path).ok()?.icc_profile,
@@ -116,8 +124,18 @@ fn profile_of_file(path: &Path) -> Option<Vec<u8>> {
     }
 }
 
+fn profile_of_clip(path: &Path) -> Option<Vec<u8>> {
+    let movie = read_movie_info(path)?;
+    let largest_picture = read_stored_picture(path, movie.pictures.last()).ok()?;
+    profile_in_jpeg(largest_picture.as_slice())
+}
+
 fn profile_of_jpeg(path: &Path) -> Option<Vec<u8>> {
-    let header = read_jpeg_segments(BufReader::new(File::open(path).ok()?)).ok()?;
+    profile_in_jpeg(BufReader::new(File::open(path).ok()?))
+}
+
+fn profile_in_jpeg(jpeg: impl Read) -> Option<Vec<u8>> {
+    let header = read_jpeg_segments(jpeg).ok()?;
     let camera_color_space = header
         .exif_tiff()
         .and_then(|tiff| RawInfo::from_bytes(tiff).ok())
