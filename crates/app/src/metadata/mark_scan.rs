@@ -14,6 +14,7 @@ use super::in_camera_rating::read_photo_metadata_showing_the_in_camera_rating;
 use super::store::SaveFence;
 use super::unsaved::UnsavedChanges;
 use crate::contained_panic::contain_a_panic;
+use crate::work_gate::WorkGate;
 
 const PHOTOS_PER_BATCH: usize = 128;
 const MOST_TIME_PER_BATCH: Duration = Duration::from_millis(50);
@@ -66,8 +67,12 @@ impl MarkScan {
         photos: Vec<(ImageId, PathBuf)>,
         saves_flushed: SaveFence,
         unsaved: UnsavedChanges,
+        gate: WorkGate,
     ) -> std::io::Result<Self> {
-        let scan = move |photo, path: &Path| scan_sidecar(photo, path, &unsaved);
+        let scan = move |photo, path: &Path| {
+            gate.wait_while_held();
+            scan_sidecar(photo, path, &unsaved)
+        };
         Self::scanning_with(photos, scan, MOST_TIME_PER_BATCH, saves_flushed)
     }
 
@@ -195,7 +200,6 @@ mod tests {
     use super::*;
     use crate::facts::tests::jpeg_taken_with;
     use crate::metadata::store::{MetadataStore, SidecarStore};
-    use crate::work_gate::WorkGate;
 
     const PHOTO_COUNT: usize = 300;
     const NEVER: Duration = Duration::from_secs(3600);

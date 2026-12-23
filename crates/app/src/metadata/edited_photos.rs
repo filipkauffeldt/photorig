@@ -542,6 +542,10 @@ impl EditedPhotos {
         }
     }
 
+    pub(crate) fn awaits_a_scan_of(&self, photo: ImageId) -> bool {
+        self.awaiting_scan.contains(&photo)
+    }
+
     pub(crate) fn is_captionless(&self, photo: ImageId) -> bool {
         if self.kept_as_captionless == Some(photo) {
             return true;

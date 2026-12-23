@@ -57,12 +57,14 @@ impl Photos {
             };
             std::mem::take(&mut reading.facts).apply_to(record);
             record.file_size = reading.file_size;
-            record.rating = reading.marks.rating;
-            record.label = reading.marks.label;
-            record.tagged = reading.marks.tagged;
             self.counts_stale = true;
-            if let Some(orientation) = reading.marks.orientation {
-                self.orientations.insert(index, orientation);
+            if let Some(marks) = &reading.marks {
+                record.rating = marks.rating;
+                record.label = marks.label;
+                record.tagged = marks.tagged;
+                if let Some(orientation) = marks.orientation {
+                    self.orientations.insert(index, orientation);
+                }
             }
             if let Some(crop) = reading.crop {
                 self.crops.insert(record.id, crop);
@@ -81,10 +83,21 @@ impl Photos {
         if self.marks_loaded {
             return Ok(());
         }
-        let scan = MarkScan::of(photos_to_scan, saves_flushed, unsaved)
+        let gate = self.mark_scan_gate.clone();
+        let scan = MarkScan::of(photos_to_scan, saves_flushed, unsaved, gate)
             .inspect_err(|_| self.marks_loaded = true)?;
         self.mark_scan = Some(scan);
         Ok(())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn hold_the_mark_scans(&self) {
+        self.mark_scan_gate.hold();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn release_the_mark_scans(&self) {
+        self.mark_scan_gate.release();
     }
 
     pub(in crate::state) fn wake_mark_scan_through(&self, waker: &Waker) {

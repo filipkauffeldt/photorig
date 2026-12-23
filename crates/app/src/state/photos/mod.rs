@@ -32,6 +32,7 @@ use crate::metadata::MarkScan;
 use crate::shooting_info::{
     ShootingInfo, ShootingInfoRead, ShootingInfoRequest, shooting_info_worker,
 };
+use crate::work_gate::WorkGate;
 
 pub(crate) struct Photos {
     records: Vec<ImageRecord>,
@@ -50,6 +51,7 @@ pub(crate) struct Photos {
     reread_since_listed: HashSet<usize>,
     shifted_since_listed: HashSet<ImageId>,
     mark_scan: Option<MarkScan>,
+    mark_scan_gate: WorkGate,
     marks_loaded: bool,
     shows_sample_content: bool,
     preview_sizes: PreviewSizes,
@@ -75,6 +77,7 @@ impl Photos {
             reread_since_listed: HashSet::new(),
             shifted_since_listed: HashSet::new(),
             mark_scan: None,
+            mark_scan_gate: WorkGate::default(),
             marks_loaded: true,
             shows_sample_content: false,
             preview_sizes: PreviewSizes::default(),

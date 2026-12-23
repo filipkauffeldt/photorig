@@ -21,7 +21,7 @@ const MOST_PHOTOS_KEPT: usize = 50_000;
 pub(crate) struct PhotoReading {
     pub(in crate::state) file_size: u64,
     pub(in crate::state) facts: CaptureFacts,
-    pub(in crate::state) marks: Marks,
+    pub(in crate::state) marks: Option<Marks>,
     pub(in crate::state) fields: Option<MetadataFields>,
     pub(in crate::state) crop: Option<Crop>,
 }
@@ -97,8 +97,16 @@ impl KnownReadings {
         }
     }
 
-    pub(in crate::state) fn knows(&self, index: usize) -> bool {
-        self.by_index.get(index).is_some_and(Option::is_some)
+    pub(in crate::state) fn knows_facts_of(&self, index: usize) -> bool {
+        self.reading_at(index).is_some()
+    }
+
+    pub(in crate::state) fn knows_marks_of(&self, index: usize) -> bool {
+        (self.reading_at(index)).is_some_and(|reading| reading.marks.is_some())
+    }
+
+    fn reading_at(&self, index: usize) -> Option<&PhotoReading> {
+        self.by_index.get(index)?.as_deref()
     }
 
     pub(in crate::state) fn knows_nothing(&self) -> bool {
@@ -157,7 +165,7 @@ impl FolderList {
 
 impl State {
     pub(in crate::state) fn move_the_open_folder_readings_into_the_session(&mut self) {
-        if self.listed_open_folders().is_none() || !self.photos.has_read_every_photo() {
+        if self.listed_open_folders().is_none() || !self.photos.has_read_every_capture_fact() {
             return;
         }
         let read_at = self.folder.read_at;
@@ -187,14 +195,15 @@ impl State {
                 continue;
             };
             let (folder, file_name) = (folder.to_owned(), OsString::from(file_name));
+            let marks_are_read = !self.metadata.awaits_a_scan_of(record.id);
             let reading = PhotoReading {
                 file_size: record.file_size,
-                marks: Marks {
+                marks: marks_are_read.then_some(Marks {
                     rating: record.rating,
                     label: record.label,
                     tagged: record.tagged,
                     orientation,
-                },
+                }),
                 fields: self.metadata.take_searchable_fields(record.id),
                 crop,
                 facts: CaptureFacts::taken_from(record),
@@ -235,7 +244,7 @@ mod tests {
         let reading = PhotoReading {
             file_size: 1,
             facts: CaptureFacts::default(),
-            marks: Marks::default(),
+            marks: Some(Marks::default()),
             fields: None,
             crop: None,
         };
