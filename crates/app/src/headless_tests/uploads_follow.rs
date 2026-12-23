@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::net::{SocketAddr, TcpListener};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -188,22 +189,36 @@ fn rename_the_selection(app: &mut Harness, template: &'static str) {
     });
 }
 
-fn send_every_photo(app: &mut Harness, server: &ScriptedFtpServer, options: SendOptions) {
-    let destination = ResolvedDestination {
+fn ftp_destination(server: SocketAddr, account: &str) -> ResolvedDestination {
+    ResolvedDestination {
         protocol: Protocol::Ftp,
         host: "127.0.0.1".into(),
-        port: server.address.port(),
+        port: server.port(),
         username: "photographer".into(),
         remote_directory: "/incoming".into(),
         passive_mode: true,
         credential: Credential::Keychain {
-            account: ACCOUNT.into(),
+            account: account.into(),
         },
         pinned_certificate: None,
-    };
+    }
+}
+
+fn send_every_photo(app: &mut Harness, server: SocketAddr, options: SendOptions) {
+    send_every_file(app, server, options, false);
+}
+
+fn send_every_file(
+    app: &mut Harness,
+    server: SocketAddr,
+    options: SendOptions,
+    include_sidecar: bool,
+) {
+    let destination = ftp_destination(server, ACCOUNT);
     app.command_key('a');
-    app.runtime
-        .update(move |state, _| state.send_selection(destination, "agency", options, false));
+    app.runtime.update(move |state, _| {
+        state.send_selection(destination, "agency", options, include_sidecar);
+    });
     app.settle();
 }
 
@@ -291,7 +306,7 @@ fn check_one_case(
             .update(|state, _| state.uploads.preparations.hold_back_preparation());
     }
 
-    send_every_photo(&mut app, &server, options_for(kind, &template));
+    send_every_photo(&mut app, server.address, options_for(kind, &template));
     match moment {
         Moment::ConnectedButNotYetOpened => {
             let connections = server.connections.clone();
@@ -358,7 +373,7 @@ fn a_send_pressed_while_a_rename_runs_waits_for_it_and_keeps_the_names_it_showed
     rename_the_selection(&mut app, "{seqn}");
     let at_send = photos_by_name(folder.path());
 
-    send_every_photo(&mut app, &server, SendOptions::default());
+    send_every_photo(&mut app, server.address, SendOptions::default());
     assert!(app.state().uploads.preparations.has_parked_work());
     release_the_file_operation(&mut app);
     app.wait_until("every job ends", |state| {
@@ -383,8 +398,8 @@ fn rows(app: &Harness) -> Vec<(String, UploadPhase, Option<String>)> {
     rows
 }
 
-fn without_a_photo(name: &str) -> (String, UploadPhase, Option<String>) {
-    let reason = Some("Photo deleted".to_owned());
+fn without_a_photo(name: &str, reason: &str) -> (String, UploadPhase, Option<String>) {
+    let reason = Some(reason.to_owned());
     (name.to_owned(), UploadPhase::Unsendable, reason)
 }
 
@@ -418,7 +433,7 @@ fn a_photo_deleted_while_its_upload_connects_is_not_sent_and_cannot_be_retried()
     let mut app = open(&folder);
     keychain::store_password(ACCOUNT, PASSWORD).unwrap();
     let held_greeting = greeting.lock().unwrap();
-    send_every_photo(&mut app, &server, SendOptions::default());
+    send_every_photo(&mut app, server.address, SendOptions::default());
 
     delete_photo(&mut app, "2.jpg");
     drop(held_greeting);
@@ -427,7 +442,10 @@ fn a_photo_deleted_while_its_upload_connects_is_not_sent_and_cannot_be_retried()
     });
 
     let sent = ("3.jpg".to_owned(), UploadPhase::Succeeded, None::<String>);
-    assert_eq!(rows(&app), [without_a_photo("2.jpg"), sent]);
+    assert_eq!(
+        rows(&app),
+        [without_a_photo("2.jpg", "Photo deleted"), sent]
+    );
     assert!(!server_root.path().join("incoming/2.jpg").exists());
     assert!(app.state().notices.toast().is_none());
 }
@@ -443,7 +461,7 @@ fn a_failed_upload_cannot_be_retried_once_its_photo_is_gone_or_replaced() {
     let server = ScriptedFtpServer::spawn(server_root.path(), behavior);
     let mut app = open(&folder);
     keychain::store_password(ACCOUNT, PASSWORD).unwrap();
-    send_every_photo(&mut app, &server, SendOptions::default());
+    send_every_photo(&mut app, server.address, SendOptions::default());
     app.wait_until("both jobs fail", |state| {
         state.uploads.unfinished_count() == 0
     });
@@ -458,7 +476,10 @@ fn a_failed_upload_cannot_be_retried_once_its_photo_is_gone_or_replaced() {
 
     assert_eq!(
         rows(&app),
-        [without_a_photo("2.jpg"), without_a_photo("3.jpg")]
+        [
+            without_a_photo("2.jpg", "Photo no longer found"),
+            without_a_photo("3.jpg", "Photo deleted")
+        ]
     );
     app.runtime
         .update(|state, _| state.uploads.save_the_queue_and_wait());
@@ -480,7 +501,7 @@ fn uploads_held_for_a_rename_that_panics_are_still_sent() {
     keychain::store_password(ACCOUNT, PASSWORD).unwrap();
     let at_send = photos_by_name(folder.path());
     let held_greeting = greeting.lock().unwrap();
-    send_every_photo(&mut app, &server, SendOptions::default());
+    send_every_photo(&mut app, server.address, SendOptions::default());
     hold_the_file_operation(&mut app);
     app.command_key('a');
     rename_the_selection(&mut app, "{seqn}");
@@ -517,7 +538,7 @@ fn quitting_during_a_rename_waits_until_the_waiting_uploads_know_where_their_pho
     let mut app = open(&folder);
     keychain::store_password(ACCOUNT, PASSWORD).unwrap();
     let _held_greeting = greeting.lock().unwrap();
-    send_every_photo(&mut app, &server, SendOptions::default());
+    send_every_photo(&mut app, server.address, SendOptions::default());
     hold_the_file_operation(&mut app);
     app.command_key('a');
     rename_the_selection(&mut app, "final-{seqn}");
@@ -539,4 +560,185 @@ fn quitting_during_a_rename_waits_until_the_waiting_uploads_know_where_their_pho
     let jobs = saved.unwrap().jobs;
     assert_eq!(jobs.len(), PHOTOS.len());
     assert!(jobs.iter().all(|job| job.photo.exists()), "{jobs:?}");
+}
+
+#[test]
+fn a_canceled_upload_of_a_deleted_photo_stays_canceled_and_cannot_be_retried() {
+    let folder = marked_folder();
+    let server_root = tempfile::tempdir().unwrap();
+    let greeting = Arc::new(Mutex::new(()));
+    let behavior = ServerBehavior {
+        greeting_gate: Some(greeting.clone()),
+        ..ServerBehavior::default()
+    };
+    let server = ScriptedFtpServer::spawn(server_root.path(), behavior);
+    let mut app = open(&folder);
+    keychain::store_password(ACCOUNT, PASSWORD).unwrap();
+    let _held_greeting = greeting.lock().unwrap();
+    send_every_photo(&mut app, server.address, SendOptions::default());
+    let jobs: Vec<_> = (app.state().uploads.jobs().iter())
+        .map(|job| (job.file_name.clone(), job.job))
+        .collect();
+    let canceled = jobs.clone();
+    app.runtime.update(move |state, _| {
+        for (_, job) in canceled {
+            state.cancel_upload_job(job);
+        }
+    });
+    app.wait_until("both jobs are canceled", |state| {
+        state.uploads.unfinished_count() == 0
+    });
+
+    delete_photo(&mut app, "2.jpg");
+    app.click("nav-uploads");
+
+    let canceled = |name: &str| (name.to_owned(), UploadPhase::Canceled, None);
+    assert_eq!(rows(&app), [canceled("2.jpg"), canceled("3.jpg")]);
+    for (name, job) in jobs {
+        let has_retry = app.shows(&format!("job{}-retry", job.0));
+        assert_eq!(has_retry, name == "3.jpg", "{name}");
+    }
+}
+
+#[test]
+fn a_retry_pressed_during_a_rename_waits_for_it() {
+    let folder = marked_folder();
+    let server_root = tempfile::tempdir().unwrap();
+    let behavior = ServerBehavior {
+        expected_password: Some(PASSWORD.into()),
+        ..ServerBehavior::default()
+    };
+    let server = ScriptedFtpServer::spawn(server_root.path(), behavior);
+    let mut app = open(&folder);
+    let account = "uploads-follow-mistyped";
+    keychain::store_password(account, "mistyped").unwrap();
+    let at_send = photos_by_name(folder.path());
+    let destination = ftp_destination(server.address, account);
+    app.command_key('a');
+    app.runtime.update(move |state, _| {
+        state.send_selection(destination, "agency", SendOptions::default(), false);
+    });
+    app.settle();
+    app.wait_until("both jobs fail", |state| {
+        state.uploads.unfinished_count() == 0
+    });
+    keychain::store_password(account, PASSWORD).unwrap();
+    hold_the_file_operation(&mut app);
+    app.command_key('a');
+    rename_the_selection(&mut app, "{seqn}");
+
+    app.runtime.update(|state, _| {
+        let first = state.uploads.jobs()[0].job;
+        state.retry_upload_job(first);
+        state.retry_failed_uploads();
+    });
+    app.settle();
+    assert_eq!(app.state().uploads.unfinished_count(), PHOTOS.len());
+    release_the_file_operation(&mut app);
+    app.wait_until("every job ends", |state| {
+        state.batch_jobs.is_idle() && state.uploads.unfinished_count() == 0
+    });
+
+    assert_sent_as_it_was_when_send_was_pressed(
+        &app,
+        "retried during a rename",
+        Kind::Original,
+        &at_send,
+        &server_root.path().join("incoming"),
+        folder.path(),
+    );
+}
+
+#[test]
+fn an_upload_waiting_for_its_server_follows_its_photo() {
+    let folder = marked_folder();
+    let server_root = tempfile::tempdir().unwrap();
+    let address = (TcpListener::bind("127.0.0.1:0").unwrap())
+        .local_addr()
+        .unwrap();
+    let mut app = open(&folder);
+    keychain::store_password(ACCOUNT, PASSWORD).unwrap();
+    let at_send = photos_by_name(folder.path());
+    send_every_photo(&mut app, address, SendOptions::default());
+    app.wait_until("both jobs wait for the server", |state| {
+        (state.uploads.jobs().iter()).all(|job| job.phase == UploadPhase::Waiting)
+    });
+    hold_the_file_operation(&mut app);
+    app.command_key('a');
+    rename_the_selection(&mut app, "{seqn}");
+
+    let _server =
+        ScriptedFtpServer::spawn_on(address, server_root.path(), ServerBehavior::default());
+    release_the_file_operation(&mut app);
+    app.wait_until("every job ends", |state| {
+        state.batch_jobs.is_idle() && state.uploads.unfinished_count() == 0
+    });
+
+    assert_sent_as_it_was_when_send_was_pressed(
+        &app,
+        "waiting during a rename",
+        Kind::Original,
+        &at_send,
+        &server_root.path().join("incoming"),
+        folder.path(),
+    );
+}
+
+fn contents_by_name(folder: &Path) -> BTreeMap<String, Vec<u8>> {
+    std::fs::read_dir(folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .map(|path| {
+            let contents = std::fs::read(&path).unwrap();
+            (crate::library::file_name(&path), contents)
+        })
+        .collect()
+}
+
+#[test]
+fn a_sidecar_and_a_voice_memo_follow_their_photo_like_the_picture() {
+    // A JPEG carries its metadata itself, so only a raw is sent with a sidecar.
+    let folder = tempfile::tempdir().unwrap();
+    for photo in PHOTOS {
+        let raw = folder.path().join(photo.first_name).with_extension("NEF");
+        let caption = photo.caption;
+        std::fs::write(&raw, exif_tiff("NIKON Z 6", photo.captured_at, 1)).unwrap();
+        let sidecar = format!("<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><!--{caption}--></x:xmpmeta>");
+        std::fs::write(raw.with_extension("xmp"), sidecar).unwrap();
+        std::fs::write(raw.with_extension("WAV"), format!("memo of {caption}")).unwrap();
+    }
+    let server_root = tempfile::tempdir().unwrap();
+    let greeting = Arc::new(Mutex::new(()));
+    let behavior = ServerBehavior {
+        greeting_gate: Some(greeting.clone()),
+        ..ServerBehavior::default()
+    };
+    let server = ScriptedFtpServer::spawn(server_root.path(), behavior);
+    let mut app = open_listed_folder(&folder, PHOTOS.len());
+    keychain::store_password(ACCOUNT, PASSWORD).unwrap();
+    let at_send = contents_by_name(folder.path());
+    let held_greeting = greeting.lock().unwrap();
+    let options = SendOptions {
+        voice_memos: true,
+        ..SendOptions::default()
+    };
+    send_every_file(&mut app, server.address, options, true);
+    let file_count = at_send.len();
+    app.wait_until("every file is queued", move |state| {
+        state.uploads.jobs().len() == file_count && !state.uploads.preparations.is_preparing()
+    });
+
+    app.command_key('a');
+    rename_the_selection(&mut app, "{seqn}");
+    app.wait_for_the_file_operation();
+    drop(held_greeting);
+    app.wait_until("every job ends", |state| {
+        state.uploads.unfinished_count() == 0
+    });
+
+    assert_ne!(contents_by_name(folder.path()), at_send);
+    assert_eq!(
+        contents_by_name(&server_root.path().join("incoming")),
+        at_send
+    );
 }

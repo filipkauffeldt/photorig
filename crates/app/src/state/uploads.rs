@@ -142,7 +142,7 @@ pub(crate) struct Uploads {
     temporary_files: HashMap<JobId, PathBuf>,
     handed_to_the_queue: HashSet<JobId>,
     held_in_the_queue: HashSet<JobId>,
-    without_a_file: HashSet<JobId>,
+    without_a_file: HashMap<JobId, &'static str>,
     saved_destinations: SavedDestinations,
     pending_copies: HashMap<JobId, PendingCopy>,
     pub(crate) marks: UploadMarks,
@@ -167,7 +167,7 @@ impl Uploads {
             temporary_files: HashMap::new(),
             handed_to_the_queue: HashSet::new(),
             held_in_the_queue: HashSet::new(),
-            without_a_file: HashSet::new(),
+            without_a_file: HashMap::new(),
             saved_destinations: SavedDestinations::default(),
             pending_copies: HashMap::new(),
             marks: UploadMarks::default(),
@@ -470,9 +470,7 @@ impl Uploads {
         if history_grew || saved_phase_of(phase) != saved_phase_of(phase_before) {
             self.saved_queue.note_a_change();
         }
-        if self.has_lost_its_file(job) {
-            self.end_an_upload_without_its_file(job);
-        }
+        self.end_an_upload_without_its_file(job);
         true
     }
 }
