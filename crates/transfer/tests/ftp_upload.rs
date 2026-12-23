@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use photorig_transfer::{
-    Credential, IfExists, JobId, Protocol, QueueOptions, ResolvedDestination, UploadEvent,
-    UploadJob, UploadQueue,
+    Credential, IfExists, JobId, Protocol, QueueOptions, ResolvedDestination, SourceNow,
+    UploadEvent, UploadJob, UploadQueue,
 };
 
 #[derive(Clone, Default)]
@@ -2453,4 +2453,82 @@ fn a_file_name_with_a_newline_is_refused_without_retrying() {
         )),
         0
     );
+}
+
+#[test]
+fn a_held_job_starts_once_released_and_reads_its_file_where_it_was_moved_to() {
+    let temp = tempfile::tempdir().unwrap();
+    let server_root = temp.path().join("remote");
+    std::fs::create_dir(&server_root).unwrap();
+    let (address, _) = ScriptedFtpServer::spawn(&server_root, ServerBehavior::default());
+    let old_name = write_generated_file(temp.path(), "2.jpg", 5_000);
+    let new_name = temp.path().join("1.jpg");
+    let (events, event_receiver) = std::sync::mpsc::channel();
+    let queue = UploadQueue::start_with(events, quick_options());
+    let job = queue.reserve_job_id();
+
+    queue.hold_source(job);
+    queue.enqueue_with_id(
+        job,
+        upload_job(&old_name, ftp_destination(address, "/incoming")),
+    );
+    std::fs::rename(&old_name, &new_name).unwrap();
+    write_generated_file_from_seed(temp.path(), "2.jpg", 5_000, 7);
+    queue.release_source(job, SourceNow::At(new_name.clone()));
+
+    let collected = collect_events_until_settled(&event_receiver, 1);
+    queue.shutdown();
+    assert_succeeded(&collected, job);
+    assert_eq!(
+        std::fs::read(server_root.join("incoming/2.jpg")).unwrap(),
+        std::fs::read(&new_name).unwrap()
+    );
+}
+
+// Windows refuses to rename a file another handle holds open, unless that handle shares it.
+#[test]
+fn a_file_renamed_while_it_is_being_sent_arrives_whole() {
+    let temp = tempfile::tempdir().unwrap();
+    let server_root = temp.path().join("remote");
+    std::fs::create_dir(&server_root).unwrap();
+    let behavior = ServerBehavior {
+        hold_at: Some(HoldAt::Data),
+        ..ServerBehavior::default()
+    };
+    let (address, server) = ScriptedFtpServer::spawn(&server_root, behavior);
+    let size = LARGER_THAN_SOCKET_BUFFERS as usize;
+    let old_name = write_generated_file(temp.path(), "a.jpg", size);
+    let contents = std::fs::read(&old_name).unwrap();
+    let new_name = temp.path().join("z.jpg");
+    let (events, event_receiver) = std::sync::mpsc::channel();
+    let queue = UploadQueue::start_with(events, quick_options());
+    let job = queue.enqueue(upload_job(&old_name, ftp_destination(address, "/incoming")));
+    server.wait_until_holding();
+
+    queue.hold_source(job);
+    std::fs::rename(&old_name, &new_name).unwrap();
+    queue.release_source(job, SourceNow::At(new_name));
+    server.release();
+
+    let collected = collect_events_until_settled(&event_receiver, 1);
+    queue.shutdown();
+    assert_succeeded(&collected, job);
+    assert_eq!(
+        std::fs::read(server_root.join("incoming/a.jpg")).unwrap(),
+        contents
+    );
+}
+
+#[test]
+fn a_job_whose_file_was_deleted_fails_saying_so() {
+    let temp = tempfile::tempdir().unwrap();
+    let (queue, job, events) = waiting_job(temp.path());
+
+    queue.hold_source(job);
+    queue.release_source(job, SourceNow::Deleted);
+    queue.retry(job);
+
+    let collected = collect_events_until_settled(&events, 1);
+    queue.shutdown();
+    assert_failed_with(&collected, job, "was deleted");
 }

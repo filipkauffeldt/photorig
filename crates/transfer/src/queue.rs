@@ -18,6 +18,7 @@ use crate::placement::{Placement, choose_placement, placement_named};
 use crate::server_wait::{
     CANCEL_POLL_INTERVAL, DestinationWatch, NamedHosts, ServerWait, Timeouts,
 };
+use crate::source_hold::{SourceNow, Sources};
 use crate::transport::{Transport, connect_transport};
 use crate::{Result, TransferError};
 
@@ -67,6 +68,7 @@ pub struct UploadQueue {
     next_job_id: Arc<AtomicU64>,
     dispatcher_thread: Arc<Mutex<Option<JoinHandle<()>>>>,
     named_hosts: NamedHosts,
+    sources: Sources,
 }
 
 enum Command {
@@ -131,6 +133,8 @@ impl UploadQueue {
         let events_for_dispatcher = events.clone();
         let named_hosts = NamedHosts::default();
         let hosts_for_dispatcher = named_hosts.clone();
+        let sources = Sources::default();
+        let sources_for_dispatcher = sources.clone();
         let dispatcher_thread = std::thread::Builder::new()
             .name("upload-queue".into())
             .spawn(move || {
@@ -141,6 +145,7 @@ impl UploadQueue {
                     events_for_dispatcher,
                     uploading,
                     hosts_for_dispatcher,
+                    sources_for_dispatcher,
                 )
             })
             .expect("the upload queue can spawn its dispatcher thread");
@@ -149,6 +154,7 @@ impl UploadQueue {
             next_job_id: Arc::new(AtomicU64::new(0)),
             dispatcher_thread: Arc::new(Mutex::new(Some(dispatcher_thread))),
             named_hosts,
+            sources,
         }
     }
 
@@ -165,6 +171,8 @@ impl UploadQueue {
     /// A job still running under this id is followed by this one. If it is only waiting, it ends
     /// at once without an event.
     pub fn enqueue_with_id(&self, job_id: JobId, job: UploadJob) {
+        self.sources
+            .follow_the_job_handed_in(job_id, &job.local_path);
         let _ = self.commands.send(Command::Enqueue(job_id, job));
     }
 
@@ -187,6 +195,16 @@ impl UploadQueue {
         let named = (destination_name.to_owned(), host.to_owned());
         let mut named_hosts = (self.named_hosts.lock()).unwrap_or_else(PoisonError::into_inner);
         named_hosts.insert(job_id, named);
+    }
+
+    /// Once this returns, job `job_id` does not open its file until `release_source`, so the file
+    /// can be moved; what it has open already it sends on. Never waits for the job.
+    pub fn hold_source(&self, job_id: JobId) {
+        self.sources.hold(job_id);
+    }
+
+    pub fn release_source(&self, job_id: JobId, now: SourceNow) {
+        self.sources.release(job_id, now);
     }
 
     pub fn shutdown(self) {
@@ -231,6 +249,7 @@ struct Dispatcher {
     events: Sender<UploadEvent>,
     completions: Sender<Completion>,
     named_hosts: NamedHosts,
+    sources: Sources,
 }
 
 #[derive(Clone, Default)]
@@ -241,6 +260,7 @@ struct JobSignals {
     // Held while a worker reports its end, so that a successor's events only come after.
     ending: Arc<Mutex<()>>,
     destination: DestinationWatch,
+    sources: Sources,
 }
 
 struct RunningJob {
@@ -295,6 +315,7 @@ fn dispatch_commands(
     events: Sender<UploadEvent>,
     uploading: Uploading,
     named_hosts: NamedHosts,
+    sources: Sources,
 ) {
     let mut dispatcher = Dispatcher {
         uploading,
@@ -307,6 +328,7 @@ fn dispatch_commands(
         events,
         completions: completion_sender,
         named_hosts,
+        sources,
     };
     loop {
         let received = commands.recv_timeout(COMPLETION_POLL_INTERVAL);
@@ -475,7 +497,7 @@ impl Dispatcher {
         let remote_name_is_free = !self
             .running_remote_targets
             .contains(&entry.remote_target_key);
-        under_parallel_limit && remote_name_is_free
+        under_parallel_limit && remote_name_is_free && !self.sources.is_held(job_id)
     }
 
     fn spawn_worker(&mut self, job_id: JobId) {
@@ -494,6 +516,7 @@ impl Dispatcher {
                 job_id: Some(job_id),
                 job_host: job.destination.host.clone(),
             },
+            sources: self.sources.clone(),
             ..JobSignals::default()
         };
         let running = RunningJob {
@@ -656,6 +679,8 @@ fn upload_with_retries(
         last_report: None,
     };
     let attempt_input = AttemptInput {
+        job_id,
+        sources: &signals.sources,
         job,
         wanted_file_name: &wanted_file_name,
         cancel_flag: &signals.cancel,
@@ -730,6 +755,8 @@ fn upload_with_retries(
 }
 
 struct AttemptInput<'a> {
+    job_id: JobId,
+    sources: &'a Sources,
     job: &'a UploadJob,
     wanted_file_name: &'a str,
     cancel_flag: &'a Arc<AtomicBool>,
@@ -751,6 +778,19 @@ impl AttemptInput<'_> {
             self.cancel_flag.clone(),
         )
         .watching(self.destination.clone())
+    }
+
+    fn open_source(&self, unsettled: &Unsettled) -> Result<(PathBuf, (File, Metadata))> {
+        let interrupted = || {
+            let makes_way = self.superseded.load(Ordering::Relaxed);
+            self.cancel_flag.load(Ordering::Relaxed) || makes_way && !unsettled.holds_an_old_file()
+        };
+        self.sources.open_where_it_is_now(
+            self.job_id,
+            &self.job.local_path,
+            interrupted,
+            open_source,
+        )
     }
 }
 
@@ -836,7 +876,7 @@ fn attempt_upload(
     // A file that cannot be read fails at once, not when the server gets round to answering. An old
     // file renamed aside on the server still has to be settled first.
     if !unsettled.holds_an_old_file() {
-        open_source(&input.job.local_path)?;
+        input.open_source(unsettled)?;
     }
     let mut server_wait = input.server_wait();
     if !unsettled.holds_an_old_file() {
@@ -850,7 +890,7 @@ fn attempt_upload(
     )?;
     transport.ensure_remote_directory(&destination.remote_directory)?;
     settle_old_file_moved_aside(transport.as_mut(), unsettled)?;
-    let mut source = read_source(&input.job.local_path)?;
+    let mut source = read_source(input.open_source(unsettled)?)?;
     if drops.start_over_if_the_contents_changed(&source.fingerprint) {
         unsettled.forget_unanswered_rename();
     }
@@ -887,7 +927,7 @@ fn attempt_upload(
         trace,
         drops,
     )?;
-    if source.has_changed_since_it_was_opened(&input.job.local_path)? {
+    if source.has_changed_since_it_was_opened()? {
         return Ok(Attempted::SourceChanged);
     }
     drop(source);
@@ -929,6 +969,7 @@ fn send_into_part_file(
 // Opened afresh for every attempt, so that nothing holds the file while the queue waits, and what
 // goes out is what the file holds then.
 struct Source {
+    local_path: PathBuf,
     content: File,
     total_bytes: u64,
     modified: Option<SystemTime>,
@@ -937,11 +978,11 @@ struct Source {
 
 impl Source {
     // A file replaced by a rename leaves the open one as it was, complete.
-    fn has_changed_since_it_was_opened(&self, local_path: &Path) -> Result<bool> {
+    fn has_changed_since_it_was_opened(&self) -> Result<bool> {
         let now = self
             .content
             .metadata()
-            .map_err(|failure| unreadable(local_path, failure))?;
+            .map_err(|failure| unreadable(&self.local_path, failure))?;
         Ok(now.len() != self.total_bytes || now.modified().ok() != self.modified)
     }
 }
@@ -954,11 +995,11 @@ fn open_source(local_path: &Path) -> Result<(File, Metadata)> {
     Ok((content, metadata))
 }
 
-fn read_source(local_path: &Path) -> Result<Source> {
-    let (content, metadata) = open_source(local_path)?;
+fn read_source((local_path, (content, metadata)): (PathBuf, (File, Metadata))) -> Result<Source> {
     let fingerprint = SourceFingerprint::of_content(&content)
-        .map_err(|failure| unreadable(local_path, failure))?;
+        .map_err(|failure| unreadable(&local_path, failure))?;
     Ok(Source {
+        local_path,
         content,
         total_bytes: metadata.len(),
         modified: metadata.modified().ok(),
