@@ -286,7 +286,14 @@ fn claim_name_for_shot<'a>(
             let claim_key = stem_key(&roots[DESTINATION], &name.folder, stem);
             let is_own_place = shot.pending.check.recorded_stem == Some(claim_key);
             let targets = targets_of(shot, &prepared.outputs);
-            let state = inspect_stem(&targets, &name.folder, stem, is_own_place)?;
+            let own_sidecar = shot.pending.shot.own_sidecar_extension();
+            let state = inspect_stem(
+                &targets,
+                &name.folder,
+                stem,
+                is_own_place,
+                own_sidecar.as_deref(),
+            )?;
             if is_own_place || state == StemState::HoldsSameContent {
                 keep_existing_generated_sidecars(&mut prepared.outputs);
             }
@@ -408,7 +415,11 @@ fn prepare_outputs<'a>(
         });
     }
     record.file_size = outputs[0].output.bytes.len() as u64;
-    outputs.extend(sidecar_to_write(card_sidecar, written_sidecar));
+    let mut sidecar = sidecar_to_write(card_sidecar, written_sidecar);
+    if let Some(planned) = &mut sidecar {
+        planned.output.extension = (shot.pending.shot).sidecar_extension(&planned.output.extension);
+    }
+    outputs.extend(sidecar);
     Ok(PreparedOutputs {
         record,
         outputs,

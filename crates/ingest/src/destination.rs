@@ -9,7 +9,6 @@ use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::SystemTime;
 
-use photorig_core::PICTURE_EXTENSIONS;
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 use xxhash_rust::xxh3::Xxh3Default;
 
@@ -71,12 +70,14 @@ pub(crate) fn inspect_stem(
     folder: &Path,
     stem: &str,
     related_files_are_own: bool,
+    own_sidecar_extension: Option<&str>,
 ) -> Result<StemState, IngestError> {
     let mut found_same_content = false;
     let mut found_related_file = false;
     for target in targets {
         let directory = target.root.join(folder);
-        found_related_file |= !related_files_are_own && has_related_file(&directory, stem)?;
+        found_related_file |=
+            !related_files_are_own && has_related_file(&directory, stem, own_sidecar_extension)?;
         for output in target.outputs.iter().filter(|output| !output.is_generated) {
             match inspect_path(
                 &file_path(&directory, stem, &output.extension),
@@ -96,15 +97,15 @@ pub(crate) fn inspect_stem(
     Ok(state)
 }
 
-// Occupied where a raw, a TIFF, PNG or Photoshop file, or a file that goes with a photo, already
-// has the stem.
+// Occupied where a raw or a file that goes with a photo already has the stem.
 pub(crate) fn inspect_related_files(
     roots: &[PathBuf],
     folder: &Path,
     stem: &str,
+    own_sidecar_extension: Option<&str>,
 ) -> Result<StemState, IngestError> {
     for root in roots {
-        if has_related_file(&root.join(folder), stem)? {
+        if has_related_file(&root.join(folder), stem, own_sidecar_extension)? {
             return Ok(StemState::Occupied);
         }
     }
@@ -229,7 +230,6 @@ pub(crate) fn stem_is_taken_among(
         RAW_EXTENSIONS
             .iter()
             .chain(COMPANION_EXTENSIONS)
-            .chain(&PICTURE_EXTENSIONS)
             .any(|related_extension| is_present(related_extension))
     };
     is_present(extension) || (is_photo && has_related_file())
@@ -369,9 +369,13 @@ fn on_each_in_parallel<T: Sync, R: Default + std::ops::AddAssign<R> + Send>(
     })
 }
 
-fn has_related_file(directory: &Path, stem: &str) -> Result<bool, IngestError> {
+fn has_related_file(
+    directory: &Path,
+    stem: &str,
+    own_sidecar_extension: Option<&str>,
+) -> Result<bool, IngestError> {
     let related = RAW_EXTENSIONS.iter().chain(COMPANION_EXTENSIONS);
-    for extension in related.chain(&PICTURE_EXTENSIONS) {
+    for extension in related.copied().chain(own_sidecar_extension) {
         for spelling in [extension.to_string(), extension.to_ascii_uppercase()] {
             if exists(&file_path(directory, stem, &spelling))? {
                 return Ok(true);
@@ -664,7 +668,7 @@ mod tests {
             root,
             outputs: vec![output],
         }];
-        inspect_stem(&targets, folder, "shot", false)
+        inspect_stem(&targets, folder, "shot", false, None)
     }
 
     fn publish(

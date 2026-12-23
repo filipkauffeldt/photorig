@@ -165,7 +165,8 @@ fn publish_under_a_free_name(
         let mut state = inspect_file_name(&roots, &name.folder, stem, &extension, content)?;
         let is_own_place = pending.check.recorded_stem == Some(key_for(stem));
         if is_photo && !is_own_place && state == StemState::Vacant {
-            state = inspect_related_files(&roots, &name.folder, stem)?;
+            let own_sidecar = pending.shot.own_sidecar_extension();
+            state = inspect_related_files(&roots, &name.folder, stem, own_sidecar.as_deref())?;
         }
         Ok((state, state == StemState::HoldsSameContent))
     })?;

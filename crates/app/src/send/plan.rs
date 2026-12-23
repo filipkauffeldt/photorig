@@ -176,8 +176,8 @@ fn planned_sidecar(request: &SendRequest, described: &Path) -> Option<PlannedFil
     }
 }
 
-// A video's own `name.mov.xmp` keeps that name, or it would land on the sidecar of the picture of
-// its name.
+// An own sidecar such as `name.mov.xmp` keeps that name, or it would land on the sidecar of
+// another file of its name.
 fn remote_sidecar_name(request: &SendRequest, source: &Path) -> String {
     let is_own = sidecar_path_for(source).file_stem() == source.file_name();
     let extension = match is_own {

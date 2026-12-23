@@ -892,8 +892,34 @@ fn a_photoshop_file_lands_as_a_photo_filed_by_its_capture_time() {
     assert_eq!(records.len(), 1);
     assert!(records[0].path.ends_with("destination/2026-12-01/EDIT.PSB"));
     assert_eq!(records[0].capture_time, Some(recording_time()));
-    let sidecar = root.path().join("destination/2026-12-01/EDIT.xmp");
+    let sidecar = root.path().join("destination/2026-12-01/EDIT.PSB.xmp");
     assert_eq!(fs::read(sidecar).unwrap(), b"+template");
+}
+
+#[test]
+fn a_photoshop_file_does_not_land_beside_a_sidecar_left_under_its_name() {
+    let root = TempDir::new().unwrap();
+    let card = root.path().join("card");
+    write_file(&card.join("DCIM/100ND5/EDIT.PSB"), b"small");
+    write_file(&card.join("DCIM/100ND5/LARGE.PSB"), b"large");
+    fs::File::options()
+        .write(true)
+        .open(card.join("DCIM/100ND5/LARGE.PSB"))
+        .unwrap()
+        .set_len(300 << 20)
+        .unwrap();
+    let destination = root.path().join("destination");
+    write_file(&destination.join("EDIT.PSB.xmp"), b"another caption");
+    write_file(&destination.join("LARGE.PSB.xmp"), b"another caption");
+
+    let run = ingest(
+        plan_writing_a_sidecar_naming_its_file(root.path()),
+        vec![open(&card)],
+    );
+
+    assert_eq!(run.totals(), (2, 0, 0));
+    assert!(destination.join("EDIT_1.PSB.xmp").is_file());
+    assert!(destination.join("LARGE_1.PSB.xmp").is_file());
 }
 
 // Larger than a picture that is read whole, so it is copied in chunks.
@@ -913,7 +939,7 @@ fn a_large_photoshop_file_lands_with_its_sidecar_and_voice_memo() {
     write_file(&card.join("DCIM/100ND5/EDIT.xmp"), b"<xmp/>");
     write_file(&card.join("DCIM/100ND5/EDIT.WAV"), b"memo");
     let folder = root.path().join("destination/2026-12-01");
-    write_file(&folder.join("EDIT.tif"), b"another photo");
+    write_file(&folder.join("EDIT.NEF"), b"another photo");
 
     let run = ingest(plan_filing_by_date(root.path()), vec![open(&card)]);
 
@@ -935,7 +961,7 @@ fn a_large_photoshop_file_lands_with_its_sidecar_and_voice_memo() {
     );
     assert_eq!(fs::read(folder.join("EDIT_1.WAV")).unwrap(), b"memo");
     assert_eq!(
-        fs::read(folder.join("EDIT_1.xmp")).unwrap(),
+        fs::read(folder.join("EDIT_1.PSB.xmp")).unwrap(),
         b"<xmp/>+template"
     );
     let again = ingest(plan_filing_by_date(root.path()), vec![open(&card)]);

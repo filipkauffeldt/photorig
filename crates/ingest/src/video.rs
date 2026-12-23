@@ -53,7 +53,6 @@ fn describe_video(card: &Card, pending: &PendingShot, directory: &Path, stem: &s
     record
 }
 
-// Always `name.ext.xmp`: a raw or JPEG of the same name may land later and owns `name.xmp`.
 fn write_video_sidecar(
     context: &CopyContext,
     pending: &PendingShot,
@@ -79,7 +78,7 @@ fn write_video_sidecar(
     };
     let sidecar = sidecar_output(xmp);
     let sidecar = OutputFile {
-        extension: format!("{}.{}", pending.shot.primary.extension(), sidecar.extension),
+        extension: pending.shot.sidecar_extension(&sidecar.extension),
         yields_to_existing: copy.keeps_existing_sidecar,
         ..sidecar
     };

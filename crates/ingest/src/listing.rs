@@ -107,6 +107,28 @@ impl Shot {
         self.primary.kind == FileKind::Raw && file.kind == FileKind::Heif
     }
 
+    // A raw or JPEG of the same name owns `name.xmp`, so these name theirs after the whole file.
+    pub(crate) fn sidecar_extension(&self, sidecar: &str) -> String {
+        match self.primary.kind {
+            FileKind::OtherPhoto | FileKind::Video => {
+                format!("{}.{sidecar}", self.primary.extension())
+            }
+            _ => sidecar.to_owned(),
+        }
+    }
+
+    pub(crate) fn extension_in_destination(&self, file: &SourceFile) -> String {
+        match file.kind {
+            FileKind::CardSidecar => self.sidecar_extension(&file.extension()),
+            _ => file.extension(),
+        }
+    }
+
+    // A sidecar already there before its picture is another file's.
+    pub(crate) fn own_sidecar_extension(&self) -> Option<String> {
+        (self.primary.kind == FileKind::OtherPhoto).then(|| self.sidecar_extension("xmp"))
+    }
+
     pub(crate) fn total_bytes(&self) -> u64 {
         self.files().map(|file| file.size).sum()
     }

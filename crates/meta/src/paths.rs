@@ -32,38 +32,23 @@ pub fn is_xmp_path(path: &Path) -> bool {
 const SIDECAR_EXTENSION: &str = "xmp";
 const UPPERCASE_SIDECAR_EXTENSION: &str = "XMP";
 
-// The order in which files of one name get `name.xmp`. Those of one rank share it, and a later
-// one uses `name.ext.xmp` beside an earlier one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum SidecarRank {
-    CameraStill,
-    Tiff,
-    Psd,
-    Psb,
-    Png,
-    Heif,
-    Video,
-}
-
-fn sidecar_rank(path: &Path) -> SidecarRank {
-    match extension_of(path).as_str() {
-        "tif" | "tiff" => SidecarRank::Tiff,
-        "psd" => SidecarRank::Psd,
-        "psb" => SidecarRank::Psb,
-        "png" => SidecarRank::Png,
-        _ if is_video_path(path) => SidecarRank::Video,
-        _ if is_heif_path(path) => SidecarRank::Heif,
-        _ => SidecarRank::CameraStill,
-    }
-}
-
+// Files of one name would share `name.xmp`. A raw or JPEG keeps it before a HEIF, and any of the
+// three before a video; the other then uses `name.ext.xmp`. A TIFF, PNG or Photoshop file always
+// writes the longer name, and reads `name.xmp` only while no other file of its name could own it.
 pub fn sidecar_path_for(path: &Path) -> PathBuf {
     match existing_sidecar_of(path) {
         Some(sidecar) => sidecar,
-        None if may_yield_the_shared_sidecar(path) && is_kept_by_another_picture(path) => {
-            own_sidecar_path(path)
-        }
+        None if is_picture_path(path) => own_sidecar_path(path),
+        None if may_yield_the_shared_sidecar(path) => sidecar_path_to_give_back(path),
         None => path.with_extension(SIDECAR_EXTENSION),
+    }
+}
+
+/// Where a `name.xmp` that was this video's or picture's goes back to.
+pub fn sidecar_path_to_give_back(path: &Path) -> PathBuf {
+    match is_kept_by_another_file(path) {
+        true => own_sidecar_path(path),
+        false => path.with_extension(SIDECAR_EXTENSION),
     }
 }
 
@@ -75,16 +60,16 @@ pub fn existing_sidecar_of(path: &Path) -> Option<PathBuf> {
         return shared();
     }
     file_in_either_case(own_sidecar_path(path))
-        .or_else(|| shared().filter(|_| !is_kept_by_another_picture(path)))
+        .or_else(|| shared().filter(|_| !is_kept_by_another_file(path)))
 }
 
 /// Whether a file of this kind can have `name.ext.xmp` as its sidecar.
 pub fn may_yield_the_shared_sidecar(path: &Path) -> bool {
-    sidecar_rank(path) > SidecarRank::CameraStill
+    is_video_path(path) || is_heif_path(path) || is_picture_path(path)
 }
 
 // A folder that cannot be listed counts as holding one: `name.ext.xmp` overwrites nobody's file.
-fn is_kept_by_another_picture(file: &Path) -> bool {
+fn is_kept_by_another_file(file: &Path) -> bool {
     let Some(stem) = file.file_stem() else {
         return false;
     };
@@ -93,20 +78,30 @@ fn is_kept_by_another_picture(file: &Path) -> bool {
         .filter(|folder| !folder.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     let stem = stem.to_string_lossy().to_lowercase();
-    let is_among = |pictures: &StillPictures| {
-        let Some(pictures) = pictures else {
+    let is_among = |files: &FilesByStem| {
+        let Some(files) = files else {
             return true;
         };
-        (pictures.get(&stem)).is_some_and(|&earliest| earliest < sidecar_rank(file))
+        let mut of_the_name = files.get(&stem).into_iter().flatten();
+        of_the_name.any(|other| keeps_the_shared_sidecar_from(other, file))
     };
     LISTED_BY_THIS_SCAN.with_borrow_mut(|listed| match listed {
         Some(listed) => is_among(
             listed
                 .entry(folder.to_owned())
-                .or_insert_with(|| still_pictures_in(folder)),
+                .or_insert_with(|| files_by_stem_in(folder)),
         ),
-        None => is_among(&still_pictures_in(folder)),
+        None => is_among(&files_by_stem_in(folder)),
     })
+}
+
+fn keeps_the_shared_sidecar_from(other: &Path, file: &Path) -> bool {
+    let is_raw_or_jpeg = is_raw_path(other) || is_jpeg_path(other);
+    match () {
+        () if is_picture_path(file) => extension_of(other) != extension_of(file),
+        () if is_video_path(file) => is_raw_or_jpeg || is_heif_path(other),
+        () => is_raw_or_jpeg,
+    }
 }
 
 fn own_sidecar_path(path: &Path) -> PathBuf {
@@ -126,16 +121,17 @@ fn file_in_either_case(sidecar: PathBuf) -> Option<PathBuf> {
     }
 }
 
-// The earliest rank among the still pictures of each stem. None for a folder that cannot be listed.
-type StillPictures = Option<HashMap<String, SidecarRank>>;
+// The files of each lowercase stem that `name.xmp` could belong to. None for a folder that cannot
+// be listed.
+type FilesByStem = Option<HashMap<String, Vec<PathBuf>>>;
 
 thread_local! {
-    static LISTED_BY_THIS_SCAN: RefCell<Option<HashMap<PathBuf, StillPictures>>> =
+    static LISTED_BY_THIS_SCAN: RefCell<Option<HashMap<PathBuf, FilesByStem>>> =
         const { RefCell::new(None) };
 }
 
 /// For reading through many files: the sidecar questions `scan` asks on this thread list each
-/// folder once, not once per file, and so do not see pictures that arrive while it runs.
+/// folder once, not once per file, and so do not see files that arrive while it runs.
 pub fn listing_each_folder_once<T>(scan: impl FnOnce() -> T) -> T {
     let outer = LISTED_BY_THIS_SCAN.replace(Some(HashMap::new()));
     let result = scan();
@@ -143,27 +139,24 @@ pub fn listing_each_folder_once<T>(scan: impl FnOnce() -> T) -> T {
     result
 }
 
-fn still_pictures_in(folder: &Path) -> StillPictures {
+fn files_by_stem_in(folder: &Path) -> FilesByStem {
     let entries = std::fs::read_dir(folder).ok()?;
-    let mut pictures = HashMap::new();
+    let mut files: HashMap<String, Vec<PathBuf>> = HashMap::new();
     for entry in entries.flatten() {
         let name = PathBuf::from(entry.file_name());
-        if !is_still_picture_path(&name) {
+        if !can_have_a_shared_sidecar(&name) {
             continue;
         }
         if let Some(stem) = name.file_stem() {
-            let rank = sidecar_rank(&name);
-            pictures
-                .entry(stem.to_string_lossy().to_lowercase())
-                .and_modify(|earliest: &mut SidecarRank| *earliest = rank.min(*earliest))
-                .or_insert(rank);
+            let stem = stem.to_string_lossy().to_lowercase();
+            files.entry(stem).or_default().push(name);
         }
     }
-    Some(pictures)
+    Some(files)
 }
 
-fn is_still_picture_path(path: &Path) -> bool {
-    is_raw_path(path) || is_jpeg_path(path) || is_heif_path(path) || is_picture_path(path)
+fn can_have_a_shared_sidecar(path: &Path) -> bool {
+    is_raw_path(path) || is_jpeg_path(path) || may_yield_the_shared_sidecar(path)
 }
 
 fn spelled_as_on_disk(path: PathBuf) -> PathBuf {
@@ -243,7 +236,7 @@ mod tests {
             (&["a.NEF", "a.xmp"], "a.MOV.xmp"),
             (&["A.jpg"], "a.MOV.xmp"),
             (&["a.HEIC", "a.xmp"], "a.MOV.xmp"),
-            (&["a.tif"], "a.MOV.xmp"),
+            (&["a.tif", "a.psd"], "a.xmp"),
             (&["a.MOV.xmp", "a.xmp"], "a.MOV.xmp"),
             (&["a.MOV.XMP"], "a.MOV.XMP"),
         ];
@@ -275,8 +268,7 @@ mod tests {
             (&["a.heic", "a.MOV", "b.NEF"], "a.xmp"),
             (&["A.nef"], "a.HIF.xmp"),
             (&["a.jpg", "a.xmp"], "a.HIF.xmp"),
-            (&["a.tif"], "a.HIF.xmp"),
-            (&["a.psb"], "a.HIF.xmp"),
+            (&["a.tif", "a.psb"], "a.xmp"),
             (&["a.CR3", "a.xmp"], "a.HIF.xmp"),
             (&["a.NEF", "a.HIF.xmp"], "a.HIF.xmp"),
         ];
@@ -302,35 +294,59 @@ mod tests {
     }
 
     #[test]
-    fn a_tiff_png_or_photoshop_file_shares_name_xmp_with_no_other_photo_of_its_name() {
-        let cases: &[(&str, &[&str], &str)] = &[
-            ("a.tif", &[], "a.xmp"),
-            (
-                "a.tif",
-                &["a.psd", "a.png", "a.heic", "a.MOV", "b.NEF"],
-                "a.xmp",
-            ),
-            ("a.psb", &["a.NEF", "a.xmp"], "a.psb.xmp"),
-            ("a.psb", &["A.jpg"], "a.psb.xmp"),
-            ("a.psd", &["a.tif"], "a.psd.xmp"),
-            ("a.psd", &["a.psb", "a.png"], "a.xmp"),
-            ("a.psb", &["a.PSD"], "a.psb.xmp"),
-            ("a.png", &["a.psb"], "a.png.xmp"),
-            ("a.png", &["a.tiff"], "a.png.xmp"),
+    fn a_tiff_png_or_photoshop_file_has_name_xmp_only_where_it_was_there_for_it_alone() {
+        let cases: &[(&[&str], &str)] = &[
+            (&[], "a.psd.xmp"),
+            (&["b.NEF", "a.wav"], "a.psd.xmp"),
+            (&["a.xmp", "a.wav", "b.NEF"], "a.xmp"),
+            (&["a.XMP"], "a.XMP"),
+            (&["a.xmp", "A.jpg"], "a.psd.xmp"),
+            (&["a.xmp", "a.NEF"], "a.psd.xmp"),
+            (&["a.xmp", "a.HIF"], "a.psd.xmp"),
+            (&["a.xmp", "a.MOV"], "a.psd.xmp"),
+            (&["a.xmp", "a.tif"], "a.psd.xmp"),
+            (&["a.xmp", "a.psd.xmp"], "a.psd.xmp"),
         ];
 
-        for (name, beside, expected) in cases {
+        for (beside, expected) in cases {
             let folder = tempfile::tempdir().unwrap();
-            for other in *beside {
-                std::fs::write(folder.path().join(other), "").unwrap();
+            for name in *beside {
+                std::fs::write(folder.path().join(name), "").unwrap();
             }
+            let picture = folder.path().join("a.psd");
 
             assert_eq!(
-                sidecar_path_for(&folder.path().join(name)),
+                sidecar_path_for(&picture),
                 folder.path().join(expected),
-                "{name} beside {beside:?}"
+                "{beside:?}"
+            );
+            assert_eq!(
+                existing_sidecar_of(&picture),
+                Some(folder.path().join(expected)).filter(|sidecar| sidecar.is_file()),
+                "{beside:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_captioned_photoshop_file_keeps_its_caption_when_a_jpeg_of_its_name_appears() {
+        let folder = tempfile::tempdir().unwrap();
+        let picture = folder.path().join("poster.psd");
+        let jpeg = folder.path().join("poster.jpg");
+        std::fs::write(&picture, "").unwrap();
+        let mut captioned = crate::PhotoMetadata::default();
+        captioned.fields.description = Some("Opening night".to_owned());
+
+        crate::write_photo_metadata(&picture, &captioned).unwrap();
+        std::fs::write(&jpeg, [0xFF, 0xD8, 0xFF, 0xD9]).unwrap();
+
+        let of_the_picture = crate::read_photo_metadata(&picture).unwrap();
+        assert_eq!(
+            of_the_picture.fields.description,
+            captioned.fields.description
+        );
+        let of_the_jpeg = crate::read_photo_metadata(&jpeg).unwrap();
+        assert_eq!(of_the_jpeg.fields.description, None);
     }
 
     #[test]
@@ -370,7 +386,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         assert_eq!(
             metadata_target(&folder.path().join("c.tiff")),
-            MetadataTarget::Sidecar(folder.path().join("c.xmp"))
+            MetadataTarget::Sidecar(folder.path().join("c.tiff.xmp"))
         );
     }
 }
