@@ -19,7 +19,6 @@ use super::*;
 use crate::facts::tests::exif_tiff;
 use crate::send::{SendOptions, Transmit};
 use crate::state::{UploadMark, UploadPhase};
-use crate::upload::queue_file;
 use crate::upload::work::run_prepare_work;
 
 const PASSWORD: &str = "correct horse";
@@ -491,8 +490,7 @@ fn a_failed_upload_cannot_be_retried_once_its_photo_is_gone_or_replaced() {
     );
     app.runtime
         .update(|state, _| state.uploads.save_the_queue_and_wait());
-    let saved = queue_file::load(&app.config_file("upload-queue.toml")).unwrap();
-    assert!(saved.is_none_or(|queue| queue.jobs.is_empty()));
+    assert!(app.queued_uploads().is_empty());
 }
 
 #[test]
@@ -535,8 +533,9 @@ fn uploads_held_for_a_rename_that_panics_are_still_sent() {
 }
 
 fn saved_as_moving(app: &Harness) -> Vec<bool> {
-    let saved = queue_file::load(&app.config_file("upload-queue.toml")).unwrap();
-    (saved.unwrap().jobs.iter()).map(|job| job.moving).collect()
+    (app.queued_uploads().iter())
+        .map(|job| job.moving)
+        .collect()
 }
 
 #[test]
@@ -601,8 +600,7 @@ fn quitting_during_a_rename_waits_until_the_waiting_uploads_know_where_their_pho
     assert_eq!(app.runtime.take_shell_request(), Some(Shell::Close));
     app.runtime
         .update(|state, _| state.uploads.save_the_queue_and_wait());
-    let saved = queue_file::load(&app.config_file("upload-queue.toml")).unwrap();
-    let jobs = saved.unwrap().jobs;
+    let jobs = app.queued_uploads();
     assert_eq!(jobs.len(), PHOTOS.len());
     assert!(jobs.iter().all(|job| job.photo.exists()), "{jobs:?}");
 }

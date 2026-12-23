@@ -1,5 +1,6 @@
 use std::mem::discriminant;
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 
 use rune::Waker;
@@ -13,11 +14,21 @@ enum Work {
     RetryThenAnswer(Sender<()>),
 }
 
-#[derive(Default)]
+#[derive(Debug)]
+pub(crate) enum NotSaved {
+    UploadQueue(SaveError),
+    State(SaveError),
+}
+
+#[derive(Clone, Default)]
 pub(crate) struct StateWriter {
+    thread: Option<Arc<WriterThread>>,
+    failures: Arc<Mutex<Inbox<NotSaved>>>,
+}
+
+struct WriterThread {
     work: Option<Sender<Work>>,
     thread: Option<JoinHandle<()>>,
-    failures: Inbox<SaveError>,
 }
 
 impl StateWriter {
@@ -34,15 +45,18 @@ impl StateWriter {
         let thread = std::thread::Builder::new()
             .name("state-write".into())
             .spawn(move || save_what_arrives(received, save, &report))?;
-        Ok(Self {
+        let thread = WriterThread {
             work: Some(work),
             thread: Some(thread),
-            failures,
+        };
+        Ok(Self {
+            thread: Some(Arc::new(thread)),
+            failures: Arc::new(Mutex::new(failures)),
         })
     }
 
     pub(crate) fn saves(&self) -> bool {
-        self.work.is_some()
+        self.thread.is_some()
     }
 
     pub(crate) fn save(&self, change: Change) {
@@ -56,21 +70,25 @@ impl StateWriter {
     }
 
     pub(crate) fn wake_through(&self, waker: Waker) {
-        self.failures.wake_through(waker);
+        let failures = self.failures.lock();
+        failures
+            .unwrap_or_else(PoisonError::into_inner)
+            .wake_through(waker);
     }
 
-    pub(crate) fn take_failures(&self) -> Vec<SaveError> {
-        self.failures.take()
+    pub(crate) fn take_failures(&self) -> Vec<NotSaved> {
+        let failures = self.failures.lock();
+        failures.unwrap_or_else(PoisonError::into_inner).take()
     }
 
     fn send(&self, work: Work) {
-        if let Some(sender) = &self.work {
+        if let Some(sender) = self.thread.as_ref().and_then(|thread| thread.work.as_ref()) {
             sender.send(work).ok();
         }
     }
 }
 
-impl Drop for StateWriter {
+impl Drop for WriterThread {
     fn drop(&mut self) {
         self.work = None;
         if let Some(thread) = self.thread.take() {
@@ -82,7 +100,7 @@ impl Drop for StateWriter {
 fn save_what_arrives(
     received: Receiver<Work>,
     mut save: impl FnMut(&Change) -> Result<(), SaveError>,
-    report: &Post<SaveError>,
+    report: &Post<NotSaved>,
 ) {
     let mut unsaved = Unsaved::default();
     while let Ok(first) = received.recv() {
@@ -102,44 +120,55 @@ fn save_what_arrives(
 
 #[derive(Default)]
 struct Unsaved {
-    oldest_first: Vec<Change>,
-    has_reported_a_failure: bool,
+    next_first: Vec<Change>,
+    has_reported_the_queue: bool,
+    has_reported_the_rest: bool,
 }
 
 impl Unsaved {
     fn add(&mut self, change: Change) {
-        let older_of_its_kind = (self.oldest_first.iter())
+        let older_of_its_kind = (self.next_first.iter())
             .position(|unsaved| discriminant(unsaved) == discriminant(&change));
         let change = match older_of_its_kind {
-            Some(position) => change.on_top_of(self.oldest_first.remove(position)),
+            Some(position) => change.on_top_of(self.next_first.remove(position)),
             None => change,
         };
-        self.oldest_first.push(change);
+        self.next_first.push(change);
     }
 
     fn save_until_the_database_fails(
         &mut self,
         save: &mut impl FnMut(&Change) -> Result<(), SaveError>,
-        report: &Post<SaveError>,
+        report: &Post<NotSaved>,
     ) {
-        while let Some(change) = self.oldest_first.first() {
+        while let Some(change) = self.next_first.first() {
+            let is_the_queue = matches!(change, Change::UploadQueue(_));
             let saved = contain_a_panic(|| save(change)).unwrap_or(Err(SaveError::WriterStopped));
             let is_worth_retrying = matches!(saved, Err(SaveError::Database(_)));
-            self.note_the_outcome(saved, report);
+            self.note_the_outcome(saved, is_the_queue, report);
             if is_worth_retrying {
                 return;
             }
-            self.oldest_first.remove(0);
+            self.next_first.remove(0);
         }
     }
 
-    fn note_the_outcome(&mut self, saved: Result<(), SaveError>, report: &Post<SaveError>) {
-        let had_reported_a_failure = self.has_reported_a_failure;
-        self.has_reported_a_failure = saved.is_err();
+    fn note_the_outcome(
+        &mut self,
+        saved: Result<(), SaveError>,
+        is_the_queue: bool,
+        report: &Post<NotSaved>,
+    ) {
+        let (has_reported, not_saved): (_, fn(SaveError) -> NotSaved) = match is_the_queue {
+            true => (&mut self.has_reported_the_queue, NotSaved::UploadQueue),
+            false => (&mut self.has_reported_the_rest, NotSaved::State),
+        };
+        let had_reported_a_failure = *has_reported;
+        *has_reported = saved.is_err();
         if let Err(failure) = saved {
             eprintln!("saved state: {failure}");
             if !had_reported_a_failure {
-                report.send(failure);
+                report.send(not_saved(failure));
             }
         }
     }
@@ -156,6 +185,7 @@ mod tests {
     use super::*;
     use crate::saved_folder_view::SavedFolderView;
     use crate::saved_state::saved_in;
+    use crate::upload::marks_file::{KeptMark, MarkWrite, SendAttempt};
 
     fn database_failure() -> SaveError {
         SaveError::Database(StateError::Damaged {
@@ -225,6 +255,42 @@ mod tests {
         }
 
         assert_eq!(writer.take_failures().len(), 2);
+    }
+
+    #[test]
+    fn marks_that_failed_to_save_are_saved_with_the_ones_that_follow() {
+        let folder = tempfile::tempdir().unwrap();
+        let database = folder.path().join("state.sqlite");
+        let opened = photorig_state::open_or_start_over(&database).unwrap();
+        let (mut records, _) = Records::load(opened.database).unwrap();
+        let database_works = Arc::new(AtomicBool::new(false));
+        let works = database_works.clone();
+        let writer =
+            StateWriter::start_saving_with(move |change| match works.load(Ordering::Relaxed) {
+                true => records.save(change),
+                false => Err(database_failure()),
+            })
+            .unwrap();
+        let marked = |photo: &str| {
+            Change::UploadMarks(vec![MarkWrite::Add {
+                photo: photo.into(),
+                attempt: SendAttempt {
+                    outcome: KeptMark::Sent,
+                    details: None,
+                },
+            }])
+        };
+
+        writer.save(marked("/first"));
+        writer.wait_until_written();
+        database_works.store(true, Ordering::Relaxed);
+        writer.save(marked("/second"));
+        writer.wait_until_written();
+
+        let marks: Vec<PathBuf> = (saved_in(&database).upload_marks.into_iter())
+            .map(|(photo, _)| photo)
+            .collect();
+        assert_eq!(marks, ["/first", "/second"].map(PathBuf::from));
     }
 
     #[test]

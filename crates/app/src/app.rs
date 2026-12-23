@@ -70,7 +70,8 @@ fn initial_state(options: &Options, items: &Arc<[Item]>) -> State {
     let state_at_start = StateAtStart::open_for(&config);
     let (mut settings, old_settings, settings_problem) =
         load_settings_or_use_defaults(&mut config, state_at_start.is_still_to_import_settings());
-    let restored = state_at_start.import_and_load(&config, old_settings);
+    let mut restored = state_at_start.import_and_load(&config, old_settings);
+    let queued_uploads = std::mem::take(&mut restored.saved.upload_queue);
     if restored.has_taken_the_settings_state {
         settings.state_once_kept_here.clear();
     }
@@ -90,16 +91,15 @@ fn initial_state(options: &Options, items: &Arc<[Item]>) -> State {
     if is_headless_run {
         state.voice_memos.speaker = Speaker::Silent;
     }
-    state.restore_the_upload_marks();
     open_initial_folder(&mut state, options);
     for folder in &options.card_folders {
         state.add_card_folder(folder);
     }
-    for problem in [settings_problem, restored.problem].into_iter().flatten() {
+    for problem in settings_problem.into_iter().chain(restored.problems) {
         state.notices.show_failure(problem);
     }
     state.announce_the_crash_from_the_last_run();
-    state.restore_the_upload_queue();
+    state.restore_the_upload_queue(queued_uploads);
     state.begin_updates(update_source_for_this_run(
         options.update_source.as_ref(),
         is_headless_run || options.bench,

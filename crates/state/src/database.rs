@@ -11,7 +11,7 @@ const BUSY_TIMEOUT: Duration = Duration::from_secs(10);
 const SIDE_FILES: [&str; 2] = ["-wal", "-shm"];
 
 // `user_version` counts the steps applied: a change to the tables is a new step at the end.
-const SCHEMA_STEPS: [&str; 2] = [
+const SCHEMA_STEPS: [&str; 3] = [
     "
     CREATE TABLE imported_sources (source TEXT PRIMARY KEY);
     CREATE TABLE recent_folders (entry PRIMARY KEY, position INTEGER NOT NULL);
@@ -34,6 +34,23 @@ const SCHEMA_STEPS: [&str; 2] = [
     CREATE TABLE ingest_options (only INTEGER PRIMARY KEY CHECK (only = 0), options TEXT NOT NULL);
     CREATE TABLE active_template (only INTEGER PRIMARY KEY CHECK (only = 0), template NOT NULL);
     CREATE TABLE thumbnails_per_row (only INTEGER PRIMARY KEY CHECK (only = 0), per_row REAL NOT NULL);
+",
+    "
+    CREATE TABLE upload_queue (
+        run INTEGER NOT NULL,
+        listed_as INTEGER NOT NULL,
+        job INTEGER NOT NULL,
+        upload TEXT NOT NULL,
+        PRIMARY KEY (run, listed_as, job)
+    );
+    CREATE TABLE upload_marks (
+        send INTEGER PRIMARY KEY,
+        photo NOT NULL,
+        was_sent INTEGER NOT NULL,
+        finished_at INTEGER,
+        destination TEXT
+    );
+    CREATE INDEX upload_marks_of_photo ON upload_marks (photo);
 ",
 ];
 

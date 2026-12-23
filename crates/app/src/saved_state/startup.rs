@@ -20,16 +20,16 @@ pub(crate) struct RestoredState {
     pub(crate) saved: SavedState,
     pub(crate) writer: StateWriter,
     pub(crate) has_taken_the_settings_state: bool,
-    pub(crate) problem: Option<Problem>,
+    pub(crate) problems: Vec<Problem>,
 }
 
 impl RestoredState {
-    fn without_saving(problem: Option<Problem>) -> Self {
+    fn without_saving(problems: Vec<Problem>) -> Self {
         Self {
             saved: SavedState::default(),
             writer: StateWriter::default(),
             has_taken_the_settings_state: false,
-            problem,
+            problems,
         }
     }
 }
@@ -58,29 +58,40 @@ impl StateAtStart {
         old_settings: OldData<OldSettingsState>,
     ) -> RestoredState {
         let opened = match self {
-            Self::NotKept => return RestoredState::without_saving(None),
+            Self::NotKept => return RestoredState::without_saving(Vec::new()),
             Self::Unavailable(failure) => {
-                return RestoredState::without_saving(Some(state_not_saved(&failure)));
+                return RestoredState::without_saving(vec![state_not_saved(&failure)]);
             }
             Self::Opened(opened) => opened,
         };
-        let old = OldSources {
+        let mut old = OldSources {
             settings: old_settings,
             sidebar_layout: config.sidebar_layout.clone(),
             folder_views: config.folder_views.clone(),
+            upload_marks: config.upload_marks.clone(),
+            upload_queue: config.upload_queue.clone(),
+            ..OldSources::default()
         };
         let damaged = opened.damaged_one_kept_as.as_deref().map(state_was_damaged);
-        match restore(opened.database, old) {
-            Ok(restored) => RestoredState {
-                problem: damaged,
-                ..restored
-            },
-            Err(failure) => RestoredState::without_saving(Some(state_not_saved(&failure))),
+        let restored = restore(opened.database, &mut old);
+        let mut problems: Vec<Problem> = old.problems;
+        match restored {
+            Ok(restored) => {
+                problems.extend(damaged);
+                RestoredState {
+                    problems,
+                    ..restored
+                }
+            }
+            Err(failure) => {
+                problems.push(state_not_saved(&failure));
+                RestoredState::without_saving(problems)
+            }
         }
     }
 }
 
-fn restore(mut database: StateDatabase, old: OldSources) -> Result<RestoredState, SaveError> {
+fn restore(mut database: StateDatabase, old: &mut OldSources) -> Result<RestoredState, SaveError> {
     import(&mut database, old)?;
     let has_taken_the_settings_state = !is_still_to_import_settings(&database);
     let (records, saved) = Records::load(database)?;
@@ -89,12 +100,13 @@ fn restore(mut database: StateDatabase, old: OldSources) -> Result<RestoredState
         saved,
         writer,
         has_taken_the_settings_state,
-        problem: None,
+        problems: Vec::new(),
     })
 }
 
 fn state_not_saved(failure: &SaveError) -> Problem {
-    let outcome = "Changes to folders, views, panels and ingest choices will not be saved.";
+    let outcome = "Queued uploads are not restored, and changes to folders, views, panels, \
+        ingest choices and uploads will not be saved.";
     Problem::new(
         "State not saved",
         format!("{}. {outcome}", describe(failure)),

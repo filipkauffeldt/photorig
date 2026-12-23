@@ -97,7 +97,6 @@ mod unsaved_metadata;
 mod update_status;
 mod updates;
 mod upload_commands;
-mod upload_queue;
 pub(crate) mod uploads;
 mod uploads_ui;
 mod voice_memo;

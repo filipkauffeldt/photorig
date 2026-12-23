@@ -5,14 +5,6 @@ use photorig_meta::CodeReplacementSet;
 use photorig_transfer::UploadJob;
 
 use super::QueuedUpload;
-use crate::upload::queue_file::SentRecord;
-
-pub(super) fn sent_record(number: usize) -> SentRecord {
-    SentRecord {
-        destination: "agency".into(),
-        photo: PathBuf::from(format!("/photos/{number}.NEF")),
-    }
-}
 
 pub(super) fn no_codes() -> Arc<CodeReplacementSet> {
     Arc::new(CodeReplacementSet::empty(None))

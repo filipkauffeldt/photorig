@@ -313,6 +313,9 @@ impl Uploads {
             .filter_map(|upload| self.start_planned_file(upload))
             .collect();
         let new_rows: Vec<UploadJobView> = self.jobs.drain(first_new_row..).collect();
+        for view in &new_rows {
+            self.saved_queue.list_in_place_of(view.job, placeholder);
+        }
         self.jobs.splice(row..row, new_rows);
         self.jobs_revision += 1;
         refused

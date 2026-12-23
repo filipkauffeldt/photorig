@@ -20,7 +20,9 @@ pub(crate) use self::preparing::{CanceledPreparation, Preparations};
 use self::saved_destinations::SavedDestinations;
 use self::saved_queue::{SavedQueue, saved_phase_of};
 use self::send_history::SendHistory;
+use crate::saved_state::StateWriter;
 use crate::send::PlannedFile;
+use crate::upload::marks_file::SendAttempt;
 use crate::upload::work::{
     NoticeSink, PendingCopy, WorkNotice, relay_queue_events, save_copy_in_background,
 };
@@ -190,6 +192,15 @@ impl Uploads {
 
     pub(crate) fn sink(&self) -> NoticeSink {
         NoticeSink::new(self.incoming.clone(), self.waker.clone())
+    }
+
+    pub(crate) fn keep_saved_by(
+        &mut self,
+        writer: StateWriter,
+        marks_oldest_first: Vec<(PathBuf, SendAttempt)>,
+    ) {
+        self.marks.restore(marks_oldest_first, writer.clone());
+        self.saved_queue.keep_the_queue_in(writer);
     }
 
     pub(crate) fn connect_waker(&mut self, waker: Waker) {
@@ -466,7 +477,7 @@ impl Uploads {
         let phase = view.phase;
         let history_grew =
             (self.recipes.get_mut(&job)).is_some_and(|recipe| recipe.send_history.note(event));
-        // A server waited for reports again and again, and the queue file has nothing new to say.
+        // A server waited for reports again and again, and the saved queue has nothing new to say.
         if history_grew || saved_phase_of(phase) != saved_phase_of(phase_before) {
             self.saved_queue.note_a_change();
         }

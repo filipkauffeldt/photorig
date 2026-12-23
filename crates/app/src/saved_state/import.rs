@@ -1,21 +1,28 @@
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use photorig_state::{StateDatabase, Writing};
+use photorig_core::path::display_path;
+use photorig_state::{QueuedUploadKey, StateDatabase, Writing};
 use serde::Deserialize;
 
 use super::records::{Change, ListsAsLastSaved, SaveError, write};
 use crate::config_files;
+use crate::error::describe;
 use crate::folder_history::FolderHistory;
 use crate::folder_identity::{FolderSet, ViewedFolders};
 use crate::ingest::IngestOptions;
 use crate::panels::Panels;
+use crate::problem::Problem;
 use crate::recent_templates::RecentTemplates;
 use crate::saved_folder_view::SavedFolderView;
 use crate::sidebar_layout::SidebarLayout;
 use crate::state::DialogFolders;
 use crate::thumbnails_per_row::ThumbnailsPerRow;
+use crate::upload::marks_file::{self, KeptMark, MarkWrite, MarksFileError, SendAttempt};
+use crate::upload::queue_file::{self, QueueFile, QueueFileError, SentRecord};
 
 const FOLDER_VIEWS_FORMAT_VERSION: u32 = 1;
+const UNREADABLE_QUEUE: &str = "Upload queue could not be read";
 const RETIRED_SETTINGS_KEYS: [&str; 11] = [
     "recent_folders",
     "folders_by_recency",
@@ -41,14 +48,18 @@ enum Source {
     SidebarLayout,
     FolderViews,
     JobChoicesInSettings,
+    UploadMarks,
+    UploadQueue,
 }
 
 impl Source {
-    const ALL: [Source; 4] = [
+    const ALL: [Source; 6] = [
         Source::FoldersAndPanelsInSettings,
         Source::SidebarLayout,
         Source::FolderViews,
         Source::JobChoicesInSettings,
+        Source::UploadMarks,
+        Source::UploadQueue,
     ];
     const IN_SETTINGS: [Source; 2] = [
         Source::FoldersAndPanelsInSettings,
@@ -61,6 +72,8 @@ impl Source {
             Source::SidebarLayout => "sidebar.toml",
             Source::FolderViews => "folder-views.toml",
             Source::JobChoicesInSettings => "job choices in settings.toml",
+            Source::UploadMarks => "upload-marks.txt",
+            Source::UploadQueue => "upload-queue.toml",
         }
     }
 }
@@ -72,10 +85,23 @@ pub(crate) enum OldData<Found> {
     RetryNextStart,
 }
 
+#[derive(Default)]
 pub(super) struct OldSources {
     pub(crate) settings: OldData<OldSettingsState>,
     pub(crate) sidebar_layout: Option<PathBuf>,
     pub(crate) folder_views: Option<PathBuf>,
+    pub(crate) upload_marks: Option<PathBuf>,
+    pub(crate) upload_queue: Option<PathBuf>,
+    pub(super) marks_found: OldMarks,
+    pub(crate) problems: Vec<Problem>,
+}
+
+#[derive(Default, PartialEq)]
+pub(super) enum OldMarks {
+    #[default]
+    NoFile,
+    Read,
+    Unreadable,
 }
 
 #[derive(Debug, Default)]
@@ -246,7 +272,7 @@ pub(super) fn is_still_to_import_settings(database: &StateDatabase) -> bool {
         .any(|source| !matches!(database.is_imported(source.recorded_name()), Ok(true)))
 }
 
-pub(super) fn import(database: &mut StateDatabase, mut old: OldSources) -> Result<(), SaveError> {
+pub(super) fn import(database: &mut StateDatabase, old: &mut OldSources) -> Result<(), SaveError> {
     if is_everything_imported(database)? {
         return Ok(());
     }
@@ -254,7 +280,7 @@ pub(super) fn import(database: &mut StateDatabase, mut old: OldSources) -> Resul
     database.write(|writing| {
         for source in Source::ALL {
             if !writing.is_imported(source.recorded_name())? {
-                files_to_delete.extend(import_source(writing, source, &mut old)?);
+                files_to_delete.extend(import_source(writing, source, old)?);
             }
         }
         Ok::<_, SaveError>(())
@@ -297,7 +323,107 @@ fn read_old_source(source: Source, old: &mut OldSources) -> OldData<FoundInSourc
         }),
         Source::SidebarLayout => read_old_file(old.sidebar_layout.as_deref(), read_sidebar_layout),
         Source::FolderViews => read_old_file(old.folder_views.as_deref(), read_folder_views),
+        Source::UploadMarks => read_old_marks(old),
+        Source::UploadQueue => read_old_queue(old),
     }
+}
+
+fn read_old_marks(old: &mut OldSources) -> OldData<FoundInSource> {
+    let Some(path) = old.upload_marks.as_deref() else {
+        return OldData::Read(FoundInSource::nothing());
+    };
+    let failure = match marks_file::load(path) {
+        Ok(None) => return OldData::Read(FoundInSource::nothing()),
+        Ok(Some(oldest_first)) => {
+            old.marks_found = OldMarks::Read;
+            let writes = (oldest_first.into_iter())
+                .map(|(photo, attempt)| MarkWrite::Add { photo, attempt })
+                .collect();
+            return OldData::Read(FoundInSource {
+                changes: vec![Change::UploadMarks(writes)],
+                file_to_delete: Some(path.to_owned()),
+            });
+        }
+        Err(failure) => failure,
+    };
+    eprintln!("upload marks: {failure}");
+    let is_damaged = matches!(failure, MarksFileError::NotAMarksFile { .. });
+    if is_damaged && config_files::set_aside_as_bad(path).is_ok() {
+        return OldData::Read(FoundInSource::nothing());
+    }
+    old.marks_found = OldMarks::Unreadable;
+    OldData::RetryNextStart
+}
+
+fn read_old_queue(old: &mut OldSources) -> OldData<FoundInSource> {
+    if old.marks_found == OldMarks::Unreadable {
+        return OldData::RetryNextStart;
+    }
+    let Some(path) = old.upload_queue.as_deref() else {
+        return OldData::Read(FoundInSource::nothing());
+    };
+    match queue_file::load(path) {
+        Ok(None) => OldData::Read(FoundInSource::nothing()),
+        Ok(Some(file)) => OldData::Read(FoundInSource {
+            changes: changes_of_the_old_queue(file, &old.marks_found),
+            file_to_delete: Some(path.to_owned()),
+        }),
+        Err(failure) => set_aside_the_unreadable_queue(path, &failure, &mut old.problems),
+    }
+}
+
+fn set_aside_the_unreadable_queue(
+    path: &Path,
+    failure: &QueueFileError,
+    problems: &mut Vec<Problem>,
+) -> OldData<FoundInSource> {
+    let (found, detail) = match config_files::set_aside_as_bad(path) {
+        Ok(kept) => (
+            OldData::Read(FoundInSource::nothing()),
+            format!(
+                "{}. The file was kept as {}.",
+                describe(failure),
+                display_path(&kept)
+            ),
+        ),
+        Err(_) => (OldData::RetryNextStart, describe(failure)),
+    };
+    problems.push(Problem::new(UNREADABLE_QUEUE, detail));
+    found
+}
+
+fn changes_of_the_old_queue(file: QueueFile, marks_found: &OldMarks) -> Vec<Change> {
+    let unmarked_sends = match marks_found {
+        OldMarks::NoFile => marks_for_the_sent_photos(&file.sent),
+        OldMarks::Read | OldMarks::Unreadable => Vec::new(),
+    };
+    let jobs = (0..).zip(file.jobs).map(|(position, job)| {
+        let key = QueuedUploadKey {
+            run: 0,
+            listed_as: position,
+            job: position,
+        };
+        (key, Some(job))
+    });
+    vec![
+        Change::UploadQueue(jobs.collect()),
+        Change::UploadMarks(unmarked_sends),
+    ]
+}
+
+// Versions from before marks were kept left only what was sent.
+fn marks_for_the_sent_photos(sent: &[SentRecord]) -> Vec<MarkWrite> {
+    let mut marked = HashSet::new();
+    sent.iter()
+        .filter(|record| marked.insert(&record.photo))
+        .map(|record| MarkWrite::Add {
+            photo: record.photo.clone(),
+            attempt: SendAttempt {
+                outcome: KeptMark::Sent,
+                details: None,
+            },
+        })
+        .collect()
 }
 
 fn read_old_settings(

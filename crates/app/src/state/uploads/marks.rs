@@ -5,9 +5,8 @@ use photorig_transfer::JobId;
 
 use super::{UploadJobView, UploadPhase, Uploads};
 use crate::file_ops::MovedFile;
-use crate::upload::marks_file::{
-    DestinationNames, KeptMark, MarkChange, MarksJournal, ReplayedMarks, SendAttempt, SendDetails,
-};
+use crate::saved_state::{Change, StateWriter};
+use crate::upload::marks_file::{DestinationNames, KeptMark, MarkWrite, SendAttempt, SendDetails};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum UploadMark {
@@ -54,8 +53,7 @@ pub(crate) struct UploadMarks {
     marks: HashMap<PathBuf, PhotoUploads>,
     waiting_photos: HashSet<PathBuf>,
     destination_names: DestinationNames,
-    marks_journal: Option<MarksJournal>,
-    marks_came_from_a_file: bool,
+    writer: StateWriter,
 }
 
 impl UploadMarks {
@@ -117,46 +115,32 @@ impl UploadMarks {
     }
 
     pub(crate) fn add_send(&mut self, photo: PathBuf, attempt: SendAttempt) {
-        self.journal(MarkChange {
+        self.save(MarkWrite::Add {
             photo: photo.clone(),
-            attempt: Some(attempt.clone()),
+            attempt: attempt.clone(),
         });
         self.marks.entry(photo).or_default().add_send(attempt);
     }
 
-    pub(crate) fn keep_marks_in(&mut self, journal: MarksJournal, saved: Option<ReplayedMarks>) {
-        if let Some(saved) = saved {
-            self.marks_came_from_a_file = true;
-            for (photo, attempt) in &saved.oldest_first {
-                let uploads = self.marks.entry(photo.clone()).or_default();
-                uploads.add_send(attempt.clone());
-            }
-            if saved.needs_rewriting {
-                journal.rewrite(saved.oldest_first);
-            }
-        }
-        self.marks_journal = Some(journal);
-    }
-
-    pub(super) fn mark_as_sent_unless_a_marks_file_was_read(
+    pub(super) fn restore(
         &mut self,
-        sent_photos: impl IntoIterator<Item = PathBuf>,
+        oldest_first: Vec<(PathBuf, SendAttempt)>,
+        writer: StateWriter,
     ) {
-        if self.marks_came_from_a_file {
-            return;
-        }
-        for photo in sent_photos {
-            if !self.has_sends(&photo) {
-                self.add_send(photo, attempt_without_details(KeptMark::Sent));
+        for (photo, mut attempt) in oldest_first {
+            if let Some(details) = &mut attempt.details {
+                details.destination = self.destination_names.share(&details.destination);
             }
+            self.marks.entry(photo).or_default().add_send(attempt);
         }
+        self.writer = writer;
     }
 
     pub(crate) fn carry_marks_along(&mut self, moves: &[MovedFile]) {
         for moved in moves {
-            if let Some(uploads) = self.take_marks(&moved.from) {
+            if let Some(uploads) = self.marks.remove(&moved.from) {
                 self.take_marks(&moved.to);
-                self.put_marks(moved.to.clone(), uploads);
+                self.put_marks(moved, uploads);
             }
         }
     }
@@ -177,31 +161,28 @@ impl UploadMarks {
         }
     }
 
-    fn put_marks(&mut self, photo: PathBuf, uploads: PhotoUploads) {
-        for attempt in &uploads.sends_oldest_first {
-            self.journal(MarkChange {
-                photo: photo.clone(),
-                attempt: Some(attempt.clone()),
+    fn put_marks(&mut self, moved: &MovedFile, uploads: PhotoUploads) {
+        if uploads.has_sends() {
+            self.save(MarkWrite::Move {
+                from: moved.from.clone(),
+                to: moved.to.clone(),
             });
         }
-        self.marks.insert(photo, uploads);
+        self.marks.insert(moved.to.clone(), uploads);
     }
 
     fn take_marks(&mut self, photo: &Path) -> Option<PhotoUploads> {
         let taken = self.marks.remove(photo)?;
         if taken.has_sends() {
-            self.journal(MarkChange {
+            self.save(MarkWrite::Forget {
                 photo: photo.to_owned(),
-                attempt: None,
             });
         }
         Some(taken)
     }
 
-    fn journal(&self, change: MarkChange) {
-        if let Some(journal) = &self.marks_journal {
-            journal.record(change);
-        }
+    fn save(&self, write: MarkWrite) {
+        self.writer.save(Change::UploadMarks(vec![write]));
     }
 
     pub(super) fn has_sends(&self, photo: &Path) -> bool {
