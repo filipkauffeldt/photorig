@@ -12,7 +12,7 @@ use crate::library::{self, Item};
 use crate::loader::Loader;
 use crate::options::Options;
 use crate::problem::Problem;
-use crate::saved_state::{OldSettingsState, StateAtStart};
+use crate::saved_state::{OldData, OldSettingsState, StateAtStart};
 use crate::settings::{Settings, SettingsError};
 use crate::state::{Folder, Overlay, State};
 use crate::update_source::update_source_for_this_run;
@@ -165,11 +165,10 @@ fn config_files_for(options: &Options, is_headless_run: bool) -> ConfigFiles {
     config
 }
 
-// The old state is `None` when the settings file could not be read, to be imported another time.
 fn load_settings_or_use_defaults(
     config: &mut ConfigFiles,
     imports_old_state: bool,
-) -> (Settings, Option<OldSettingsState>, Option<Problem>) {
+) -> (Settings, OldData<OldSettingsState>, Option<Problem>) {
     let loaded = config.load_settings().and_then(|settings| {
         let old_settings = match imports_old_state {
             true => config.old_state_in(&settings)?,
@@ -178,7 +177,7 @@ fn load_settings_or_use_defaults(
         Ok((settings, old_settings))
     });
     let problem = match loaded {
-        Ok((settings, old_settings)) => return (settings, Some(old_settings), None),
+        Ok((settings, old_settings)) => return (settings, OldData::Read(old_settings), None),
         Err(error @ SettingsError::Invalid { .. }) => {
             let detail = move_invalid_settings_aside(config, &error);
             settings_problem(&error, "is invalid", detail)
@@ -189,12 +188,11 @@ fn load_settings_or_use_defaults(
             settings_problem(&error, "could not be read", detail)
         }
     };
-    let was_read = config.settings_save_blocked_reason().is_none();
-    (
-        Settings::default(),
-        was_read.then(OldSettingsState::default),
-        Some(problem),
-    )
+    let old_settings = match config.settings_save_blocked_reason() {
+        None => OldData::Read(OldSettingsState::default()),
+        Some(_) => OldData::RetryNextStart,
+    };
+    (Settings::default(), old_settings, Some(problem))
 }
 
 fn move_invalid_settings_aside(config: &mut ConfigFiles, error: &SettingsError) -> String {

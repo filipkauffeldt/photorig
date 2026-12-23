@@ -3,7 +3,7 @@ use std::path::Path;
 use photorig_core::path::display_path;
 use photorig_state::{OpenedStateDatabase, StateDatabase, open_or_start_over};
 
-use super::import::{OldSettingsState, OldSources, import, is_still_to_import_settings};
+use super::import::{OldData, OldSettingsState, OldSources, import, is_still_to_import_settings};
 use super::records::{Records, SaveError, SavedState};
 use super::writer::StateWriter;
 use crate::config_files::ConfigFiles;
@@ -11,7 +11,6 @@ use crate::error::describe;
 use crate::problem::Problem;
 
 pub(crate) enum StateAtStart {
-    // A headless or bench run without its own config directory leaves the user's database alone.
     NotKept,
     Opened(OpenedStateDatabase),
     Unavailable(SaveError),
@@ -53,11 +52,10 @@ impl StateAtStart {
         }
     }
 
-    // `old_settings` is `None` when the settings file could not be read.
     pub(crate) fn import_and_load(
         self,
         config: &ConfigFiles,
-        old_settings: Option<OldSettingsState>,
+        old_settings: OldData<OldSettingsState>,
     ) -> RestoredState {
         let opened = match self {
             Self::NotKept => return RestoredState::without_saving(None),

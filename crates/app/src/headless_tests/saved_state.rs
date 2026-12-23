@@ -2,7 +2,7 @@ use super::*;
 use crate::config_files::ConfigFiles;
 use crate::metadata::FoldedGroup;
 use crate::panels::PanelEdge;
-use crate::saved_state::StateAtStart;
+use crate::saved_state::{OldData, StateAtStart};
 use crate::state::canonical;
 
 const SETTINGS: &str = "settings.toml";
@@ -18,7 +18,6 @@ struct OldFiles {
     second: TempDir,
 }
 
-// The files of a PhotoRig that kept its state in TOML: two folders listed, the second opened last.
 fn old_files() -> OldFiles {
     let config = tempfile::tempdir().unwrap();
     let first = photo_folder(PHOTOS);
@@ -256,7 +255,8 @@ fn a_run_that_may_not_write_leaves_the_database_alone() {
     let folder = tempfile::tempdir().unwrap();
     let config = ConfigFiles::in_directory(folder.path(), false);
 
-    let restored = StateAtStart::open_for(&config).import_and_load(&config, None);
+    let restored =
+        StateAtStart::open_for(&config).import_and_load(&config, OldData::RetryNextStart);
 
     assert!(!restored.writer.saves());
     assert!(!folder.path().join(DATABASE).exists());

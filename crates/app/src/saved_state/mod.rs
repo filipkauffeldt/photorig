@@ -3,7 +3,7 @@ mod records;
 mod startup;
 mod writer;
 
-pub(crate) use import::{OldSettingsState, state_keys_in};
+pub(crate) use import::{OldData, OldSettingsState, state_keys_in};
 pub(crate) use records::{Change, SavedState};
 pub(crate) use startup::StateAtStart;
 pub(crate) use writer::StateWriter;

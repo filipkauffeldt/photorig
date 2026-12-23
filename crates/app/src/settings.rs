@@ -36,7 +36,6 @@ pub(crate) struct Settings {
     pub(crate) updates: UpdatePreferences,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) saved_filters: Vec<SavedFilter>,
-    // What the file holds that now belongs in the state database: written back until it is there.
     #[serde(skip)]
     pub(crate) state_once_kept_here: toml::Table,
 }
@@ -192,13 +191,12 @@ impl Settings {
             return toml::to_string_pretty(self);
         }
         let mut written = toml::Table::try_from(self)?;
-        put_back(&mut written, &self.state_once_kept_here);
+        put_back_beside_the_upload_settings(&mut written, &self.state_once_kept_here);
         toml::to_string_pretty(&written)
     }
 }
 
-// The uploads table holds a setting beside the state, so it is merged instead of replaced.
-fn put_back(written: &mut toml::Table, state: &toml::Table) {
+fn put_back_beside_the_upload_settings(written: &mut toml::Table, state: &toml::Table) {
     for (key, value) in state {
         match (written.get_mut(key), value) {
             (Some(toml::Value::Table(settings)), toml::Value::Table(state))

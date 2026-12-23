@@ -85,7 +85,7 @@ impl ViewedFolders {
         }
     }
 
-    // Equal for two views exactly when they are equal. No path holds a NUL.
+    // NUL separates the folders because no file system allows it in a path.
     pub(crate) fn identity(&self) -> String {
         match self {
             ViewedFolders::These(set) => (set.folders().iter())

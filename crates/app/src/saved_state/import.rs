@@ -28,8 +28,7 @@ const RETIRED_SETTINGS_KEYS: [&str; 9] = [
 const UPLOADS_TABLE: &str = "uploads";
 const RETIRED_UPLOADS_KEY: &str = "last_destination";
 
-// One per group of data taken over, not per file: keys taken from the settings file later get a
-// source of their own, so that they are still read by someone who already has these.
+// One per group of data, not per file, so that keys taken from settings.toml later still get read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Source {
     FoldersAndPanelsInSettings,
@@ -53,9 +52,15 @@ impl Source {
     }
 }
 
+#[derive(Default)]
+pub(crate) enum OldData<Found> {
+    Read(Found),
+    #[default]
+    RetryNextStart,
+}
+
 pub(super) struct OldSources {
-    // `None` when the settings file could not be read: it is tried again at the next start.
-    pub(crate) settings: Option<OldSettingsState>,
+    pub(crate) settings: OldData<OldSettingsState>,
     pub(crate) sidebar_layout: Option<PathBuf>,
     pub(crate) folder_views: Option<PathBuf>,
 }
@@ -86,7 +91,6 @@ struct OldUploadsState {
     last_destination: Option<String>,
 }
 
-// What a settings file still holds of the keys that are state, in the shape it has there.
 pub(crate) fn state_keys_in(settings_toml: &str) -> toml::Table {
     let Ok(mut settings) = toml::from_str::<toml::Table>(settings_toml) else {
         return toml::Table::new();
@@ -168,14 +172,11 @@ impl FoundInSource {
     }
 }
 
-// A database that cannot answer is left as not having them, so the settings file keeps its keys.
 pub(super) fn is_still_to_import_settings(database: &StateDatabase) -> bool {
     let source = Source::FoldersAndPanelsInSettings.recorded_name();
     !matches!(database.is_imported(source), Ok(true))
 }
 
-// One transaction records what was taken with the fact that it was, so a crash before the commit
-// leaves every old file to be read again and a crash after it reads none of them.
 pub(super) fn import(database: &mut StateDatabase, mut old: OldSources) -> Result<(), SaveError> {
     if is_everything_imported(database)? {
         return Ok(());
@@ -193,7 +194,6 @@ pub(super) fn import(database: &mut StateDatabase, mut old: OldSources) -> Resul
     Ok(())
 }
 
-// Asked before writing anything, so that an ordinary start takes no write lock.
 fn is_everything_imported(database: &StateDatabase) -> Result<bool, SaveError> {
     for source in Source::ALL {
         if !database.is_imported(source.recorded_name())? {
@@ -208,7 +208,7 @@ fn import_source(
     source: Source,
     old: &mut OldSources,
 ) -> Result<Option<PathBuf>, SaveError> {
-    let Some(found) = read_old_source(source, old) else {
+    let OldData::Read(found) = read_old_source(source, old) else {
         return Ok(None);
     };
     for change in &found.changes {
@@ -218,38 +218,40 @@ fn import_source(
     Ok(found.file_to_delete)
 }
 
-// `None` leaves the source to be tried again at the next start.
-fn read_old_source(source: Source, old: &mut OldSources) -> Option<FoundInSource> {
+fn read_old_source(source: Source, old: &mut OldSources) -> OldData<FoundInSource> {
     match source {
-        Source::FoldersAndPanelsInSettings => Some(FoundInSource {
-            changes: old.settings.take()?.into_changes(),
-            file_to_delete: None,
-        }),
+        Source::FoldersAndPanelsInSettings => match std::mem::take(&mut old.settings) {
+            OldData::Read(settings) => OldData::Read(FoundInSource {
+                changes: settings.into_changes(),
+                file_to_delete: None,
+            }),
+            OldData::RetryNextStart => OldData::RetryNextStart,
+        },
         Source::SidebarLayout => read_old_file(old.sidebar_layout.as_deref(), read_sidebar_layout),
         Source::FolderViews => read_old_file(old.folder_views.as_deref(), read_folder_views),
     }
 }
 
-fn read_old_file(path: Option<&Path>, parse: fn(&str) -> Option<Change>) -> Option<FoundInSource> {
+fn read_old_file(path: Option<&Path>, parse: fn(&str) -> Option<Change>) -> OldData<FoundInSource> {
     let Some(path) = path else {
-        return Some(FoundInSource::nothing());
+        return OldData::Read(FoundInSource::nothing());
     };
     let text = match std::fs::read_to_string(path) {
         Ok(text) => Some(text),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Some(FoundInSource::nothing());
+            return OldData::Read(FoundInSource::nothing());
         }
         Err(_) => None,
     };
     match text.as_deref().and_then(parse) {
-        Some(change) => Some(FoundInSource {
+        Some(change) => OldData::Read(FoundInSource {
             changes: vec![change],
             file_to_delete: Some(path.to_owned()),
         }),
-        None => {
-            config_files::set_aside_as_bad(path).ok()?;
-            Some(FoundInSource::nothing())
-        }
+        None => match config_files::set_aside_as_bad(path) {
+            Ok(_) => OldData::Read(FoundInSource::nothing()),
+            Err(_) => OldData::RetryNextStart,
+        },
     }
 }
 
