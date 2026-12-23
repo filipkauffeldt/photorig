@@ -38,7 +38,7 @@ fn app_whose_disks_have_free(readings: [(PathBuf, u64); 2]) -> Harness {
 fn sheet_with_cards_in(mut app: Harness, destination: &Path, cards: &[&Path]) -> Harness {
     let destination = destination.to_owned();
     app.runtime.update(|state, _| {
-        state.settings.ingest.destination = Some(destination);
+        state.ingest.options.destination = Some(destination);
     });
     app.command_key('g');
     app.runtime.update(|state, _| {
@@ -121,7 +121,7 @@ fn files_already_ingested_count_again_once_skip_ingested_is_off_without_rereadin
     app.wait_until("the card surveyed against the ledger", |state| {
         state
             .ingest
-            .amount_to_copy(&state.settings)
+            .amount_to_copy()
             .is_some_and(|amount| amount.files == 0)
     });
     app.settle();
@@ -156,7 +156,7 @@ fn a_total_larger_than_the_free_space_is_warned_about_and_can_still_be_ingested(
         "1.0 MB free · not enough"
     );
     assert_eq!(text_of(&app, "backup-space"), "200 MB free");
-    assert!(app.state().ingest.can_start(&app.state().settings));
+    assert!(app.state().ingest.can_start(None, &[]));
     app.click("start-ingest");
     assert!(matches!(app.state().overlay.top, Overlay::None));
     app.wait_until("the card to finish", |state| state.ingest.is_idle());
@@ -212,7 +212,7 @@ fn what_stays_on_a_card_is_counted_once_however_often_the_card_is_surveyed_again
         state.set_ingest_path(IngestPath::Destination, Some(other_destination));
     });
     app.wait_until("the card surveyed again", |state| {
-        let filters = state.settings.ingest.ingest_filters();
+        let filters = state.ingest.options.ingest_filters();
         state.ingest.available.all()[0]
             .selection(&filters)
             .is_some_and(|selection| selection.count.total == 2)

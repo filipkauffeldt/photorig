@@ -23,7 +23,7 @@ impl State {
         if self.browsing.focused_index().is_none() {
             return false;
         }
-        match self.settings.metadata_template.clone() {
+        match self.metadata_tools.active_template_file.clone() {
             Some(active) => self.apply_template_file(&active, transaction),
             None => self.show_template_picker(TemplatePickerPurpose::ApplyOnce),
         }

@@ -36,7 +36,7 @@ fn zoom_keys_step_between_six_and_two_per_row() {
     }
 
     assert_eq!(app.state().grid_layout().columns, 6);
-    assert!(app.saved_settings().contains("thumbnails_per_row = 6.0"));
+    assert_eq!(app.saved_state().thumbnails_per_row.count(), 6.0);
 }
 
 #[test]
@@ -124,7 +124,7 @@ fn large_cells_load_larger_thumbnails() {
 }
 
 fn per_row(app: &Harness) -> f32 {
-    app.state().settings.general.thumbnails_per_row.count()
+    app.state().browsing.grid().thumbnails_per_row().count()
 }
 
 fn end_the_wheel_run(app: &mut Harness) {

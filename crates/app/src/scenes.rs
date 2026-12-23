@@ -18,7 +18,8 @@ use rune::{InputCause, TextEdit, Tx};
 
 use crate::info_rows::InfoRow;
 use crate::ingest::{
-    CardOrigin, CardRun, FailedFile, IngestOrder, Media, WatchProgress, WatchedFolder,
+    CardOrigin, CardRun, FailedFile, IngestFileTypes, IngestOrder, Media, WatchProgress,
+    WatchedFolder,
 };
 use crate::metadata::{
     CaptionStartRule, CaptionStartRules, CodeFile, CodeTables, Field, FoldedGroup, RuleKind,
@@ -26,7 +27,7 @@ use crate::metadata::{
 use crate::panels::PanelEdge;
 use crate::release_notes::readable_release_notes;
 use crate::saved_filters::{SavedFilter, SentFilter};
-use crate::settings::{IngestFileTypes, SortOrder, SwitcherLimit};
+use crate::settings::{SortOrder, SwitcherLimit};
 use crate::state::{
     BatchJobHandle, EditorStep, Filter, JobProgress, LabelOption, MarkFilter, Overlay,
     ProblemSource, SettingsTab, ShownLicence, State, SwitcherStep, TagOption, TemplateChoice,
@@ -445,7 +446,7 @@ fn show_metadata_settings(state: &mut State) {
         "/home/alex/codes/players.txt".into(),
         "/home/alex/codes/venues.txt".into(),
     ];
-    state.settings.metadata_template = Some("/home/alex/templates/match-day.toml".into());
+    state.metadata_tools.active_template_file = Some("/home/alex/templates/match-day.toml".into());
     state.open_settings(SettingsTab::Metadata);
 }
 
@@ -711,15 +712,15 @@ fn show_pasted_toast(state: &mut State) {
 fn show_ingest_sheet(state: &mut State) {
     let destination = std::path::PathBuf::from("/home/alex/Pictures/2026-12-01 Match day");
     let backup = std::path::PathBuf::from("/mnt/backup/2026-12-01");
-    state.settings.ingest.destination = Some(destination.clone());
-    state.settings.ingest.backup = Some(backup.clone());
-    state.settings.ingest.rename = true;
-    state.settings.ingest.file_name_template = "{date:%Y%m%d}_{seq}".into();
-    state.settings.ingest.file_types = IngestFileTypes::Raw;
-    state.settings.ingest.verify = true;
-    state.settings.metadata_template = Some("/home/alex/templates/match-day.toml".into());
-    state.settings.ingest.eject_when_done = true;
-    state.settings.ingest.rename = false;
+    state.ingest.options.destination = Some(destination.clone());
+    state.ingest.options.backup = Some(backup.clone());
+    state.ingest.options.rename = true;
+    state.ingest.options.file_name_template = "{date:%Y%m%d}_{seq}".into();
+    state.ingest.options.file_types = IngestFileTypes::Raw;
+    state.ingest.options.verify = true;
+    state.metadata_tools.active_template_file = Some("/home/alex/templates/match-day.toml".into());
+    state.ingest.options.eject_when_done = true;
+    state.ingest.options.rename = false;
     let mounted = Card::open(&scene_card_folder_with_a_photo("NIKON D5", "_DSC8359.NEF")).unwrap();
     let added = Card::open(&scene_card_folder("match day raw")).unwrap();
     let added_id = added.id();
@@ -745,7 +746,7 @@ fn show_ingest_sheet_keeping_the_sample_figures(state: &mut State) {
 }
 
 fn record_sample_surveys(state: &mut State, mounted: &Card, added: CardId) {
-    let filters = state.settings.ingest.ingest_filters();
+    let filters = state.ingest.options.ingest_filters();
     let first_file = survey_card(mounted, None, &filters)
         .unwrap()
         .first_file(&filters)
@@ -887,7 +888,7 @@ fn show_watched_folder_copying(state: &mut State) {
 
 fn watch_scene_folder(state: &mut State) -> usize {
     let destination = "/home/alex/Pictures/2026-12-01 Match day".into();
-    state.settings.ingest.destination.get_or_insert(destination);
+    state.ingest.options.destination.get_or_insert(destination);
     let card = Card::open(&scene_card_folder("FTP inbox")).unwrap();
     state
         .ingest
@@ -901,7 +902,12 @@ fn watch_scene_folder(state: &mut State) -> usize {
     }
     let serial = state.ingest.next_watch_serial();
     state.ingest.watched.push(WatchedFolder {
-        order: IngestOrder::from_settings(&state.settings).unwrap(),
+        order: IngestOrder::from_choices(
+            &state.ingest.options,
+            state.metadata_tools.active_template_file.as_deref(),
+            &state.settings.code_replacement_files,
+        )
+        .unwrap(),
         serial,
         watcher: watch_folder(&card, WatchPace::default(), |_| {}).unwrap(),
         card,
@@ -940,7 +946,7 @@ fn show_copy_field_picker(state: &mut State) {
 
 fn show_template_picker(state: &mut State) {
     show_single_view(state);
-    state.settings.metadata_template = Some("/home/alex/templates/match-day.toml".into());
+    state.metadata_tools.active_template_file = Some("/home/alex/templates/match-day.toml".into());
     let choice = |path: &str, source| TemplateChoice {
         path: path.into(),
         source,

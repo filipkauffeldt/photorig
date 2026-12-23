@@ -5,7 +5,12 @@ use super::name_codes::hot_code_in_a_name;
 use crate::state::State;
 
 pub(crate) fn first_file_landing_line(state: &State) -> Option<String> {
-    let order = IngestOrder::from_settings(&state.settings).ok()?;
+    let order = IngestOrder::from_choices(
+        &state.ingest.options,
+        state.metadata_tools.active_template_file.as_deref(),
+        &state.settings.code_replacement_files,
+    )
+    .ok()?;
     let first_file = state
         .ingest
         .available

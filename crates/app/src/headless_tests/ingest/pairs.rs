@@ -232,7 +232,7 @@ impl TwoCards {
         gate.release_everything();
         let mut app = ready_to_ingest(&self.shoot, &[&self.card_of(self.first)], &gate);
         app.runtime
-            .update(|state, _| state.settings.metadata_template = template);
+            .update(|state, _| state.metadata_tools.active_template_file = template);
         start_ingest(&mut app);
         wait_until_idle(&mut app);
         app.settle();

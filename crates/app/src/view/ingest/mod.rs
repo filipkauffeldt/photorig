@@ -8,8 +8,7 @@ use rune_theme_opencode::icons;
 use super::glyphs;
 use super::marks::grouped_thousands;
 use super::problem::problem_line;
-use crate::ingest::{AvailableCard, CardOrigin, IngestState};
-use crate::settings::Settings;
+use crate::ingest::{AvailableCard, CardOrigin, IngestOptions, IngestState};
 use crate::state::{ProblemSource, State};
 use crate::theme::{colors, kit, size, space, type_};
 use crate::view::overlay_scroll::overlay_scrolled;
@@ -31,11 +30,11 @@ pub(super) fn ingest_dialog(state: &State) -> El {
         .border(size::HAIRLINE, colors().line_strong)
         .radius(size::SHEET_RADIUS)
         .child(title_row())
-        .child(overlay_scrolled(card_list(&state.settings, &state.ingest)))
+        .child(overlay_scrolled(card_list(&state.ingest)))
         .child(add_folder_row())
         .child(el().w_full().h(size::HAIRLINE).fill(colors().line))
         .child(ingest_fields(state))
-        .child(start_row(&state.settings, &state.ingest))
+        .child(start_row(state))
 }
 
 fn title_row() -> El {
@@ -57,7 +56,7 @@ fn title_row() -> El {
         .child(close)
 }
 
-fn card_list(settings: &Settings, ingest: &IngestState) -> El {
+fn card_list(ingest: &IngestState) -> El {
     let cards = ingest.available.all();
     let list = col()
         .key("card-list")
@@ -76,20 +75,15 @@ fn card_list(settings: &Settings, ingest: &IngestState) -> El {
         cards
             .iter()
             .enumerate()
-            .map(|(position, card)| card_entry(settings, ingest, position, card)),
+            .map(|(position, card)| card_entry(ingest, position, card)),
     )
 }
 
-fn card_entry(
-    settings: &Settings,
-    ingest: &IngestState,
-    position: usize,
-    known: &AvailableCard,
-) -> El {
+fn card_entry(ingest: &IngestState, position: usize, known: &AvailableCard) -> El {
     col()
         .key(format!("card-entry{position}"))
         .w_full()
-        .child(card_row(settings, ingest, position, known))
+        .child(card_row(ingest, position, known))
         .children(left_on_card_line(position, known))
 }
 
@@ -135,12 +129,7 @@ fn folder_list_text(folders: &[String]) -> String {
     }
 }
 
-fn card_row(
-    settings: &Settings,
-    ingest: &IngestState,
-    position: usize,
-    known: &AvailableCard,
-) -> El {
+fn card_row(ingest: &IngestState, position: usize, known: &AvailableCard) -> El {
     let id = known.card.id();
     let is_copying = ingest.is_copying(id);
     let is_watched = ingest.watched_folder(id).is_some();
@@ -157,7 +146,7 @@ fn card_row(
     let amount = match (is_watched, is_copying) {
         (true, _) => Some(status_text("watching")),
         (false, true) => Some(status_text("copying")),
-        (false, false) => card_amount(settings, position, known),
+        (false, false) => card_amount(&ingest.options, position, known),
     };
     let watch = (known.origin == CardOrigin::AddedFolder)
         .then(|| watch_checkbox(position, known, is_watched, is_copying));
@@ -221,8 +210,8 @@ fn watch_checkbox(
         .key(format!("watch{position}"))
 }
 
-fn card_amount(settings: &Settings, position: usize, known: &AvailableCard) -> Option<El> {
-    let filters = settings.ingest.ingest_filters();
+fn card_amount(options: &IngestOptions, position: usize, known: &AvailableCard) -> Option<El> {
+    let filters = options.ingest_filters();
     match known.selection(&filters) {
         Some(selection) => Some(files_and_size(
             &format!("card{position}"),
@@ -306,16 +295,21 @@ fn add_folder_row() -> El {
     row().w_full().child(add).child(spacer()).child(refresh)
 }
 
-fn start_row(settings: &Settings, ingest: &IngestState) -> El {
-    let problem = ingest.sheet_problem(settings).map(|problem| {
-        let summary = text(problem.summary.clone())
-            .font(type_::SECONDARY)
-            .color(colors().text);
-        problem_line(summary, &problem, ProblemSource::IngestSheet).key("ingest-problem")
-    });
+fn start_row(state: &State) -> El {
+    let ingest = &state.ingest;
+    let active_template = state.metadata_tools.active_template_file.as_deref();
+    let code_files = &state.settings.code_replacement_files;
+    let problem = ingest
+        .sheet_problem(active_template, code_files)
+        .map(|problem| {
+            let summary = text(problem.summary.clone())
+                .font(type_::SECONDARY)
+                .color(colors().text);
+            problem_line(summary, &problem, ProblemSource::IngestSheet).key("ingest-problem")
+        });
     let start = Button::new("Ingest")
         .variant(ButtonVariant::Contrast)
-        .disabled(!ingest.can_start(settings))
+        .disabled(!ingest.can_start(active_template, code_files))
         .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.start_ingest(transaction);
@@ -323,7 +317,7 @@ fn start_row(settings: &Settings, ingest: &IngestState) -> El {
         .build(kit())
         .key("start-ingest");
     let total = ingest
-        .amount_to_copy(settings)
+        .amount_to_copy()
         .map(|amount| files_and_size("total", files_text(amount.files), amount.bytes));
     row()
         .w_full()

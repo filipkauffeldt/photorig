@@ -24,9 +24,9 @@ fn a_card_whose_template_could_not_be_applied_is_not_ejected() {
     let mut app = synthetic(5);
     let destination = shoot.destination();
     app.runtime.update(|state, _| {
-        state.settings.ingest.destination = Some(destination);
-        state.settings.ingest.eject_when_done = true;
-        state.settings.metadata_template = Some(template);
+        state.ingest.options.destination = Some(destination);
+        state.ingest.options.eject_when_done = true;
+        state.metadata_tools.active_template_file = Some(template);
     });
     app.state()
         .ingest
@@ -85,8 +85,8 @@ fn a_card_with_a_culled_photo_left_uncopied_is_not_ejected() {
     wait_until_idle(&mut app);
     std::fs::remove_file(shoot.destination().join("a1.NEF")).unwrap();
     app.runtime.update(|state, _| {
-        state.settings.ingest.copy_missing = false;
-        state.settings.ingest.eject_when_done = true;
+        state.ingest.options.copy_missing = false;
+        state.ingest.options.eject_when_done = true;
     });
 
     ingest_again(&mut app);
@@ -107,7 +107,7 @@ fn a_card_whose_files_are_all_there_already_is_ejected() {
     start_ingest(&mut app);
     wait_until_idle(&mut app);
     app.runtime
-        .update(|state, _| state.settings.ingest.eject_when_done = true);
+        .update(|state, _| state.ingest.options.eject_when_done = true);
 
     ingest_again(&mut app);
 
@@ -126,14 +126,14 @@ fn copying_missing_files_cannot_be_chosen_while_ingested_files_are_copied_anyway
     let mut app = synthetic(5);
     app.command_key('g');
     app.click("copy-missing");
-    assert!(!app.state().settings.ingest.copy_missing);
-    assert!(app.saved_settings().contains("copy_missing = false"));
+    assert!(!app.state().ingest.options.copy_missing);
+    assert!(!app.saved_state().ingest_options.copy_missing);
     app.click("copy-missing");
 
     app.click("skip-ingested");
     app.click("copy-missing");
 
-    assert!(app.state().settings.ingest.copy_missing);
+    assert!(app.state().ingest.options.copy_missing);
 }
 
 #[test]
@@ -182,7 +182,7 @@ fn the_sheet_says_when_the_destination_cannot_be_checked() {
     app.command_key('g');
     app.click("refresh-cards");
     app.wait_until("the card to be checked again", |state| {
-        state.ingest.sheet_problem(&state.settings).is_some()
+        state.ingest.sheet_problem(None, &[]).is_some()
     });
     app.settle();
 

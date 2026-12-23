@@ -16,9 +16,9 @@ use super::videos::movie_of;
 use super::*;
 use crate::clip_picture::tests::{grey_jpeg, movie_with_picture};
 use crate::facts::tests::{exif_tiff, nef_rated_in_camera};
+use crate::ingest::IngestFileTypes;
 use crate::ingest::{CardOrigin, CardStatus, IngestMessage, Media, WriterWrapper};
 use crate::metadata::Field;
-use crate::settings::IngestFileTypes;
 use crate::state::{Overlay, Placeholder};
 use crate::voice_memo::{Speaker, wav_of};
 
@@ -149,7 +149,7 @@ fn ready_to_ingest(shoot: &Shoot, cards: &[&Path], gate: &Gate) -> Harness {
     let destination = shoot.destination();
     let wrapper = gate.holding_each_photo();
     app.runtime.update(|state, _| {
-        state.settings.ingest.destination = Some(destination);
+        state.ingest.options.destination = Some(destination);
         state.ingest.writer_wrapper_for_tests = Some(wrapper);
         state.voice_memos.speaker = Speaker::Silent;
         for card in cards {
@@ -479,7 +479,7 @@ fn ingest_with_a_folder_template_opens_the_folder_that_received_the_photos() {
     let gate = Gate::default();
     let mut app = ready_to_ingest(&shoot, &[&card], &gate);
     app.runtime.update(|state, _| {
-        state.settings.ingest.folder_template = "{date}".into();
+        state.ingest.options.folder_template = "{date}".into();
     });
     start_ingest(&mut app);
     gate.release(&["a1.NEF"]);
@@ -510,7 +510,7 @@ fn ingest_leaves_the_user_where_they_went_when_photos_land_in_a_subfolder() {
     let gate = Gate::default();
     let mut app = ready_to_ingest(&shoot, &[&card], &gate);
     app.runtime.update(|state, _| {
-        state.settings.ingest.folder_template = "{date}".into();
+        state.ingest.options.folder_template = "{date}".into();
     });
     start_ingest(&mut app);
     app.runtime.update(|state, transaction| {
@@ -533,7 +533,7 @@ fn a_folder_being_opened_is_not_left_for_the_subfolder_that_receives_photos() {
     let gate = Gate::default();
     let mut app = ready_to_ingest(&shoot, &[&card], &gate);
     app.runtime.update(|state, _| {
-        state.settings.ingest.folder_template = "{date}".into();
+        state.ingest.options.folder_template = "{date}".into();
     });
     start_ingest(&mut app);
     let held = gate.clone();
@@ -569,7 +569,7 @@ fn a_scrolled_grid_is_not_left_for_the_subfolder_that_receives_photos() {
     let gate = Gate::default();
     let mut app = ready_to_ingest(&shoot, &[&card], &gate);
     app.runtime.update(|state, _| {
-        state.settings.ingest.folder_template = "{date}".into();
+        state.ingest.options.folder_template = "{date}".into();
     });
     start_ingest(&mut app);
     // Capture times arriving after a scroll take the grid back to the first photo.
@@ -782,12 +782,10 @@ fn the_sheet_remembers_its_choices_and_adds_a_folder_as_a_card() {
     app.settle();
     app.click("verify");
 
-    assert!(app.shows_text("Subfolder") && app.state().ingest.can_start(&app.state().settings));
-    let saved = app.saved_settings();
-    assert!(
-        saved.contains("verify = false") && saved.contains("match day"),
-        "{saved}"
-    );
+    assert!(app.shows_text("Subfolder") && app.state().ingest.can_start(None, &[]));
+    let saved = app.saved_state().ingest_options;
+    assert!(!saved.verify);
+    assert_eq!(saved.destination, Some(shoot.destination()));
     app.click("card-check0");
     assert!(app.is_disabled("start-ingest"));
     app.press(Key::Escape);
@@ -802,7 +800,7 @@ fn add_folder_as_card(app: &mut Harness, folder: PathBuf) {
 
 fn wait_for_file_count(app: &mut Harness, kept: u32, total: u32) {
     app.wait_until("the file count", move |state| {
-        let filters = state.settings.ingest.ingest_filters();
+        let filters = state.ingest.options.ingest_filters();
         state.ingest.available.all().iter().any(|known| {
             known.selection(&filters).is_some_and(|selection| {
                 (selection.count.kept, selection.count.total) == (kept, total)
@@ -892,7 +890,7 @@ fn turning_rated_only_on_counts_the_rated_photos_and_is_remembered() {
     wait_for_file_count(&mut app, 2, 3);
     app.settle();
     assert!(app.shows_text("2 of 3"));
-    assert!(app.saved_settings().contains("rated_only = true"));
+    assert!(app.saved_state().ingest_options.rated_only);
 }
 
 #[test]
@@ -903,7 +901,7 @@ fn a_destination_on_the_card_is_refused_before_anything_changes() {
     let mut app = ready_to_ingest(&shoot, &[&card], &gate);
     let on_the_card = card.join("photos");
     app.runtime.update(|state, _| {
-        state.settings.ingest.destination = Some(on_the_card.clone());
+        state.ingest.options.destination = Some(on_the_card.clone());
     });
 
     start_ingest(&mut app);
@@ -941,8 +939,8 @@ fn cards_added_while_ingest_runs_join_it_with_the_settings_it_started_with() {
         names_still_copying(state).len() == 2
     });
     app.runtime.update(|state, _| {
-        state.settings.ingest.folder_template = "{date}".into();
-        state.settings.ingest.verify = true;
+        state.ingest.options.folder_template = "{date}".into();
+        state.ingest.options.verify = true;
         state.add_card_folder(&second);
     });
     app.settle();
@@ -1308,7 +1306,7 @@ fn a_rating_set_while_photos_are_still_copying_is_not_replaced_by_the_cameras() 
 
 fn wait_for_first_file_of_every_card(app: &mut Harness) {
     app.wait_until("the first file of each card", |state| {
-        let filters = state.settings.ingest.ingest_filters();
+        let filters = state.ingest.options.ingest_filters();
         let cards = state.ingest.available.all();
         !cards.is_empty()
             && cards
@@ -1324,7 +1322,7 @@ fn the_sheet_says_where_the_first_file_will_land() {
     let mut app = synthetic(5);
     let destination = shoot.destination();
     app.runtime
-        .update(|state, _| state.settings.ingest.destination = Some(destination));
+        .update(|state, _| state.ingest.options.destination = Some(destination));
     app.command_key('g');
     assert!(!app.shows("landing-line"));
 
@@ -1342,8 +1340,8 @@ fn the_landing_line_follows_the_subfolder_template() {
     let mut app = synthetic(5);
     let destination = shoot.destination();
     app.runtime.update(|state, _| {
-        state.settings.ingest.destination = Some(destination);
-        state.settings.ingest.folder_template = "{date}".into();
+        state.ingest.options.destination = Some(destination);
+        state.ingest.options.folder_template = "{date}".into();
     });
     app.command_key('g');
 
@@ -1355,14 +1353,14 @@ fn the_landing_line_follows_the_subfolder_template() {
 }
 
 #[test]
-fn the_eject_choice_is_remembered_in_the_settings() {
+fn the_eject_choice_is_remembered() {
     let mut app = synthetic(5);
     app.command_key('g');
 
     app.click("eject-when-done");
 
-    assert!(app.state().settings.ingest.eject_when_done);
-    assert!(app.saved_settings().contains("eject_when_done = true"));
+    assert!(app.state().ingest.options.eject_when_done);
+    assert!(app.saved_state().ingest_options.eject_when_done);
 }
 
 fn mounted_card_ready_to_ingest(shoot: &Shoot, gate: &Gate) -> (Harness, photorig_core::CardId) {
@@ -1371,7 +1369,7 @@ fn mounted_card_ready_to_ingest(shoot: &Shoot, gate: &Gate) -> (Harness, photori
     let destination = shoot.destination();
     let wrapper = gate.holding_each_photo();
     app.runtime.update(|state, _| {
-        state.settings.ingest.destination = Some(destination);
+        state.ingest.options.destination = Some(destination);
         state.ingest.writer_wrapper_for_tests = Some(wrapper);
         state.voice_memos.speaker = Speaker::Silent;
     });
@@ -1447,7 +1445,7 @@ fn a_finished_card_is_ejected_when_the_switch_is_on() {
     gate.release_everything();
     let (mut app, _) = mounted_card_ready_to_ingest(&shoot, &gate);
     app.runtime
-        .update(|state, _| state.settings.ingest.eject_when_done = true);
+        .update(|state, _| state.ingest.options.eject_when_done = true);
 
     start_ingest(&mut app);
     wait_until_idle(&mut app);
@@ -1747,9 +1745,9 @@ fn hot_codes_sort_and_caption_two_cameras_by_serial_and_by_the_name_on_the_card(
         state.settings.code_replacement_files = vec![codes];
         state.apply_metadata_settings();
         state.set_metadata_template(Some(template));
-        state.settings.ingest.folder_template = "[last]/selects".into();
-        state.settings.ingest.rename = true;
-        state.settings.ingest.file_name_template = "shot_{seq}".into();
+        state.ingest.options.folder_template = "[last]/selects".into();
+        state.ingest.options.rename = true;
+        state.ingest.options.file_name_template = "shot_{seq}".into();
     });
     start_ingest(&mut app);
     wait_until_idle(&mut app);

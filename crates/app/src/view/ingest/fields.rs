@@ -7,8 +7,9 @@ use rune_kit::{
 use rune_theme_opencode::icons;
 
 use super::super::name_cut::cut_name;
+use crate::ingest::{IngestFileTypes, IngestLocks, IngestOptions};
 use crate::ingest::{IngestState, first_file_landing_line, free_space_note};
-use crate::settings::{IngestFileTypes, IngestLocks, NameKind, Settings};
+use crate::settings::{NameKind, Settings};
 use crate::state::{IngestPath, State};
 use crate::template_name::template_name;
 use crate::theme::{self, colors, kit, size, space, switch_kit, type_};
@@ -22,7 +23,7 @@ const FILE_TYPES: [IngestFileTypes; 3] = [
 const LOCKS: [IngestLocks; 3] = [IngestLocks::Locked, IngestLocks::Unlocked, IngestLocks::All];
 
 pub(crate) fn ingest_fields(state: &State) -> El {
-    let defaults = &state.settings.ingest;
+    let options = &state.ingest.options;
     let locked = state.ingest.settings_are_locked();
     col()
         .w_full()
@@ -31,14 +32,13 @@ pub(crate) fn ingest_fields(state: &State) -> El {
             "Destination",
             path_choice(
                 state,
-                defaults.destination.as_deref(),
+                options.destination.as_deref(),
                 IngestPath::Destination,
                 None,
                 free_space_label(
-                    &state.settings,
-                    &state.ingest,
+                    state,
                     IngestPath::Destination,
-                    defaults.destination.as_deref(),
+                    options.destination.as_deref(),
                 ),
                 locked,
             ),
@@ -47,38 +47,24 @@ pub(crate) fn ingest_fields(state: &State) -> El {
             "Backup",
             path_choice(
                 state,
-                defaults.backup.as_deref(),
+                options.backup.as_deref(),
                 IngestPath::Backup,
-                defaults.backup.as_ref().map(|_| "Remove backup"),
-                free_space_label(
-                    &state.settings,
-                    &state.ingest,
-                    IngestPath::Backup,
-                    defaults.backup.as_deref(),
-                ),
+                options.backup.as_ref().map(|_| "Remove backup"),
+                free_space_label(state, IngestPath::Backup, options.backup.as_deref()),
                 locked,
             ),
         ))
         .child(subfolder_rows(state, locked))
-        .child(field_row(
-            "Rename",
-            rename_row(&state.settings, &state.ingest, locked),
-        ))
-        .child(field_row("Types", file_types_choice(&state.settings)))
-        .child(field_row("Lock", locks_choice(&state.settings)))
-        .child(field_row(
-            "Rated only",
-            rated_only_switch(&state.settings, locked),
-        ))
-        .child(field_row(
-            "Skip ingested",
-            skip_row(&state.settings, locked),
-        ))
+        .child(field_row("Rename", rename_row(&state.ingest, locked)))
+        .child(field_row("Types", file_types_choice(options)))
+        .child(field_row("Lock", locks_choice(options)))
+        .child(field_row("Rated only", rated_only_switch(options, locked)))
+        .child(field_row("Skip ingested", skip_row(options, locked)))
         .child(field_row("Template", template_choice(state, locked)))
-        .child(field_row("Verify", verify_switch(&state.settings, locked)))
+        .child(field_row("Verify", verify_switch(options, locked)))
         .child(field_row(
             "Eject when done",
-            eject_when_done_switch(&state.settings),
+            eject_when_done_switch(options),
         ))
 }
 
@@ -175,14 +161,9 @@ fn path_choice(
         .child(browse)
 }
 
-fn free_space_label(
-    settings: &Settings,
-    ingest: &IngestState,
-    which: IngestPath,
-    folder: Option<&Path>,
-) -> Option<El> {
-    let available = *ingest.free_space.get(folder?)?;
-    let needed = ingest.amount_to_copy(settings).map(|amount| match which {
+fn free_space_label(state: &State, which: IngestPath, folder: Option<&Path>) -> Option<El> {
+    let available = *state.ingest.free_space.get(folder?)?;
+    let needed = state.ingest.amount_to_copy().map(|amount| match which {
         IngestPath::Backup => amount.backup_bytes,
         IngestPath::Destination | IngestPath::Template => amount.destination_bytes,
     });
@@ -261,8 +242,8 @@ fn template_input(
     typing_stop(key, input).grow(1.0).min_w(0.0)
 }
 
-fn rename_row(settings: &Settings, ingest: &IngestState, locked: bool) -> El {
-    let switch = Switch::new(settings.ingest.rename)
+fn rename_row(ingest: &IngestState, locked: bool) -> El {
+    let switch = Switch::new(ingest.options.rename)
         .label("Rename")
         .hide_label();
     let toggle = |state: &mut State, transaction: &mut Tx| {
@@ -270,7 +251,7 @@ fn rename_row(settings: &Settings, ingest: &IngestState, locked: bool) -> El {
         state.toggle_ingest_rename();
     };
     let switch = lockable_switch("rename-toggle", switch, toggle, locked);
-    let template = match settings.ingest.rename {
+    let template = match ingest.options.rename {
         true => file_name_template(ingest, locked),
         false => el().grow(1.0).min_w(0.0),
     };
@@ -283,10 +264,10 @@ fn rename_row(settings: &Settings, ingest: &IngestState, locked: bool) -> El {
         .child(template)
 }
 
-fn file_types_choice(settings: &Settings) -> El {
+fn file_types_choice(options: &IngestOptions) -> El {
     let selected = FILE_TYPES
         .iter()
-        .position(|&file_types| file_types == settings.ingest.file_types);
+        .position(|&file_types| file_types == options.file_types);
     let labels = ["RAW", "JPEG", "All"];
     let control = SegmentedControl::new(&labels, selected)
         .label("File types")
@@ -302,10 +283,8 @@ fn file_types_choice(settings: &Settings) -> El {
         .key("ingest-file-types")
 }
 
-fn locks_choice(settings: &Settings) -> El {
-    let selected = LOCKS
-        .iter()
-        .position(|&locks| locks == settings.ingest.locks);
+fn locks_choice(options: &IngestOptions) -> El {
+    let selected = LOCKS.iter().position(|&locks| locks == options.locks);
     let labels = ["Locked", "Unlocked", "All"];
     let control = SegmentedControl::new(&labels, selected)
         .label("Lock state")
@@ -321,8 +300,8 @@ fn locks_choice(settings: &Settings) -> El {
         .key("ingest-locks")
 }
 
-fn rated_only_switch(settings: &Settings, locked: bool) -> El {
-    let switch = Switch::new(settings.ingest.rated_only)
+fn rated_only_switch(options: &IngestOptions, locked: bool) -> El {
+    let switch = Switch::new(options.rated_only)
         .label("Rated only")
         .hide_label();
     let toggle = |state: &mut State, transaction: &mut Tx| {
@@ -332,8 +311,8 @@ fn rated_only_switch(settings: &Settings, locked: bool) -> El {
     lockable_switch("rated-only", switch, toggle, locked)
 }
 
-fn skip_row(settings: &Settings, locked: bool) -> El {
-    let disabled = locked || !settings.ingest.skip_ingested;
+fn skip_row(options: &IngestOptions, locked: bool) -> El {
+    let disabled = locked || !options.skip_ingested;
     let label = text("Copy missing files")
         .font(type_::BODY)
         .color(if disabled {
@@ -346,13 +325,13 @@ fn skip_row(settings: &Settings, locked: bool) -> El {
         .min_w(0.0)
         .gap(space::L)
         .center_y()
-        .child(skip_ingested_switch(settings, locked))
+        .child(skip_ingested_switch(options, locked))
         .child(el().pl(space::XXL).child(label))
-        .child(copy_missing_switch(settings, disabled))
+        .child(copy_missing_switch(options, disabled))
 }
 
-fn skip_ingested_switch(settings: &Settings, locked: bool) -> El {
-    let switch = Switch::new(settings.ingest.skip_ingested)
+fn skip_ingested_switch(options: &IngestOptions, locked: bool) -> El {
+    let switch = Switch::new(options.skip_ingested)
         .label("Skip ingested")
         .hide_label();
     let toggle = |state: &mut State, transaction: &mut Tx| {
@@ -362,8 +341,8 @@ fn skip_ingested_switch(settings: &Settings, locked: bool) -> El {
     lockable_switch("skip-ingested", switch, toggle, locked)
 }
 
-fn copy_missing_switch(settings: &Settings, disabled: bool) -> El {
-    let switch = Switch::new(settings.ingest.copy_missing)
+fn copy_missing_switch(options: &IngestOptions, disabled: bool) -> El {
+    let switch = Switch::new(options.copy_missing)
         .label("Copy missing files")
         .hide_label();
     let toggle = |state: &mut State, transaction: &mut Tx| {
@@ -374,14 +353,14 @@ fn copy_missing_switch(settings: &Settings, disabled: bool) -> El {
 }
 
 fn template_choice(state: &State, locked: bool) -> El {
-    let applies = state.settings.ingest.apply_template;
+    let applies = state.ingest.options.apply_template;
     let switch = Switch::new(applies).label("Apply template").hide_label();
     let toggle = |state: &mut State, transaction: &mut Tx| {
         transaction.instant();
         state.toggle_ingest_template();
     };
     let switch = lockable_switch("apply-template", switch, toggle, locked);
-    let chosen = state.settings.metadata_template.as_ref();
+    let chosen = state.metadata_tools.active_template_file.as_ref();
     let remove_label = chosen.map(|_| "Clear template");
     row()
         .grow(1.0)
@@ -402,10 +381,8 @@ fn template_choice(state: &State, locked: bool) -> El {
         )
 }
 
-fn verify_switch(settings: &Settings, locked: bool) -> El {
-    let switch = Switch::new(settings.ingest.verify)
-        .label("Verify")
-        .hide_label();
+fn verify_switch(options: &IngestOptions, locked: bool) -> El {
+    let switch = Switch::new(options.verify).label("Verify").hide_label();
     let toggle = |state: &mut State, transaction: &mut Tx| {
         transaction.instant();
         state.toggle_ingest_verify();
@@ -413,8 +390,8 @@ fn verify_switch(settings: &Settings, locked: bool) -> El {
     lockable_switch("verify", switch, toggle, locked)
 }
 
-fn eject_when_done_switch(settings: &Settings) -> El {
-    let switch = Switch::new(settings.ingest.eject_when_done)
+fn eject_when_done_switch(options: &IngestOptions) -> El {
+    let switch = Switch::new(options.eject_when_done)
         .label("Eject when done")
         .hide_label();
     let toggle = |state: &mut State, transaction: &mut Tx| {

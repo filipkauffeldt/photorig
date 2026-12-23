@@ -8,11 +8,13 @@ use serde::de::DeserializeOwned;
 
 use crate::folder_history::FolderHistory;
 use crate::folder_identity::ViewedFolders;
+use crate::ingest::IngestOptions;
 use crate::panels::Panels;
 use crate::recent_templates::RecentTemplates;
 use crate::saved_folder_view::SavedFolderView;
 use crate::sidebar_layout::SidebarLayout;
 use crate::state::{DialogFolders, KEPT_FOLDER_VIEWS};
+use crate::thumbnails_per_row::ThumbnailsPerRow;
 
 const FOLDERS_DIALOG: &str = "folders";
 const SETUP_FILES_DIALOG: &str = "setup_files";
@@ -38,6 +40,9 @@ pub(crate) struct SavedState {
     pub(crate) last_destination: Option<String>,
     pub(crate) panels: Panels,
     pub(crate) sidebar_layout: SidebarLayout,
+    pub(crate) ingest_options: IngestOptions,
+    pub(crate) active_template: Option<PathBuf>,
+    pub(crate) thumbnails_per_row: ThumbnailsPerRow,
 }
 
 #[derive(Debug)]
@@ -49,6 +54,9 @@ pub(crate) enum Change {
     LastDestination(String),
     Panels(Panels),
     SidebarLayout(SidebarLayout),
+    IngestOptions(IngestOptions),
+    ActiveTemplate(Option<PathBuf>),
+    ThumbnailsPerRow(ThumbnailsPerRow),
 }
 
 #[derive(Default)]
@@ -98,6 +106,11 @@ impl Records {
             last_destination: database.last_destination()?,
             panels: decoded_or_default(database.panels()?),
             sidebar_layout: decoded_or_default(database.sidebar_layout()?),
+            ingest_options: decoded_or_default(database.ingest_options()?),
+            active_template: database.active_template()?,
+            thumbnails_per_row: (database.thumbnails_per_row()?)
+                .map(ThumbnailsPerRow::new)
+                .unwrap_or_default(),
         };
         Ok((Self { database, known }, saved))
     }
@@ -140,6 +153,9 @@ pub(super) fn write(
         Change::LastDestination(name) => writing.set_last_destination(name)?,
         Change::Panels(panels) => writing.set_panels(&toml::to_string(panels)?)?,
         Change::SidebarLayout(layout) => writing.set_sidebar_layout(&toml::to_string(layout)?)?,
+        Change::IngestOptions(options) => writing.set_ingest_options(&toml::to_string(options)?)?,
+        Change::ActiveTemplate(template) => writing.set_active_template(template.as_deref())?,
+        Change::ThumbnailsPerRow(per_row) => writing.set_thumbnails_per_row(per_row.count())?,
     }
     Ok(())
 }

@@ -195,10 +195,10 @@ fn a_template_chosen_in_settings_is_forgotten_when_it_is_removed() {
     app.click("template-browse");
     app.runtime.resolve_file_dialog(Some(template)).unwrap();
     app.settle();
-    assert!(app.saved_settings().contains("metadata_template"));
+    assert!(app.saved_state().active_template.is_some());
     app.click("template-clear");
 
-    assert!(!app.saved_settings().contains("metadata_template"));
+    assert_eq!(app.saved_state().active_template, None);
 }
 
 fn alt() -> Mods {
@@ -404,7 +404,10 @@ fn applying_a_template_fills_every_selected_photo_from_its_own_name_as_one_undo_
     assert!(matches!(app.state().overlay.top, Overlay::None));
     app.click_text("Undo");
     assert!((0..3).all(|index| fields_of(&app, index) == untouched));
-    assert_eq!(app.state().settings.metadata_template, Some(template));
+    assert_eq!(
+        app.state().metadata_tools.active_template_file,
+        Some(template)
+    );
 }
 
 const MIXED_MODES_TEMPLATE: &str = r#"
@@ -515,7 +518,8 @@ fn a_mode_left_in_the_settings_file_is_ignored_and_not_written_back() {
     app.click("template0");
 
     assert_eq!(city_in(&app, 0).as_deref(), Some("Chemnitz"));
-    assert!(!app.saved_settings().is_empty());
+    app.runtime.update(|state, _| state.toggle_auto_advance());
+    assert!(app.saved_settings().contains("auto_advance = true"));
     assert!(!app.saved_settings().contains("apply_mode"));
 }
 
@@ -585,7 +589,10 @@ fn clicking_the_template_name_opens_the_picker_and_choosing_changes_no_photo() {
     app.click("template1");
 
     assert!(matches!(app.state().overlay.top, Overlay::None));
-    assert_eq!(app.state().settings.metadata_template, Some(second));
+    assert_eq!(
+        app.state().metadata_tools.active_template_file,
+        Some(second)
+    );
     assert_eq!(untouched_cities(&app), before);
     assert!(!app.shows_text("Applied 1 field to 3 photos"));
 }
@@ -643,7 +650,10 @@ fn without_an_active_template_the_row_says_so_and_apply_and_the_shortcut_open_th
             .iter()
             .all(|city| city.as_deref() == Some("Chemnitz"))
     );
-    assert_eq!(app.state().settings.metadata_template, Some(template));
+    assert_eq!(
+        app.state().metadata_tools.active_template_file,
+        Some(template)
+    );
 }
 
 #[test]
@@ -672,12 +682,18 @@ fn the_sidebar_and_the_ingest_sheet_share_one_active_template() {
     });
     app.settle();
     assert!(app.shows_text("a-ingest"));
-    assert_eq!(app.state().settings.metadata_template, Some(from_ingest));
+    assert_eq!(
+        app.state().metadata_tools.active_template_file,
+        Some(from_ingest)
+    );
 
     app.click("template-name");
     app.click("template1");
     assert!(app.shows_text("b-sidebar"));
-    assert_eq!(app.state().settings.ingest_template(), Some(&from_sidebar));
+    let state = app.state();
+    let applied = (state.ingest.options)
+        .template_to_apply(state.metadata_tools.active_template_file.as_deref());
+    assert_eq!(applied, Some(from_sidebar.as_path()));
 }
 
 #[test]
@@ -708,7 +724,7 @@ fn a_template_that_cannot_be_read_changes_nothing_and_says_so() {
 
     assert_eq!(fields_of(&app, 0), before);
     assert!(app.shows_text("Unreadable template"));
-    assert_eq!(app.state().settings.metadata_template, None);
+    assert_eq!(app.state().metadata_tools.active_template_file, None);
 }
 
 fn open_menu_on(app: &mut Harness, index: usize) {

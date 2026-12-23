@@ -7,14 +7,16 @@ use super::records::{Change, ListsAsLastSaved, SaveError, write};
 use crate::config_files;
 use crate::folder_history::FolderHistory;
 use crate::folder_identity::{FolderSet, ViewedFolders};
+use crate::ingest::IngestOptions;
 use crate::panels::Panels;
 use crate::recent_templates::RecentTemplates;
 use crate::saved_folder_view::SavedFolderView;
 use crate::sidebar_layout::SidebarLayout;
 use crate::state::DialogFolders;
+use crate::thumbnails_per_row::ThumbnailsPerRow;
 
 const FOLDER_VIEWS_FORMAT_VERSION: u32 = 1;
-const RETIRED_SETTINGS_KEYS: [&str; 9] = [
+const RETIRED_SETTINGS_KEYS: [&str; 11] = [
     "recent_folders",
     "folders_by_recency",
     "views_by_recency",
@@ -24,9 +26,13 @@ const RETIRED_SETTINGS_KEYS: [&str; 9] = [
     "forgotten_templates",
     "dialog_folders",
     "panels",
+    "metadata_template",
+    "ingest",
 ];
-const UPLOADS_TABLE: &str = "uploads";
-const RETIRED_UPLOADS_KEY: &str = "last_destination";
+const RETIRED_KEYS_IN_TABLES: [(&str, &str); 2] = [
+    ("uploads", "last_destination"),
+    ("general", "thumbnails_per_row"),
+];
 
 // One per group of data, not per file, so that keys taken from settings.toml later still get read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,13 +40,19 @@ enum Source {
     FoldersAndPanelsInSettings,
     SidebarLayout,
     FolderViews,
+    JobChoicesInSettings,
 }
 
 impl Source {
-    const ALL: [Source; 3] = [
+    const ALL: [Source; 4] = [
         Source::FoldersAndPanelsInSettings,
         Source::SidebarLayout,
         Source::FolderViews,
+        Source::JobChoicesInSettings,
+    ];
+    const IN_SETTINGS: [Source; 2] = [
+        Source::FoldersAndPanelsInSettings,
+        Source::JobChoicesInSettings,
     ];
 
     fn recorded_name(self) -> &'static str {
@@ -48,6 +60,7 @@ impl Source {
             Source::FoldersAndPanelsInSettings => "folders and panels in settings.toml",
             Source::SidebarLayout => "sidebar.toml",
             Source::FolderViews => "folder-views.toml",
+            Source::JobChoicesInSettings => "job choices in settings.toml",
         }
     }
 }
@@ -65,9 +78,15 @@ pub(super) struct OldSources {
     pub(crate) folder_views: Option<PathBuf>,
 }
 
+#[derive(Debug, Default)]
+pub(crate) struct OldSettingsState {
+    folders_and_panels: OldFoldersAndPanels,
+    job_choices: OldJobChoices,
+}
+
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
-pub(crate) struct OldSettingsState {
+struct OldFoldersAndPanels {
     #[serde(with = "crate::saved_path::list")]
     recent_folders: Vec<PathBuf>,
     #[serde(with = "crate::saved_path::list")]
@@ -91,6 +110,29 @@ struct OldUploadsState {
     last_destination: Option<String>,
 }
 
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct OldJobChoices {
+    #[serde(with = "crate::saved_path::option")]
+    metadata_template: Option<PathBuf>,
+    ingest: Option<OldIngest>,
+    general: OldGeneral,
+}
+
+#[derive(Debug, Deserialize)]
+struct OldIngest {
+    #[serde(default, with = "crate::saved_path::option")]
+    template: Option<PathBuf>,
+    #[serde(flatten)]
+    options: IngestOptions,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct OldGeneral {
+    thumbnails_per_row: Option<ThumbnailsPerRow>,
+}
+
 pub(crate) fn state_keys_in(settings_toml: &str) -> toml::Table {
     let Ok(mut settings) = toml::from_str::<toml::Table>(settings_toml) else {
         return toml::Table::new();
@@ -99,22 +141,29 @@ pub(crate) fn state_keys_in(settings_toml: &str) -> toml::Table {
         .into_iter()
         .filter_map(|key| Some((key.to_owned(), settings.remove(key)?)))
         .collect();
-    let last_destination = settings
-        .get_mut(UPLOADS_TABLE)
-        .and_then(toml::Value::as_table_mut)
-        .and_then(|uploads| uploads.remove(RETIRED_UPLOADS_KEY));
-    if let Some(name) = last_destination {
-        let uploads = toml::Table::from_iter([(RETIRED_UPLOADS_KEY.to_owned(), name)]);
-        state_keys.insert(UPLOADS_TABLE.into(), uploads.into());
+    for (table, key) in RETIRED_KEYS_IN_TABLES {
+        let value = settings
+            .get_mut(table)
+            .and_then(toml::Value::as_table_mut)
+            .and_then(|table| table.remove(key));
+        if let Some(value) = value {
+            let kept = toml::Table::from_iter([(key.to_owned(), value)]);
+            state_keys.insert(table.into(), kept.into());
+        }
     }
     state_keys
 }
 
 impl OldSettingsState {
     pub(crate) fn from_keys(keys: toml::Table) -> Result<Self, toml::de::Error> {
-        keys.try_into()
+        Ok(Self {
+            folders_and_panels: keys.clone().try_into()?,
+            job_choices: keys.try_into()?,
+        })
     }
+}
 
+impl OldFoldersAndPanels {
     fn into_changes(self) -> Vec<Change> {
         let mut folders_by_recency = self.folders_by_recency;
         if let Some(last_opened) = self.last_opened_folder {
@@ -140,6 +189,25 @@ impl OldSettingsState {
             self.uploads.last_destination.map(Change::LastDestination),
             self.panels
                 .map(|panels| Change::Panels(panels.with_the_filmstrip_off_its_old_default())),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    }
+}
+
+impl OldJobChoices {
+    fn into_changes(self) -> Vec<Change> {
+        let (ingest_template, options) = match self.ingest {
+            Some(ingest) => (ingest.template, Some(ingest.options)),
+            None => (None, None),
+        };
+        // PhotoRig 0.x kept a second template under `[ingest]`, which wins over the other.
+        let active_template = ingest_template.or(self.metadata_template);
+        [
+            options.map(Change::IngestOptions),
+            active_template.map(|template| Change::ActiveTemplate(Some(template))),
+            (self.general.thumbnails_per_row).map(Change::ThumbnailsPerRow),
         ]
         .into_iter()
         .flatten()
@@ -173,8 +241,9 @@ impl FoundInSource {
 }
 
 pub(super) fn is_still_to_import_settings(database: &StateDatabase) -> bool {
-    let source = Source::FoldersAndPanelsInSettings.recorded_name();
-    !matches!(database.is_imported(source), Ok(true))
+    Source::IN_SETTINGS
+        .into_iter()
+        .any(|source| !matches!(database.is_imported(source.recorded_name()), Ok(true)))
 }
 
 pub(super) fn import(database: &mut StateDatabase, mut old: OldSources) -> Result<(), SaveError> {
@@ -220,15 +289,27 @@ fn import_source(
 
 fn read_old_source(source: Source, old: &mut OldSources) -> OldData<FoundInSource> {
     match source {
-        Source::FoldersAndPanelsInSettings => match std::mem::take(&mut old.settings) {
-            OldData::Read(settings) => OldData::Read(FoundInSource {
-                changes: settings.into_changes(),
-                file_to_delete: None,
-            }),
-            OldData::RetryNextStart => OldData::RetryNextStart,
-        },
+        Source::FoldersAndPanelsInSettings => read_old_settings(&mut old.settings, |settings| {
+            std::mem::take(&mut settings.folders_and_panels).into_changes()
+        }),
+        Source::JobChoicesInSettings => read_old_settings(&mut old.settings, |settings| {
+            std::mem::take(&mut settings.job_choices).into_changes()
+        }),
         Source::SidebarLayout => read_old_file(old.sidebar_layout.as_deref(), read_sidebar_layout),
         Source::FolderViews => read_old_file(old.folder_views.as_deref(), read_folder_views),
+    }
+}
+
+fn read_old_settings(
+    settings: &mut OldData<OldSettingsState>,
+    take_changes: fn(&mut OldSettingsState) -> Vec<Change>,
+) -> OldData<FoundInSource> {
+    match settings {
+        OldData::Read(settings) => OldData::Read(FoundInSource {
+            changes: take_changes(settings),
+            file_to_delete: None,
+        }),
+        OldData::RetryNextStart => OldData::RetryNextStart,
     }
 }
 

@@ -7,8 +7,8 @@ use crate::problem::Problem;
 
 impl State {
     pub(crate) fn toggle_eject_when_done(&mut self) {
-        self.settings.ingest.eject_when_done = !self.settings.ingest.eject_when_done;
-        self.save_settings();
+        self.ingest.options.eject_when_done = !self.ingest.options.eject_when_done;
+        self.save_ingest_options();
     }
 
     pub(super) fn eject_finished_card_if_asked(&mut self, card: CardId) {
@@ -16,7 +16,7 @@ impl State {
             .ingest
             .run_mut(card)
             .is_some_and(|run| run.finished_with_every_file_present());
-        if is_safe_to_remove && self.settings.ingest.eject_when_done {
+        if is_safe_to_remove && self.ingest.options.eject_when_done {
             self.eject_card_in_background(card);
         }
     }

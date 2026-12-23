@@ -13,6 +13,10 @@ impl State {
         self.uploads_ui.last_destination = saved.last_destination;
         self.window.panels = saved.panels;
         self.sidebar_layout = saved.sidebar_layout;
+        self.ingest.options = saved.ingest_options;
+        self.metadata_tools.active_template_file = saved.active_template;
+        self.browsing
+            .set_thumbnails_per_row(saved.thumbnails_per_row);
         self.state_writer = writer;
     }
 
@@ -40,6 +44,21 @@ impl State {
 
     pub(crate) fn save_panels(&self) {
         self.state_writer.save(Change::Panels(self.window.panels));
+    }
+
+    pub(super) fn save_ingest_options(&self) {
+        let options = self.ingest.options.clone();
+        self.state_writer.save(Change::IngestOptions(options));
+    }
+
+    pub(super) fn save_active_template(&self) {
+        let template = self.metadata_tools.active_template_file.clone();
+        self.state_writer.save(Change::ActiveTemplate(template));
+    }
+
+    pub(super) fn save_thumbnails_per_row(&self) {
+        let per_row = self.browsing.grid().thumbnails_per_row();
+        self.state_writer.save(Change::ThumbnailsPerRow(per_row));
     }
 
     pub(crate) fn toggle_sidebar_group(&mut self, group: FoldedGroup) {

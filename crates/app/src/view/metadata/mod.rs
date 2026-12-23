@@ -84,7 +84,7 @@ pub(super) fn metadata_sidebar(state: &State, popups: &mut Vec<El>) -> El {
         .child(overlay_scrolled(scrolling_panel(&parts, popups)))
         .child(actions::action_bar(
             &state.metadata_tools,
-            state.settings.metadata_template.as_deref(),
+            state.metadata_tools.active_template_file.as_deref(),
         ))
 }
 

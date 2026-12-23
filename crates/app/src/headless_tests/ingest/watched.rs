@@ -15,7 +15,7 @@ fn app_with_a_watched_folder(folder: PathBuf, destination: PathBuf) -> Harness {
 
 fn watch_folder_in(mut app: Harness, folder: PathBuf, destination: PathBuf) -> Harness {
     app.runtime.update(|state, _| {
-        state.settings.ingest.destination = Some(destination);
+        state.ingest.options.destination = Some(destination);
         state.ingest.watch_pace_for_tests = Some(UNHURRIED_ENOUGH_FOR_A_TEST);
         state.voice_memos.speaker = Speaker::Silent;
     });
@@ -76,9 +76,9 @@ fn a_watched_folder_names_by_hot_codes_and_a_video_takes_their_default() {
     let mut app = app_with_a_watched_folder(card, shoot.destination());
     let _codes = load_code_files(&mut app, &[("codes.txt", codes)]);
     app.runtime.update(|state, _| {
-        state.settings.ingest.folder_template = "[desk]".into();
-        state.settings.ingest.rename = true;
-        state.settings.ingest.file_name_template = "[desk]_{filename:0,2}".into();
+        state.ingest.options.folder_template = "[desk]".into();
+        state.ingest.options.rename = true;
+        state.ingest.options.file_name_template = "[desk]_{filename:0,2}".into();
     });
 
     app.click("start-ingest");
@@ -97,7 +97,7 @@ fn photos_stay_in_the_grid_when_a_watched_folder_comes_back() {
     let card = shoot.card("Incoming", &[("a1.NEF", 1)]);
     let mut app = app_with_a_watched_folder(card.clone(), shoot.destination());
     app.runtime.update(|state, _| {
-        state.settings.ingest.folder_template = "{date}".into();
+        state.ingest.options.folder_template = "{date}".into();
     });
     app.click("start-ingest");
     wait_for_the_row(&mut app, "1 ingested", None);

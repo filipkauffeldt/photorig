@@ -6,9 +6,9 @@ use super::batch_jobs::batch_progress_slot;
 use super::files_not_shown::footer_notice;
 use super::greyed_out_without_photos;
 use super::marks::{grouped_thousands, tag_square};
-use crate::settings::ThumbnailsPerRow;
 use crate::state::{Browsing, Photos, State, ViewMode};
 use crate::theme::{colors, kit, size, space, type_};
+use crate::thumbnails_per_row::ThumbnailsPerRow;
 
 pub(super) fn sheet_footer(state: &State) -> El {
     let keymap_error =
@@ -35,7 +35,7 @@ pub(super) fn sheet_footer(state: &State) -> El {
                 auto_advance_toggle(general.auto_advance),
                 view_control(
                     &state.browsing,
-                    general.thumbnails_per_row,
+                    state.browsing.grid().thumbnails_per_row(),
                     state
                         .photos
                         .shows_only_a_preview_of(state.browsing.cursor()),

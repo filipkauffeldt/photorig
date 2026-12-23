@@ -227,8 +227,9 @@ impl State {
     }
 
     pub(crate) fn set_metadata_template(&mut self, template: Option<PathBuf>) {
-        self.settings.metadata_template = template;
-        self.save_metadata_settings();
+        self.metadata_tools.active_template_file = template;
+        self.save_active_template();
+        self.apply_metadata_settings();
     }
 
     fn save_metadata_settings(&mut self) {

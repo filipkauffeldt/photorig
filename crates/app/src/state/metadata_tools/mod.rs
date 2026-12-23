@@ -11,12 +11,15 @@ pub(crate) use metadata_commands::CopiedMetadata;
 pub(crate) use template_editor::{EditorStep, OpenedFile, TemplateEditor, UnsavedAnswer};
 pub(crate) use template_picker::{TemplateChoice, TemplatePickerPurpose, TemplateSource};
 
+use std::path::PathBuf;
+
 use photorig_meta::MetadataTemplate;
 
 use crate::metadata::CodeTables;
 use crate::recent_templates::RecentTemplates;
 
 pub(crate) struct MetadataTools {
+    pub(crate) active_template_file: Option<PathBuf>,
     codes: CodeTables,
     copied_metadata: Option<CopiedMetadata>,
     template_choices: Vec<TemplateChoice>,
@@ -31,6 +34,7 @@ pub(crate) struct MetadataTools {
 impl MetadataTools {
     pub(super) fn new() -> Self {
         Self {
+            active_template_file: None,
             codes: CodeTables::default(),
             copied_metadata: None,
             template_choices: Vec::new(),

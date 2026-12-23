@@ -68,6 +68,7 @@ mod synthetic;
 mod template_draft;
 mod template_name;
 mod theme;
+mod thumbnails_per_row;
 mod update_source;
 mod upload;
 mod view;

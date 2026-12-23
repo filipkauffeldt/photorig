@@ -9,6 +9,7 @@ mod landing;
 mod media;
 mod metadata_writer;
 mod name_codes;
+mod options;
 mod order;
 mod runs;
 mod timing_log;
@@ -24,7 +25,6 @@ use photorig_ingest::{CardWatcher, IngestHistory, WatchPace};
 use rune::{TextEdit, Waker};
 
 use crate::problem::Problem;
-use crate::settings::IngestDefaults;
 use crate::state::State;
 
 pub(crate) use arrivals::{Arrival, ArrivalKey, ArrivalState, Arrivals};
@@ -39,6 +39,7 @@ pub(crate) use free_space::{free_space_note, measure_free_space_in_background};
 pub(crate) use inbox::{Inbox, IngestMessage};
 pub(crate) use landing::first_file_landing_line;
 pub(crate) use media::{Media, media_mounted_at};
+pub(crate) use options::{IngestFileTypes, IngestLocks, IngestOptions};
 pub(crate) use order::{IngestOrder, OrderError};
 pub(crate) use runs::{
     CardProgress, CardRun, CardStatus, FailedFile, problem_details_of, summary_of,
@@ -62,6 +63,7 @@ impl Default for IngestForm {
 
 #[derive(Default)]
 pub(crate) struct IngestState {
+    pub(crate) options: IngestOptions,
     pub(crate) available: AvailableCards,
     pub(crate) form: IngestForm,
     pub(crate) runs: Vec<CardRun>,
@@ -93,11 +95,11 @@ impl IngestState {
         self.ledger = ledger;
     }
 
-    pub(crate) fn history_of(&self, chosen: &IngestDefaults) -> Option<IngestHistory> {
+    pub(crate) fn history(&self) -> Option<IngestHistory> {
         Some(IngestHistory {
             ledger_path: self.ledger.clone()?,
-            destination: chosen.destination.clone()?,
-            backup: chosen.backup.clone(),
+            destination: self.options.destination.clone()?,
+            backup: self.options.backup.clone(),
         })
     }
 
