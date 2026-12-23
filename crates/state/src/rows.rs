@@ -39,7 +39,7 @@ pub struct FolderViewRow {
 
 /// One transaction: all of what is written through it lands, or none of it.
 pub struct Writing<'database> {
-    transaction: Transaction<'database>,
+    pub(crate) transaction: Transaction<'database>,
 }
 
 impl StateDatabase {
