@@ -110,6 +110,22 @@ pub(super) fn read_canon_movie(
     describe(source, &directories, Vec::new()).map(Some)
 }
 
+pub(super) fn read_canon_movie_thumbnail(
+    source: &mut impl Source,
+    movie: &[IsoBox],
+) -> Result<Option<Preview>> {
+    let Some(metadata_box) = find_uuid(source, movie, CANON_METADATA_UUID)? else {
+        return Ok(None);
+    };
+    let metadata = read_children(source, metadata_box.body)?;
+    read_boxed_jpeg(
+        source,
+        find(&metadata, THUMBNAIL_BOX),
+        THUMBNAIL_JPEG_LENGTH_POSITION,
+        PreviewKind::ThumbnailBox,
+    )
+}
+
 pub(super) fn locate_xmp_box(source: &mut impl Source) -> Result<Option<Range<u64>>> {
     let top_level = read_children(source, 0..source.byte_length())?;
     Ok(find_uuid(source, &top_level, XMP_UUID)?.map(|xmp_box| xmp_box.body))

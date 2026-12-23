@@ -130,26 +130,13 @@ const RGBA_CHANNELS: usize = 4;
 // Shapes closer than this differ by rounding alone.
 const SHAPE_TOLERANCE: f64 = 0.01;
 
-/// The middle of `image` in the shape of `width` by `height`; the whole of it where its shape
-/// already is that.
-pub(crate) fn crop_to_shape(image: RgbaImage, (width, height): (u32, u32)) -> RgbaImage {
-    if width == 0 || height == 0 || image.width == 0 || image.height == 0 {
+/// The middle of `image` in the shape of `shape`; the whole of it where its shape already is
+/// that.
+pub(crate) fn crop_to_shape(image: RgbaImage, shape: (u32, u32)) -> RgbaImage {
+    let (kept_width, kept_height) = size_cropped_to_shape((image.width, image.height), shape);
+    if (kept_width, kept_height) == (image.width, image.height) {
         return image;
     }
-    let shape = f64::from(width) / f64::from(height);
-    let stored_shape = f64::from(image.width) / f64::from(image.height);
-    if (stored_shape / shape - 1.0).abs() <= SHAPE_TOLERANCE {
-        return image;
-    }
-    let (kept_width, kept_height) = match stored_shape > shape {
-        true => (
-            (f64::from(image.height) * shape).round() as u32,
-            image.height,
-        ),
-        false => (image.width, (f64::from(image.width) / shape).round() as u32),
-    };
-    let kept_width = kept_width.clamp(1, image.width);
-    let kept_height = kept_height.clamp(1, image.height);
     let left = (image.width - kept_width) / 2;
     let top = (image.height - kept_height) / 2;
     let row_bytes = image.width as usize * RGBA_CHANNELS;
@@ -168,6 +155,34 @@ pub(crate) fn crop_to_shape(image: RgbaImage, (width, height): (u32, u32)) -> Rg
         height: kept_height,
         pixels,
     }
+}
+
+pub(crate) fn size_cropped_to_shape(
+    (stored_width, stored_height): (u32, u32),
+    (width, height): (u32, u32),
+) -> (u32, u32) {
+    if width == 0 || height == 0 || stored_width == 0 || stored_height == 0 {
+        return (stored_width, stored_height);
+    }
+    let shape = f64::from(width) / f64::from(height);
+    let stored_shape = f64::from(stored_width) / f64::from(stored_height);
+    if (stored_shape / shape - 1.0).abs() <= SHAPE_TOLERANCE {
+        return (stored_width, stored_height);
+    }
+    let (kept_width, kept_height) = match stored_shape > shape {
+        true => (
+            (f64::from(stored_height) * shape).round() as u32,
+            stored_height,
+        ),
+        false => (
+            stored_width,
+            (f64::from(stored_width) / shape).round() as u32,
+        ),
+    };
+    (
+        kept_width.clamp(1, stored_width),
+        kept_height.clamp(1, stored_height),
+    )
 }
 
 pub fn resize_to_fit(image: RgbaImage, edge: u32) -> Result<RgbaImage> {
