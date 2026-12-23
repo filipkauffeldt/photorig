@@ -1,8 +1,10 @@
 mod following;
+mod jobs_by_photo;
 mod marks;
 mod preparing;
 mod saved_destinations;
 mod saved_queue;
+mod second_half;
 mod send_history;
 #[cfg(test)]
 mod test_uploads;
@@ -17,10 +19,12 @@ use photorig_transfer::{
 };
 use rune::Waker;
 
+use self::jobs_by_photo::JobsByPhoto;
 pub(crate) use self::marks::{UploadMark, UploadMarks};
 pub(crate) use self::preparing::{CanceledPreparation, Preparations};
 use self::saved_destinations::SavedDestinations;
 use self::saved_queue::{SavedQueue, saved_phase_of};
+pub(crate) use self::second_half::{AlreadyTaken, HeldJob, PresetKey};
 use self::send_history::SendHistory;
 use crate::saved_state::StateWriter;
 use crate::send::PlannedFile;
@@ -143,6 +147,7 @@ pub(crate) struct Uploads {
     jobs: Vec<UploadJobView>,
     jobs_revision: u64,
     recipes: HashMap<JobId, Recipe>,
+    jobs_by_photo: JobsByPhoto,
     temporary_files: HashMap<JobId, PathBuf>,
     handed_to_the_queue: HashSet<JobId>,
     held_in_the_queue: HashSet<JobId>,
@@ -168,6 +173,7 @@ impl Uploads {
             jobs: Vec::new(),
             jobs_revision: 0,
             recipes: HashMap::new(),
+            jobs_by_photo: JobsByPhoto::default(),
             temporary_files: HashMap::new(),
             handed_to_the_queue: HashSet::new(),
             held_in_the_queue: HashSet::new(),
@@ -274,6 +280,10 @@ impl Uploads {
             std::fs::remove_file(replaced_copy).ok();
         }
         self.show_in_the_list(job_id, &upload, phase, failure);
+        if let Some(replaced) = self.recipes.get(&job_id) {
+            self.jobs_by_photo.remove(&replaced.upload.photo, job_id);
+        }
+        self.jobs_by_photo.add(&upload.photo, job_id);
         self.recipes.insert(
             job_id,
             Recipe {
@@ -373,6 +383,14 @@ impl Uploads {
 
     pub(crate) fn replace_jobs(&mut self, jobs: Vec<UploadJobView>) {
         self.jobs = jobs;
+        self.jobs_revision += 1;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn forget_every_job(&mut self) {
+        self.jobs.clear();
+        self.recipes.clear();
+        self.jobs_by_photo.clear();
         self.jobs_revision += 1;
     }
 

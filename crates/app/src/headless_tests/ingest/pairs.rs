@@ -11,6 +11,8 @@ use crate::send::SendOptions;
 use crate::state::{UploadMark, UploadPhase};
 use crate::work_gate::WorkGate;
 
+mod auto_send;
+
 const RAW: &str = "IMG_0001.NEF";
 const JPEG: &str = "IMG_0001.JPG";
 

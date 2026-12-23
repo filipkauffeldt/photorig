@@ -48,17 +48,44 @@ impl PhotoUploads {
     }
 }
 
+// What the uploads list says of its photos, which outranks what was sent before.
+#[derive(Default)]
+struct JobMarks {
+    unfinished: HashSet<PathBuf>,
+    failed: HashSet<PathBuf>,
+}
+
+impl JobMarks {
+    fn rename(&mut self, from: &Path, to: &Path) {
+        rename_in(&mut self.unfinished, from, to);
+        rename_in(&mut self.failed, from, to);
+    }
+}
+
+fn rename_in(photos: &mut HashSet<PathBuf>, from: &Path, to: &Path) {
+    if photos.remove(from) {
+        photos.insert(to.to_owned());
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct UploadMarks {
     marks: HashMap<PathBuf, PhotoUploads>,
     waiting_photos: HashSet<PathBuf>,
+    jobs_say: JobMarks,
     destination_names: DestinationNames,
     writer: StateWriter,
 }
 
 impl UploadMarks {
     pub(crate) fn mark_of(&self, photo: &Path) -> Option<UploadMark> {
-        let mark = self.marks.get(photo).and_then(PhotoUploads::shown_mark)?;
+        let mark = if self.jobs_say.unfinished.contains(photo) {
+            UploadMark::Sending
+        } else if self.jobs_say.failed.contains(photo) {
+            UploadMark::Failed
+        } else {
+            self.marks.get(photo).and_then(PhotoUploads::shown_mark)?
+        };
         match mark {
             UploadMark::Sending if self.waiting_photos.contains(photo) => Some(UploadMark::Waiting),
             mark => Some(mark),
@@ -138,6 +165,8 @@ impl UploadMarks {
 
     pub(crate) fn carry_marks_along(&mut self, moves: &[MovedFile]) {
         for moved in moves {
+            self.jobs_say.rename(&moved.from, &moved.to);
+            rename_in(&mut self.waiting_photos, &moved.from, &moved.to);
             if let Some(uploads) = self.marks.remove(&moved.from) {
                 self.take_marks(&moved.to);
                 self.put_marks(moved, uploads);
@@ -191,9 +220,34 @@ impl UploadMarks {
 }
 
 impl Uploads {
-    pub(crate) fn find_the_waiting_photos(&mut self) {
+    // To be called whenever a job is added or changes its phase.
+    pub(crate) fn mark_the_photos_of_the_jobs(&mut self) {
+        let jobs_say = self.what_the_jobs_say();
         let waiting = self.photos_standing_still();
+        self.marks.jobs_say = jobs_say;
         self.marks.show_as_waiting(waiting);
+    }
+
+    fn what_the_jobs_say(&self) -> JobMarks {
+        let mut jobs_say = JobMarks::default();
+        for job in &self.jobs {
+            let marked = match job.phase {
+                UploadPhase::Failed => &mut jobs_say.failed,
+                phase if !phase.is_finished() => &mut jobs_say.unfinished,
+                _ => continue,
+            };
+            if let Some(photo) = self.photo_of_any(job.job)
+                && !marked.contains(photo)
+            {
+                marked.insert(photo.clone());
+            }
+        }
+        jobs_say
+    }
+
+    fn photo_of_any(&self, job: JobId) -> Option<&PathBuf> {
+        (self.recipes.get(&job).map(|recipe| &recipe.upload.photo))
+            .or_else(|| self.preparations.photo_not_yet_planned(job))
     }
 
     // A spinner keeps the window drawing, and a server can be waited for during hours. So a photo
@@ -254,7 +308,9 @@ fn now_to_the_second() -> chrono::DateTime<chrono::Utc> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::uploads::test_uploads::queued_send_of;
+    use crate::saved_state::{saved_in, writer_into};
+    use crate::state::uploads::test_uploads::{no_codes, queued_send_of};
+    use photorig_transfer::UploadEvent;
 
     fn outcomes_newest_first(uploads: &Uploads, photo: &str) -> Vec<KeptMark> {
         (uploads.marks.sends_newest_first(Path::new(photo)))
@@ -340,5 +396,71 @@ mod tests {
             outcomes_newest_first(&uploads, "/b/1.NEF"),
             [KeptMark::Failed, KeptMark::Sent]
         );
+    }
+
+    #[test]
+    fn a_failed_file_outranks_a_sent_one_once_nothing_is_going_also_after_a_restart() {
+        let folder = tempfile::tempdir().unwrap();
+        let photo = folder.path().join("1.NEF");
+        std::fs::write(&photo, b"raw").unwrap();
+        let photo_text = photo.to_str().unwrap();
+        for failed_file in [0, 1] {
+            for order in [[0, 1], [1, 0]] {
+                let database = folder.path().join(format!("{failed_file}{order:?}.sqlite"));
+                let mut uploads = Uploads::new();
+                uploads.keep_saved_by(writer_into(&database), Vec::new());
+                let jobs = [0, 1].map(|_| {
+                    let mut upload = queued_send_of(photo_text, "agency");
+                    upload.planned.source = photo.clone();
+                    uploads.enqueue(upload)
+                });
+                let mut shown = Vec::new();
+                for end in order {
+                    let job = jobs[end];
+                    let (event, outcome) = match end == failed_file {
+                        true => (failed(job), KeptMark::Failed),
+                        false => (succeeded(job), KeptMark::Sent),
+                    };
+                    uploads.apply(&event);
+                    uploads.record_the_send_of(job, outcome);
+                    uploads.mark_the_photos_of_the_jobs();
+                    shown.push(uploads.marks.mark_of(&photo));
+                }
+                uploads.save_the_queue_and_wait();
+                let saved = saved_in(&database);
+                let mut restarted = Uploads::new();
+                restarted.keep_saved_by(writer_into(&database), saved.upload_marks);
+                restarted.restore(saved.upload_queue, &no_codes());
+
+                let case = format!("file {failed_file} failed, ending {order:?}");
+                assert_eq!(
+                    shown,
+                    [Some(UploadMark::Sending), Some(UploadMark::Failed)],
+                    "{case}"
+                );
+                assert_eq!(
+                    restarted.marks.mark_of(&photo),
+                    Some(UploadMark::Failed),
+                    "{case}, restarted"
+                );
+            }
+        }
+    }
+
+    fn failed(job: JobId) -> UploadEvent {
+        UploadEvent::Failed {
+            job,
+            file_name: "1.NEF".into(),
+            reason: "refused".into(),
+            trust_problem: None,
+        }
+    }
+
+    fn succeeded(job: JobId) -> UploadEvent {
+        UploadEvent::Succeeded {
+            job,
+            file_name: "1.NEF".into(),
+            remote_file_name: "1.NEF".into(),
+        }
     }
 }

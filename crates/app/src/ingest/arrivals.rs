@@ -72,6 +72,16 @@ impl Arrivals {
         }
     }
 
+    pub(crate) fn landed_before(&self, key: ArrivalKey, file: &Path) -> Option<&ImageRecord> {
+        (self.landed_at.get(file).into_iter().flatten()).find_map(|&position| {
+            let arrival = &self.in_listing_order[position];
+            match &arrival.state {
+                ArrivalState::Landed(record) if arrival.key != key => Some(&**record),
+                _ => None,
+            }
+        })
+    }
+
     // What landed as one half alone is shown by the pair from now on.
     pub(crate) fn withdraw_other_halves(&mut self, key: ArrivalKey, pair: &ImageRecord) {
         let files = [Some(&pair.path), pair.companion.as_ref()];

@@ -98,7 +98,7 @@ The joined file uses no number of its own, so with `{seq}` the numbering can hav
 
 The two files then behave as any RAW and JPEG pair: one photo that you rename, move, delete and send as one. What you set on the first file while you waited for the second (rating, tag, color label, caption, keywords) is written to the second, and undoing it changes both. What only the camera wrote into the first file stays there.
 
-A file that was queued or sent before the second one arrived stays as it was queued. Send the photo again to include the other file.
+A send you started yourself before the second file arrived stays as it was queued: send the photo again to include the other file. [Auto-send](/docs/transmit) adds it for you.
 
 ## Summary and ejecting
 

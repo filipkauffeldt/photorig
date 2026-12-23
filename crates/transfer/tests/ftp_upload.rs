@@ -898,6 +898,124 @@ fn a_waiting_job_tries_at_once_on_retry_and_ends_at_once_on_cancel() {
     queue.shutdown();
 }
 
+// The server stops the worker before the first byte, during the file and after the last one.
+#[test]
+fn a_job_is_withdrawn_only_while_nothing_of_it_is_going_out_or_has_arrived() {
+    for (hold_at, can_be_withdrawn) in [
+        (HoldAt::Login, true),
+        (HoldAt::Data, false),
+        (HoldAt::Confirmation, false),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let server_root = temp.path().join("remote");
+        std::fs::create_dir(&server_root).unwrap();
+        let behavior = ServerBehavior {
+            hold_at: Some(hold_at),
+            ..ServerBehavior::default()
+        };
+        let (address, server) = ScriptedFtpServer::spawn(&server_root, behavior);
+        let source =
+            write_generated_file(temp.path(), "a.jpg", LARGER_THAN_SOCKET_BUFFERS as usize);
+        let (events, event_receiver) = std::sync::mpsc::channel();
+        let queue = UploadQueue::start_with(events, quick_options());
+        let job = queue.enqueue(upload_job(&source, ftp_destination(address, "/incoming")));
+        server.wait_until_holding();
+
+        let withdrawn = queue.withdraw_if_nothing_has_arrived(job);
+        server.release();
+
+        assert_eq!(withdrawn, can_be_withdrawn, "{hold_at:?}");
+        let events = collect_events_until_settled(&event_receiver, 1);
+        match can_be_withdrawn {
+            true => {
+                assert!(matches!(events.last(), Some(UploadEvent::Canceled { .. })));
+                assert!(!server_root.join("incoming/a.jpg").exists());
+            }
+            false => {
+                assert_succeeded(&events, job);
+                assert!(!queue.withdraw_if_nothing_has_arrived(job), "{hold_at:?}");
+            }
+        }
+        queue.shutdown();
+    }
+}
+
+#[test]
+fn a_job_waiting_for_its_server_is_withdrawn() {
+    let temp = tempfile::tempdir().unwrap();
+    let (queue, job, events) = waiting_job(temp.path());
+
+    let withdrawn = queue.withdraw_if_nothing_has_arrived(job);
+
+    assert!(withdrawn);
+    assert!(matches!(next_event(&events), UploadEvent::Canceled { .. }));
+    queue.shutdown();
+}
+
+#[test]
+fn a_job_that_waits_to_resume_a_part_file_is_withdrawn() {
+    let temp = tempfile::tempdir().unwrap();
+    let server_root = temp.path().join("remote");
+    std::fs::create_dir(&server_root).unwrap();
+    let behavior = ServerBehavior {
+        drop_after_bytes: Some(1024),
+        ..ServerBehavior::default()
+    };
+    let (address, _server) = ScriptedFtpServer::spawn(&server_root, behavior);
+    let source = write_generated_file(temp.path(), "a.jpg", LARGER_THAN_SOCKET_BUFFERS as usize);
+    let (events, event_receiver) = std::sync::mpsc::channel();
+    let options = QueueOptions {
+        first_retry_delay: Duration::from_secs(30),
+        ..quick_options()
+    };
+    let queue = UploadQueue::start_with(events, options);
+    let job = queue.enqueue(upload_job(&source, ftp_destination(address, "/incoming")));
+    while !matches!(next_event(&event_receiver), UploadEvent::Retrying { .. }) {}
+
+    let withdrawn = queue.withdraw_if_nothing_has_arrived(job);
+
+    assert!(withdrawn);
+    while !matches!(next_event(&event_receiver), UploadEvent::Canceled { .. }) {}
+    assert!(!server_root.join("incoming/a.jpg").exists());
+    queue.shutdown();
+}
+
+#[test]
+fn a_job_still_waiting_for_its_turn_is_withdrawn_and_never_starts() {
+    let temp = tempfile::tempdir().unwrap();
+    let server_root = temp.path().join("remote");
+    std::fs::create_dir(&server_root).unwrap();
+    let behavior = ServerBehavior {
+        hold_at: Some(HoldAt::Login),
+        ..ServerBehavior::default()
+    };
+    let (address, server) = ScriptedFtpServer::spawn(&server_root, behavior);
+    let first = write_generated_file(temp.path(), "a.jpg", 9);
+    let second = write_generated_file(temp.path(), "b.jpg", 9);
+    let (events, event_receiver) = std::sync::mpsc::channel();
+    let options = QueueOptions {
+        parallel_uploads_per_destination: 1,
+        ..quick_options()
+    };
+    let queue = UploadQueue::start_with(events, options);
+    let destination = ftp_destination(address, "/incoming");
+    queue.enqueue(upload_job(&first, destination.clone()));
+    let waiting = queue.enqueue(upload_job(&second, destination));
+    server.wait_until_holding();
+
+    let withdrawn = queue.withdraw_if_nothing_has_arrived(waiting);
+    server.release();
+
+    assert!(withdrawn);
+    let events = collect_events_until_settled(&event_receiver, 2);
+    let started_the_withdrawn = events
+        .iter()
+        .any(|event| matches!(event, UploadEvent::Started { job, .. } if *job == waiting));
+    assert!(!started_the_withdrawn);
+    assert!(!server_root.join("incoming/b.jpg").exists());
+    queue.shutdown();
+}
+
 fn address_nobody_listens_on() -> SocketAddr {
     TcpListener::bind("127.0.0.1:0")
         .unwrap()

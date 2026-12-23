@@ -44,7 +44,7 @@ impl State {
             self.apply_upload_notice(notice, transaction);
         }
         if changed {
-            self.uploads.find_the_waiting_photos();
+            self.uploads.mark_the_photos_of_the_jobs();
             self.refresh_after_upload_change(transaction);
             self.drop_quit_confirmation_once_work_ends();
         }
@@ -72,6 +72,9 @@ impl State {
     fn apply_upload_notice(&mut self, notice: WorkNotice, transaction: &mut Tx) {
         match notice {
             WorkNotice::Queue(event) => self.apply_queue_event(&event),
+            WorkNotice::Planned(planned) if planned.joined.is_some() => {
+                self.add_the_second_half(*planned)
+            }
             WorkNotice::Planned(planned) => self.start_planned_photo(*planned),
             WorkNotice::Prepared(prepared) => {
                 let photo = prepared.photo.clone();
@@ -90,6 +93,10 @@ impl State {
                     .preparations
                     .is_waiting_to_be_prepared(placeholder)
                 {
+                    return;
+                }
+                if photo.joined.is_some() {
+                    self.report_the_unplanned_second_half(placeholder, &photo, &reason);
                     return;
                 }
                 let path = photo.record.path.clone();
@@ -249,15 +256,15 @@ impl State {
         }
     }
 
-    pub(super) fn auto_send_newly_tagged(&mut self, targets: &[usize]) {
-        let auto_send: Vec<DestinationPreset> = self
-            .uploads_ui
-            .presets()
-            .presets
-            .iter()
+    pub(super) fn auto_send_presets(&self) -> Vec<DestinationPreset> {
+        (self.uploads_ui.presets().presets.iter())
             .filter(|preset| preset.auto_send_tagged)
             .cloned()
-            .collect();
+            .collect()
+    }
+
+    pub(super) fn auto_send_newly_tagged(&mut self, targets: &[usize]) {
+        let auto_send = self.auto_send_presets();
         let newly_tagged: Vec<usize> = targets
             .iter()
             .copied()
@@ -316,6 +323,7 @@ impl State {
             self.send_photo(&photo_send);
         }
         self.remember_next_sequence(destination_name, options.next_sequence, photos.len());
+        self.uploads.mark_the_photos_of_the_jobs();
         self.uploads.save_the_queue_if_changed();
     }
 
@@ -335,6 +343,7 @@ impl State {
             codes: send.codes.clone(),
             target: send.target.clone(),
             sent_as: None,
+            joined: None,
         };
         match self.uploads.plan_photo(to_plan, send.check.clone()) {
             Ok(()) => self.uploads.marks.mark_sending(photo),
@@ -389,7 +398,12 @@ impl State {
         }
     }
 
-    fn remember_next_sequence(&mut self, destination_name: &str, first: u32, sent: usize) {
+    pub(super) fn remember_next_sequence(
+        &mut self,
+        destination_name: &str,
+        first: u32,
+        sent: usize,
+    ) {
         let mut options = self.uploads_ui.send_options_for(Some(destination_name));
         options.next_sequence = first.saturating_add(sent as u32);
         self.keep_send_options(destination_name, &options);
@@ -643,7 +657,7 @@ impl State {
                 self.uploads.clear_sending_mark_of(job);
             }
         }
-        self.uploads.find_the_waiting_photos();
+        self.uploads.mark_the_photos_of_the_jobs();
         self.drop_quit_confirmation_once_work_ends();
         self.uploads.clear_failed_uploads_if_the_queue_is_empty();
     }
@@ -676,6 +690,7 @@ impl State {
                 Err(reason) => not_started.push(upload_not_started(&self.uploads, job, reason)),
             }
         }
+        self.uploads.mark_the_photos_of_the_jobs();
         if !not_started.is_empty() {
             self.notices
                 .show_failure(upload_failures_problem(&not_started));
@@ -723,7 +738,7 @@ fn upload_failures_problem(failures: &[FailedUpload]) -> Problem {
     }
 }
 
-fn queued_upload_of(
+pub(super) fn queued_upload_of(
     photo: &Path,
     target: &UploadTarget,
     copy_folder: Option<PathBuf>,

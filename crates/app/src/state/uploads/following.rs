@@ -31,7 +31,7 @@ impl Uploads {
         for job in self.preparations.release() {
             self.submit_again(job, check.clone());
         }
-        self.find_the_waiting_photos();
+        self.mark_the_photos_of_the_jobs();
     }
 
     // What the saved queue would get wrong if the app closed before `release`.
@@ -48,8 +48,8 @@ impl Uploads {
 
     // The photo is known by another of its files from now on. What is sent stays as it was.
     pub(crate) fn follow_the_shown_file(&mut self, from: &Path, to: &Path) {
-        for recipe in self.recipes.values_mut() {
-            if recipe.upload.photo == from {
+        for job in self.jobs_by_photo.rename(from, to) {
+            if let Some(recipe) = self.recipes.get_mut(&job) {
                 to.clone_into(&mut recipe.upload.photo);
             }
         }
@@ -58,7 +58,6 @@ impl Uploads {
             from: from.to_owned(),
             to: to.to_owned(),
         }]);
-        self.find_the_waiting_photos();
     }
 
     pub(crate) fn has_lost_its_file(&self, job: JobId) -> bool {
@@ -201,7 +200,12 @@ impl Uploads {
         let without_a_file = &self.without_a_file;
         for (job, recipe) in &mut self.recipes {
             if !without_a_file.contains_key(job) {
+                let listed_under = recipe.upload.photo.clone();
                 recipe.upload.follow(&renames);
+                if recipe.upload.photo != listed_under {
+                    self.jobs_by_photo.remove(&listed_under, *job);
+                    self.jobs_by_photo.add(&recipe.upload.photo, *job);
+                }
             }
         }
         for copy in self.pending_copies.values_mut() {

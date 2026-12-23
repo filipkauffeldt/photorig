@@ -62,6 +62,18 @@ impl SavedQueue {
         self.rows.insert(job, row);
     }
 
+    // Keeps `job` where `neighbour` is in the saved order.
+    pub(super) fn list_beside(&mut self, job: JobId, neighbour: JobId) {
+        let mut key =
+            (self.rows.get(&neighbour)).map_or_else(|| self.new_key(neighbour, job), |row| row.key);
+        key.job = job.0 as i64;
+        let row = SavedRow {
+            key,
+            last_given_to_the_writer: None,
+        };
+        self.rows.insert(job, row);
+    }
+
     fn new_key(&self, listed_as: JobId, job: JobId) -> QueuedUploadKey {
         QueuedUploadKey {
             run: self.run_of_new_rows,
@@ -180,6 +192,7 @@ impl Uploads {
             let job_id = self.restore_job(saved.clone(), codes);
             self.saved_queue.keep_the_row_of(job_id, key, saved);
         }
+        self.mark_the_photos_of_the_jobs();
     }
 
     fn restore_job(&mut self, saved: SavedJob, codes: &Arc<CodeReplacementSet>) -> JobId {
@@ -362,6 +375,7 @@ mod tests {
                 log_folder: None,
             },
             sent_as: None,
+            joined: None,
         }
     }
 

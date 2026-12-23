@@ -81,6 +81,7 @@ mod saved_filters;
 #[cfg(test)]
 mod saves_while_switching_tests;
 mod search;
+mod second_half;
 mod selection;
 mod send_option_choices;
 mod send_options_draft;

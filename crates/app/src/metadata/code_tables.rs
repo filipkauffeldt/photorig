@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
 
@@ -22,7 +23,7 @@ pub(crate) struct CodeTables {
     files: Vec<PathBuf>,
     modified_when_read: Option<Vec<Option<SystemTime>>>,
     loaded: Vec<CodeFile>,
-    set: CodeReplacementSet,
+    set: Arc<CodeReplacementSet>,
 }
 
 impl Default for CodeTables {
@@ -38,7 +39,7 @@ impl CodeTables {
             files,
             modified_when_read: None,
             loaded: Vec::new(),
-            set: CodeReplacementSet::empty(None),
+            set: Arc::new(CodeReplacementSet::empty(None)),
         }
     }
 
@@ -50,7 +51,7 @@ impl CodeTables {
             files: Vec::new(),
             modified_when_read: Some(Vec::new()),
             loaded,
-            set: CodeReplacementSet::merged(&tables, None, None),
+            set: Arc::new(CodeReplacementSet::merged(&tables, None, None)),
         }
     }
 
@@ -60,7 +61,7 @@ impl CodeTables {
             files: Vec::new(),
             modified_when_read: Some(Vec::new()),
             loaded: Vec::new(),
-            set,
+            set: Arc::new(set),
         }
     }
 
@@ -74,6 +75,10 @@ impl CodeTables {
 
     pub(crate) fn set(&self) -> &CodeReplacementSet {
         &self.set
+    }
+
+    pub(crate) fn shared_set(&self) -> Arc<CodeReplacementSet> {
+        self.set.clone()
     }
 
     pub(crate) fn reload_if_changed(&mut self) -> Vec<MetaError> {
@@ -95,7 +100,7 @@ impl CodeTables {
         }
         let tables: Vec<CodeReplacementTable> =
             loaded.iter().map(|file| file.table.clone()).collect();
-        self.set = CodeReplacementSet::merged(&tables, None, None);
+        self.set = Arc::new(CodeReplacementSet::merged(&tables, None, None));
         self.loaded = loaded;
         self.revision = fresh_revision();
         unreadable

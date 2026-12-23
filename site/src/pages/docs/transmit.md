@@ -59,8 +59,20 @@ Some cameras, such as the Sony α7 III, α9 II and α6400, put only a 1616 px pr
 - Press <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="U" data-mac="U">U</kbd> to send the current selection immediately to your default destination.
 - Press <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="Alt" data-mac="⌥">Alt</kbd> <kbd data-windows="U" data-mac="U">U</kbd> to open the Upload dialog, choose a destination preset, or adjust sending options for the current batch.
 
+A photo's thumbnail shows where its upload stands: sending or waiting while any of its files is still to go, then failed while one of them is listed as failed under **Uploads** and can be retried, even if another file arrived. A photo with nothing left in that list is shown as sent once any send of it has arrived. The **Sent**, **Unsent** and **Failed** filters follow the same mark.
+
 Select **Uploads** in the left sidebar at any time to check progress, view completed transfers, or retry failed items. If the server cannot be reached, or is too full to take the connection, uploads show **Waiting for connection** and carry on by themselves once it can be, also after you restart PhotoRig; press **Retry** to try at once or **Cancel** to stop. A connection that breaks during a transfer is retried, and the upload fails after five tries in which the server got no further into the file. When two or more uploads have failed, **Retry all** starts them again in the order they were sent. It leaves canceled and waiting uploads as they are.
 
 You can rename or move photos, or undo either, while they upload: each upload stays with its photo and arrives under the name it had when you sent it. Deleting a photo ends its unfinished uploads with **Photo deleted**, except a file that is already going out. If PhotoRig closes while photos are being renamed or moved, their unfinished uploads ask to be sent again.
 
 Retry uses the server, user name, sign-in, and trusted certificate the destination has now, so you can correct a destination or trust its certificate and send again. The remote folder and file name stay as they were. An upload that had already sent part of a file is not moved to another server: send the photo again. When a saved destination starts to name another server, its unfinished uploads fail instead of signing in to the old one; one that is already transferring may finish.
+
+### When the second file of a pair arrives later
+
+With **Auto-send tagged** on, a photo you tag while only its RAW or only its JPEG has arrived is completed when the other file lands, also in a folder you aren't looking at. This is for presets that have already taken the photo, whether it is still waiting or has been sent, and it follows the preset's **RAW + JPEG** choice:
+
+- A file that hasn't started going out is swapped or added to, so the server gets what a send of the pair would give it. What has gone out stays, and the other file is added if the preset wants it. A failed file waits for your retry.
+- With **Save as JPEG** the client gets one picture: nothing more is sent once it has gone out.
+- Canceled sends, untagged photos and presets whose **Auto-send tagged** you have since turned off get nothing.
+
+The second file gets the same name as the first, without using another `{seq}` number. The exception is a `{seq}` name whose first send is no longer in the uploads list, for instance after a restart: the second file then takes the next number. A send you started yourself stays as it was queued, unless it went to a preset that has Auto-send on: that preset counts as having taken the photo.

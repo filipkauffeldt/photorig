@@ -278,6 +278,8 @@ impl State {
         self.ingest.engine()?;
         self.ingest.start_watching(&order, folders)?;
         self.ingest.remember_session_order(order.clone());
+        // What the other halves of its shots are named with when they are auto-sent.
+        self.reload_code_tables();
         self.close_overlay();
         self.show_ingest_destination(&order.destination, transaction);
         self.ingest.begin_card_runs(&order, &cards);

@@ -19,7 +19,7 @@ use crate::contained_panic::{StoppedUnexpectedly, contain_a_panic};
 use crate::durable_copy;
 use crate::facts::is_jpeg;
 use crate::library;
-use crate::metadata::{SaveCheck, expansion_context};
+use crate::metadata::{Marks, SaveCheck, expansion_context};
 use crate::picture_file;
 use crate::send::{
     PlannedFile, PreparedFile, SendOptions, SendRequest, convert_to_srgb, copy_folder_for,
@@ -177,6 +177,14 @@ pub(crate) struct PhotoToPlan {
     pub(crate) codes: Arc<CodeReplacementSet>,
     pub(crate) target: UploadTarget,
     pub(crate) sent_as: Option<Box<ImageRecord>>,
+    pub(crate) joined: Option<Box<Joined>>,
+}
+
+#[derive(Clone)]
+pub(crate) struct Joined {
+    pub(crate) first_half: ImageRecord,
+    pub(crate) stem_already_taken: Option<String>,
+    pub(crate) tagged: Option<bool>,
 }
 
 impl PhotoToPlan {
@@ -192,6 +200,14 @@ pub(crate) struct PlannedPhoto {
     pub(crate) target: UploadTarget,
     pub(crate) copy_folder: Option<PathBuf>,
     pub(crate) cancel: CancelFlag,
+    pub(crate) joined: Option<Box<PlannedJoin>>,
+}
+
+pub(crate) struct PlannedJoin {
+    pub(crate) first_half_alone: Vec<PlannedFile>,
+    pub(crate) tagged: bool,
+    pub(crate) saves_as_jpeg: bool,
+    pub(crate) voice_memo: Option<PathBuf>,
 }
 
 #[derive(Clone)]
@@ -389,18 +405,19 @@ fn plan_photo(plan: PlanPhoto) -> WorkNotice {
         Ok(fields) => fields,
         Err(reason) => return plan_failed(placeholder, photo, reason, cancel),
     };
-    let request = SendRequest {
-        record: &photo.record,
-        sent_as: photo.sent_as(),
-        fields: &fields,
-        orientation: photo.orientation,
-        crop: photo.crop,
-        options: &photo.options,
-        sequence: photo.sequence,
-        include_sidecar: photo.include_sidecar,
-        codes: &photo.codes,
+    let joined = match &photo.joined {
+        Some(joined) => match plan_the_first_half(&photo, joined, &fields) {
+            Ok(planned) => Some(Box::new(planned)),
+            Err(reason) => return plan_failed(placeholder, photo, reason, cancel),
+        },
+        None => None,
     };
-    let files = plan_files(&request);
+    let files = plan_files(&send_request_of(
+        &photo,
+        &photo.record,
+        photo.sent_as(),
+        &fields,
+    ));
     let copy_folder = copy_folder_for(&photo.options, &photo.sent_as().path);
     WorkNotice::Planned(Box::new(PlannedPhoto {
         placeholder,
@@ -409,7 +426,47 @@ fn plan_photo(plan: PlanPhoto) -> WorkNotice {
         target: photo.target,
         copy_folder,
         cancel,
+        joined,
     }))
+}
+
+fn send_request_of<'a>(
+    photo: &'a PhotoToPlan,
+    record: &'a ImageRecord,
+    sent_as: &'a ImageRecord,
+    fields: &'a MetadataFields,
+) -> SendRequest<'a> {
+    SendRequest {
+        record,
+        sent_as,
+        fields,
+        orientation: photo.orientation,
+        crop: photo.crop,
+        options: &photo.options,
+        sequence: photo.sequence,
+        include_sidecar: photo.include_sidecar,
+        codes: &photo.codes,
+        stem_already_taken: (photo.joined.as_ref())
+            .and_then(|joined| joined.stem_already_taken.as_deref()),
+    }
+}
+
+fn plan_the_first_half(
+    photo: &PhotoToPlan,
+    joined: &Joined,
+    fields: &MetadataFields,
+) -> Result<PlannedJoin, String> {
+    let tagged = match joined.tagged {
+        Some(tagged) => tagged,
+        None => Marks::of(&metadata_of(&photo.record.path)?).tagged,
+    };
+    let first_half = &joined.first_half;
+    Ok(PlannedJoin {
+        first_half_alone: plan_files(&send_request_of(photo, first_half, first_half, fields)),
+        tagged,
+        saves_as_jpeg: photo.options.saves_as_jpeg(),
+        voice_memo: photo.record.voice_memo.clone(),
+    })
 }
 
 fn plan_failed(
@@ -812,6 +869,7 @@ mod tests {
         };
         PrepareWork::PlanPhoto(Box::new(PlanPhoto {
             photo: PhotoToPlan {
+                joined: None,
                 record,
                 fields_in_memory,
                 orientation: Orientation::Normal,
