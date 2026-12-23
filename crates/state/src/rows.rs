@@ -107,6 +107,28 @@ impl StateDatabase {
         self.only_text("SELECT layout FROM sidebar_layout")
     }
 
+    pub fn ingest_options(&self) -> Result<Option<String>, StateError> {
+        self.only_text("SELECT options FROM ingest_options")
+    }
+
+    pub fn active_template(&self) -> Result<Option<PathBuf>, StateError> {
+        Ok(self
+            .connection
+            .query_row("SELECT template FROM active_template", [], |row| {
+                Ok(path_in(row.get_ref(0)?)?)
+            })
+            .optional()?)
+    }
+
+    pub fn thumbnails_per_row(&self) -> Result<Option<f32>, StateError> {
+        Ok(self
+            .connection
+            .query_row("SELECT per_row FROM thumbnails_per_row", [], |row| {
+                row.get(0)
+            })
+            .optional()?)
+    }
+
     fn listed_paths(&self, table: &str) -> Result<Vec<PathBuf>, StateError> {
         let mut statement = self.connection.prepare(&in_list_order(table))?;
         let paths = statement.query_map([], |row| Ok(path_in(row.get_ref(0)?)?))?;
@@ -227,6 +249,31 @@ impl Writing<'_> {
 
     pub fn set_sidebar_layout(&self, layout: &str) -> Result<(), StateError> {
         self.set_only_text("sidebar_layout", layout)
+    }
+
+    pub fn set_ingest_options(&self, options: &str) -> Result<(), StateError> {
+        self.set_only_text("ingest_options", options)
+    }
+
+    pub fn set_active_template(&self, template: Option<&Path>) -> Result<(), StateError> {
+        match template {
+            Some(template) => self.transaction.execute(
+                "INSERT OR REPLACE INTO active_template VALUES (0, ?1)",
+                [column_of(template)],
+            )?,
+            None => self
+                .transaction
+                .execute("DELETE FROM active_template", [])?,
+        };
+        Ok(())
+    }
+
+    pub fn set_thumbnails_per_row(&self, per_row: f32) -> Result<(), StateError> {
+        self.transaction.execute(
+            "INSERT OR REPLACE INTO thumbnails_per_row VALUES (0, ?1)",
+            [per_row],
+        )?;
+        Ok(())
     }
 
     fn set_only_text(&self, table: &str, text: &str) -> Result<(), StateError> {

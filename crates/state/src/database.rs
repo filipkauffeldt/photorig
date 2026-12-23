@@ -11,7 +11,8 @@ const BUSY_TIMEOUT: Duration = Duration::from_secs(10);
 const SIDE_FILES: [&str; 2] = ["-wal", "-shm"];
 
 // `user_version` counts the steps applied: a change to the tables is a new step at the end.
-const SCHEMA_STEPS: [&str; 1] = ["
+const SCHEMA_STEPS: [&str; 2] = [
+    "
     CREATE TABLE imported_sources (source TEXT PRIMARY KEY);
     CREATE TABLE recent_folders (entry PRIMARY KEY, position INTEGER NOT NULL);
     CREATE TABLE folders_by_recency (entry PRIMARY KEY, position INTEGER NOT NULL);
@@ -28,7 +29,13 @@ const SCHEMA_STEPS: [&str; 1] = ["
     CREATE TABLE last_destination (only INTEGER PRIMARY KEY CHECK (only = 0), name TEXT NOT NULL);
     CREATE TABLE panels (only INTEGER PRIMARY KEY CHECK (only = 0), panels TEXT NOT NULL);
     CREATE TABLE sidebar_layout (only INTEGER PRIMARY KEY CHECK (only = 0), layout TEXT NOT NULL);
-"];
+",
+    "
+    CREATE TABLE ingest_options (only INTEGER PRIMARY KEY CHECK (only = 0), options TEXT NOT NULL);
+    CREATE TABLE active_template (only INTEGER PRIMARY KEY CHECK (only = 0), template NOT NULL);
+    CREATE TABLE thumbnails_per_row (only INTEGER PRIMARY KEY CHECK (only = 0), per_row REAL NOT NULL);
+",
+];
 
 #[derive(Debug, thiserror::Error)]
 pub enum StateError {
