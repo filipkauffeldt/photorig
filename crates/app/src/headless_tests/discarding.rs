@@ -295,6 +295,8 @@ fn undo_does_not_bring_back_what_was_discarded() {
     let jpeg = folder.path().join("a.jpg");
     let (mut app, original) = open_with_an_unsaved_rating(&folder);
     app.type_text("0");
+    app.runtime.state.metadata.wait_for_saves();
+    app.settle();
     repair(&jpeg, &original);
     discard(&mut app);
 
