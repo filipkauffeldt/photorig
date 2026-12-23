@@ -101,6 +101,13 @@ impl FileKey {
         Path::new(&self.relative_path)
     }
 
+    // FAT keeps modification times in steps of two seconds.
+    pub(crate) fn describes(&self, size: u64, modified: SystemTime) -> bool {
+        const COARSEST_TIMESTAMP_STEP_NANOS: u64 = 2_000_000_000;
+        let apart = nanos_since_epoch(modified).abs_diff(self.modified_nanos);
+        size == self.size && apart <= COARSEST_TIMESTAMP_STEP_NANOS
+    }
+
     pub(crate) fn fingerprint(&self) -> String {
         format!(
             "{}\0{}\0{}\0{}",

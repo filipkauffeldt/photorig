@@ -96,6 +96,10 @@ Otherwise the second file is its own photo. So is a JPEG whose RAW you have dele
 
 The joined file uses no number of its own, so with `{seq}` the numbering can have gaps.
 
+The two files then behave as any RAW and JPEG pair: one photo that you rename, move, delete and send as one. What you set on the first file while you waited for the second (rating, tag, color label, caption, keywords) is written to the second, and undoing it changes both. What only the camera wrote into the first file stays there.
+
+A file that was queued or sent before the second one arrived stays as it was queued. Send the photo again to include the other file.
+
 ## Summary and ejecting
 
 The summary after an ingest counts files: copied, already there, missing, failed, without metadata (the template could not be applied), and verified from cache (the system would not read the file back past its memory cache, so the check did not reach the drive). Only counts above zero are shown, and a file can be in more than one.

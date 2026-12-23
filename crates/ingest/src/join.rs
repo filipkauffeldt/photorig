@@ -130,6 +130,32 @@ pub(crate) fn places_a_partner_stands_at(
     Ok(proven.collect())
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Partner {
+    pub(crate) path: PathBuf,
+    pub(crate) is_the_cameras_jpeg: bool,
+}
+
+pub(crate) fn partner_as_it_stands(
+    context: &CopyContext,
+    partner: &PartnerPlace,
+) -> Result<Partner, IngestError> {
+    let path = &partner.partner;
+    let recorded = context.ledger.files_recorded_at(&partner.stem_key)?;
+    let is_untouched = path.metadata().is_ok_and(|found| {
+        found.modified().is_ok_and(|modified| {
+            recorded.iter().any(|file| {
+                kind_of(file.relative_path()) == FileKind::Jpeg
+                    && file.describes(found.len(), modified)
+            })
+        })
+    });
+    Ok(Partner {
+        path: path.clone(),
+        is_the_cameras_jpeg: kind_of(path) == FileKind::Jpeg && is_untouched,
+    })
+}
+
 // A file that was ingested before goes back where it was, partner or none.
 fn is_new_to_every_folder(pending: &PendingShot) -> bool {
     pending

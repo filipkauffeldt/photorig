@@ -1,8 +1,9 @@
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, SendError, Sender};
 
-use photorig_core::CardId;
+use photorig_core::{CardId, IngestEvent};
 use photorig_ingest::{
     Card, FileBatch, FileForMetadata, IngestError, IngestSession, MetadataOutput, MetadataWriter,
     RejectedCard,
@@ -15,6 +16,7 @@ use super::name_codes::hot_code_in_a_name;
 use super::order::{IngestOrder, OrderError, load_codes};
 use crate::contained_panic::{StoppedUnexpectedly, contain_a_panic};
 use crate::error::{AppError, describe};
+use crate::metadata::{HalvesRead, JoinReader};
 use crate::problem::Problem;
 
 const EVENT_QUEUE_LENGTH: usize = 64;
@@ -22,6 +24,7 @@ const EVENT_QUEUE_LENGTH: usize = 64;
 pub(crate) type WriterWrapper = Box<dyn Fn(MetadataWriter) -> MetadataWriter + Send>;
 
 enum Command {
+    ReadJoinedHalvesWith(JoinReader),
     Start {
         order: IngestOrder,
         cards: Vec<Card>,
@@ -57,6 +60,7 @@ struct Driver {
     ledger: PathBuf,
     wrap_writer: WriterWrapper,
     sessions: Vec<(IngestOrder, IngestSession)>,
+    join_reader: Option<JoinReader>,
 }
 
 impl Engine {
@@ -71,12 +75,17 @@ impl Engine {
             ledger,
             wrap_writer,
             sessions: Vec::new(),
+            join_reader: None,
         };
         std::thread::Builder::new()
             .name("ingest".into())
             .spawn(move || driver.run(received))
             .map_err(|source| AppError::SpawnWorkerThread { source })?;
         Ok(Self { commands, post })
+    }
+
+    pub(crate) fn read_joined_halves_with(&self, read: JoinReader) {
+        self.send(Command::ReadJoinedHalvesWith(read));
     }
 
     pub(crate) fn ingest(&self, order: IngestOrder, cards: Vec<Card>) {
@@ -102,7 +111,7 @@ impl Engine {
         let cards = match unsent {
             Command::Start { cards, .. } => cards.iter().map(Card::id).collect(),
             Command::StartBatch { card, .. } => vec![card.id()],
-            Command::CancelCard(_) | Command::Retire => return,
+            Command::ReadJoinedHalvesWith(_) | Command::CancelCard(_) | Command::Retire => return,
         };
         report_not_started(&self.post, cards, &StoppedUnexpectedly.into());
     }
@@ -112,6 +121,7 @@ impl Driver {
     fn run(mut self, commands: Receiver<Command>) {
         for command in commands {
             match command {
+                Command::ReadJoinedHalvesWith(read) => self.join_reader = Some(read),
                 Command::Start { order, cards } => self.start_cards(order, cards),
                 Command::StartBatch { order, card, batch } => self.start_batch(order, card, batch),
                 Command::CancelCard(card) => self.cancel_card(card),
@@ -193,13 +203,10 @@ impl Driver {
         }));
         let (events, received) = mpsc::sync_channel(EVENT_QUEUE_LENGTH);
         let post = self.post.clone();
+        let read = self.join_reader.clone();
         std::thread::Builder::new()
             .name("ingest-events".into())
-            .spawn(move || {
-                for event in received {
-                    post.send(IngestMessage::Copy(Box::new(event)));
-                }
-            })?;
+            .spawn(move || forward_reading_the_joined_halves(received, &post, read.as_ref()))?;
         Ok(IngestSession::start(plan, events)?)
     }
 
@@ -213,6 +220,41 @@ impl Driver {
         for (_, session) in self.sessions.drain(..) {
             session.finish();
         }
+    }
+}
+
+// Read here, so that the UI thread only has to merge when the second half lands.
+fn forward_reading_the_joined_halves(
+    events: Receiver<IngestEvent>,
+    post: &Post,
+    read: Option<&JoinReader>,
+) {
+    let mut partners = HashMap::new();
+    for event in events {
+        let halves = match &event {
+            IngestEvent::HalfJoined {
+                card,
+                id,
+                partner,
+                partner_is_the_cameras_jpeg,
+            } => {
+                let joined = (partner.clone(), *partner_is_the_cameras_jpeg);
+                partners.insert((*card, *id), joined);
+                None
+            }
+            IngestEvent::FileCopied { card, record, .. } => partners
+                .remove(&(*card, record.id))
+                .zip(read)
+                .and_then(|((partner, is_the_cameras_jpeg), read)| {
+                    HalvesRead::of(&partner, is_the_cameras_jpeg, record, read)
+                })
+                .map(Box::new),
+            _ => None,
+        };
+        post.send(IngestMessage::Copy {
+            event: Box::new(event),
+            halves,
+        });
     }
 }
 

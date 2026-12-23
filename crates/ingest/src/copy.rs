@@ -17,7 +17,8 @@ use crate::destination::{
     publish_missing_files,
 };
 use crate::join::{
-    LoneHalf, joined_record, leaves_room, lone_half, places_a_partner_stands_at, wait_for_turn,
+    LoneHalf, Partner, joined_record, leaves_room, lone_half, partner_as_it_stands,
+    places_a_partner_stands_at, wait_for_turn,
 };
 use crate::ledger::{FileKey, Ledger, NameUse, PlacedShot, ShotPlace, WrittenFile};
 use crate::listing::{FileKind, Shot, SourceFile};
@@ -74,6 +75,8 @@ pub(crate) struct CopyMeasures {
 #[derive(Debug)]
 pub(crate) struct CopiedShot {
     pub(crate) record: Option<ImageRecord>,
+    // The other half of the picture, which was in the destination already.
+    pub(crate) partner: Option<Partner>,
     pub(crate) skipped_metadata: Vec<SkippedMetadata>,
     pub(crate) preview_jpeg: Option<Vec<u8>>,
     pub(crate) measures: CopyMeasures,
@@ -192,6 +195,7 @@ pub(crate) fn copy_shot(
     })?;
     Ok(CopiedShot {
         record: written.record,
+        partner: written.partner,
         skipped_metadata: written.skipped_metadata,
         preview_jpeg: shot.facts.preview_jpeg,
         measures: written.measures,
@@ -232,6 +236,7 @@ pub(crate) fn copy_files_beside_a_streamed_picture(
     measures.timing.metadata = written.measures.timing.metadata;
     Ok(CopiedShot {
         record: written.record,
+        partner: None,
         skipped_metadata: written.skipped_metadata,
         preview_jpeg: None,
         measures,
@@ -306,6 +311,7 @@ fn write_beside_the_partner(
             continue;
         }
         drop(targets);
+        let partner_found = partner_as_it_stands(context, &partner)?;
         // The partner's sidecar describes the picture already.
         keep_existing_generated_sidecars(&mut prepared.outputs);
         context
@@ -321,6 +327,7 @@ fn write_beside_the_partner(
             record: written
                 .record
                 .map(|record| joined_record(record, lone, &partner)),
+            partner: Some(partner_found),
             ..written
         }));
     }
@@ -634,6 +641,7 @@ fn record_as_in_destination(shot: &ShotInMemory, written: ImageRecord) -> Option
 
 struct WrittenShot {
     record: Option<ImageRecord>,
+    partner: Option<Partner>,
     skipped_metadata: Vec<SkippedMetadata>,
     measures: CopyMeasures,
 }
@@ -679,6 +687,7 @@ fn write_claimed_name(
         .collect();
     Ok(WrittenShot {
         record: record_as_in_destination(shot, claim.prepared.record),
+        partner: None,
         skipped_metadata,
         measures,
     })

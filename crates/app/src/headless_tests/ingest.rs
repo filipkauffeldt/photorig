@@ -22,6 +22,7 @@ use crate::settings::IngestFileTypes;
 use crate::state::{Overlay, Placeholder};
 use crate::voice_memo::{Speaker, wav_of};
 
+mod pairs;
 mod presence;
 mod watched;
 

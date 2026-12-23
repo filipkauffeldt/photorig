@@ -46,6 +46,21 @@ impl Uploads {
         })
     }
 
+    // The photo is known by another of its files from now on. What is sent stays as it was.
+    pub(crate) fn follow_the_shown_file(&mut self, from: &Path, to: &Path) {
+        for recipe in self.recipes.values_mut() {
+            if recipe.upload.photo == from {
+                to.clone_into(&mut recipe.upload.photo);
+            }
+        }
+        self.saved_queue.follow_sent_photo(from, to);
+        self.marks.carry_marks_along(&[MovedFile {
+            from: from.to_owned(),
+            to: to.to_owned(),
+        }]);
+        self.find_the_waiting_photos();
+    }
+
     pub(crate) fn has_lost_its_file(&self, job: JobId) -> bool {
         self.without_a_file.contains_key(&job)
     }

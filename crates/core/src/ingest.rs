@@ -85,6 +85,15 @@ pub enum IngestEvent {
         files: Vec<(ImageId, PathBuf)>,
         total_bytes: u64,
     },
+    /// The file about to be reported as copied is the other half of a picture that is already in
+    /// the destination as `partner`, its raw or the camera's JPEG or HEIF.
+    HalfJoined {
+        card: CardId,
+        id: ImageId,
+        partner: PathBuf,
+        /// `partner` is a JPEG that still is as its card held it, so all it says is the camera's.
+        partner_is_the_cameras_jpeg: bool,
+    },
     FileCopied {
         card: CardId,
         record: ImageRecord,

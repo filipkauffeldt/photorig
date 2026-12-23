@@ -276,6 +276,8 @@ impl State {
         self.close_overlay();
         self.show_ingest_destination(&order.destination, transaction);
         self.ingest.begin_card_runs(&order, &cards);
+        let read = self.metadata.join_reader();
+        self.ingest.engine()?.read_joined_halves_with(read);
         if !cards.is_empty() {
             self.ingest.engine()?.ingest(order, cards);
         }

@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::thread::JoinHandle;
 
 use photorig_core::MetadataFields;
@@ -11,6 +11,7 @@ use photorig_meta::{MetadataChange, PhotoMetadata};
 use rune::Waker;
 
 use super::background_read::ReadMetadata;
+use super::halves::JoinReader;
 use super::in_camera_rating::{
     read_photo_metadata_showing_the_in_camera_rating, write_change_keeping_the_in_camera_rating,
 };
@@ -75,6 +76,13 @@ impl SaveCounts {
 pub(crate) trait MetadataStore {
     fn load(&self, photo: &Path) -> photorig_meta::Result<PhotoMetadata>;
     fn background_reader(&self) -> ReadMetadata;
+    fn reader_after_queued_saves(&self) -> JoinReader {
+        let snapshot = Mutex::new(self.background_reader());
+        Arc::new(move |photo| {
+            let read = snapshot.lock().unwrap_or_else(PoisonError::into_inner);
+            read(photo)
+        })
+    }
     fn save(&mut self, photo: &Path, change: MetadataChange);
     fn unsaved(&self) -> UnsavedChanges {
         UnsavedChanges::default()
@@ -162,7 +170,7 @@ enum Job {
 }
 
 pub(crate) struct SidecarStore {
-    jobs: Option<Sender<Job>>,
+    jobs: Option<Arc<Sender<Job>>>,
     unsaved: UnsavedChanges,
     writer: Option<JoinHandle<()>>,
     counts: Arc<SaveCounts>,
@@ -198,7 +206,7 @@ impl SidecarStore {
             eprintln!("metadata: {error}; saving on the UI thread");
         }
         Self {
-            jobs: writer.is_ok().then_some(job_sender),
+            jobs: writer.is_ok().then(|| Arc::new(job_sender)),
             unsaved,
             writer: writer.ok(),
             counts,
@@ -233,6 +241,16 @@ impl MetadataStore for SidecarStore {
         let unsaved = self.unsaved.clone();
         Box::new(move |photo| {
             saves_flushed.wait();
+            unsaved.applied_to(photo, read_photo_metadata_showing_the_in_camera_rating)
+        })
+    }
+
+    fn reader_after_queued_saves(&self) -> JoinReader {
+        // Weak, so that dropping the store still ends its writer.
+        let jobs = self.jobs.as_ref().map(Arc::downgrade);
+        let unsaved = self.unsaved.clone();
+        Arc::new(move |photo| {
+            wait_for_the_saves_queued_so_far(jobs.as_ref());
             unsaved.applied_to(photo, read_photo_metadata_showing_the_in_camera_rating)
         })
     }
@@ -300,6 +318,16 @@ impl Drop for SidecarStore {
         if let Some(writer) = self.writer.take() {
             writer.join().ok();
         }
+    }
+}
+
+fn wait_for_the_saves_queued_so_far(jobs: Option<&Weak<Sender<Job>>>) {
+    let (passed_sender, passed) = mpsc::channel();
+    let asked = jobs
+        .and_then(Weak::upgrade)
+        .is_some_and(|jobs| jobs.send(Job::Report(passed_sender)).is_ok());
+    if asked {
+        passed.recv().ok();
     }
 }
 

@@ -120,6 +120,19 @@ impl Photos {
         }
     }
 
+    pub(in crate::state) fn show_marks_of_joined_halves(&mut self, photo: ImageId, marks: Marks) {
+        let Some(record) = self.records.get_mut(photo.0 as usize) else {
+            return;
+        };
+        record.rating = marks.rating;
+        record.label = marks.label;
+        record.tagged = marks.tagged;
+        if let Some(orientation) = marks.orientation {
+            self.orientations.insert(photo.0 as usize, orientation);
+        }
+        self.counts_stale = true;
+    }
+
     pub(in crate::state) fn show_crop_read_from_disk(&mut self, photo: ImageId, crop: Crop) {
         self.crops.insert(photo, crop);
     }

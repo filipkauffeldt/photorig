@@ -16,10 +16,10 @@ use crate::send::{SendOptions, Transmit};
 use crate::state::{QueuedUpload, UploadMark, UploadPhase};
 use crate::upload::queue_file;
 
-const PASSWORD: &str = "correct horse";
+pub(super) const PASSWORD: &str = "correct horse";
 const QUEUE_FILE: &str = "upload-queue.toml";
 
-fn keychain_destination(address: SocketAddr, account: &str) -> ResolvedDestination {
+pub(super) fn keychain_destination(address: SocketAddr, account: &str) -> ResolvedDestination {
     ResolvedDestination {
         protocol: Protocol::Ftp,
         host: "127.0.0.1".into(),
@@ -34,7 +34,7 @@ fn keychain_destination(address: SocketAddr, account: &str) -> ResolvedDestinati
     }
 }
 
-fn address_nobody_listens_on() -> SocketAddr {
+pub(super) fn address_nobody_listens_on() -> SocketAddr {
     TcpListener::bind("127.0.0.1:0")
         .unwrap()
         .local_addr()

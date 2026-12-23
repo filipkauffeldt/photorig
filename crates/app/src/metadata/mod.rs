@@ -12,6 +12,7 @@ mod expansion;
 mod field;
 mod find_text;
 mod groups;
+mod halves;
 mod history;
 mod in_camera_rating;
 mod keywords;
@@ -47,6 +48,7 @@ pub(crate) use find_text::{
     ranges_ignoring_case, replacing_every_match, replacing_one,
 };
 pub(crate) use groups::{ALWAYS_SHOWN, FoldedGroup};
+pub(crate) use halves::{HalvesRead, JoinReader};
 pub(crate) use history::{KEPT_UNDO_STEPS, NextStep, OutsideStep, Step, StepId};
 pub(crate) use in_camera_rating::in_camera_rating_for_a_new_sidecar;
 pub(crate) use keywords::{add_keyword, count_keywords, suggest_keywords};
