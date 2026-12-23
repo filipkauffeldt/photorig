@@ -1067,10 +1067,13 @@ fn count_changed_fields(changes: &[PhotoChange]) -> usize {
 
 #[cfg(test)]
 mod tests {
+    use photorig_meta::{read_photo_metadata, write_metadata_change};
+
     use super::*;
+    use crate::facts::tests::{dng_stating_only_its_orientation, jpeg_taken_with};
     use crate::metadata::ReadMetadata;
     use crate::metadata::history::KEPT_UNDO_STEPS;
-    use crate::metadata::store::MemoryStore;
+    use crate::metadata::store::{MemoryStore, SidecarStore};
 
     const FIRST: ImageId = ImageId(1);
     const SECOND: ImageId = ImageId(2);
@@ -1095,6 +1098,48 @@ mod tests {
 
         let saved = photos.store.load(Path::new("a.NEF")).unwrap();
         assert_eq!(saved.fields.description.as_deref(), Some("Kickoff"));
+    }
+
+    #[test]
+    fn joining_a_dng_and_its_jpeg_writes_into_the_dng_only_what_it_lacks() {
+        let folder = tempfile::tempdir().unwrap();
+        let (dng, jpeg) = (folder.path().join("a.DNG"), folder.path().join("a.JPG"));
+        std::fs::write(&dng, dng_stating_only_its_orientation(6)).unwrap();
+        std::fs::write(&jpeg, jpeg_taken_with("Z 6", "2026:12:01 10:00:00", 6)).unwrap();
+        let templated = MetadataChange::of_rating(Rating::new(3).unwrap());
+        for file in [&dng, &jpeg] {
+            write_metadata_change(file, &templated).unwrap();
+        }
+        let pair = ImageRecord {
+            companion: Some(jpeg.clone()),
+            ..crate::state::tests::record_named(&dng.to_string_lossy())
+        };
+        let join_from = |partner: &Path| {
+            let mut photos = EditedPhotos::new(SidecarStore::new());
+            let read = HalvesRead::of(partner, false, &pair, &photos.join_reader());
+            photos.join_halves(None, partner, &pair, read).unwrap();
+            photos.wait_for_saves();
+        };
+        let held_before = std::fs::read(&dng).unwrap();
+
+        join_from(&jpeg);
+        join_from(&dng);
+
+        assert_eq!(std::fs::read(&dng).unwrap(), held_before);
+
+        let tagged = PhotoMetadata {
+            tagged: true,
+            ..PhotoMetadata::default()
+        };
+        let tag = MetadataChange::between(&PhotoMetadata::default(), &tagged);
+        write_metadata_change(&jpeg, &tag).unwrap();
+        join_from(&jpeg);
+        let written_once = std::fs::read(&dng).unwrap();
+        join_from(&jpeg);
+
+        assert!(read_photo_metadata(&dng).unwrap().tagged);
+        assert_ne!(written_once, held_before);
+        assert_eq!(std::fs::read(&dng).unwrap(), written_once);
     }
 
     fn three_photos() -> EditedPhotos {
