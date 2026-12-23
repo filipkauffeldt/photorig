@@ -142,9 +142,14 @@ impl Unsaved {
         report: &Post<NotSaved>,
     ) {
         while let Some(change) = self.next_first.first() {
-            let is_the_queue = matches!(change, Change::UploadQueue(_));
             let saved = contain_a_panic(|| save(change)).unwrap_or(Err(SaveError::WriterStopped));
             let is_worth_retrying = matches!(saved, Err(SaveError::Database(_)));
+            let not_saved_now = match is_worth_retrying {
+                true => &self.next_first[..],
+                false => &self.next_first[..1],
+            };
+            let is_the_queue =
+                (not_saved_now.iter()).any(|change| matches!(change, Change::UploadQueue(_)));
             self.note_the_outcome(saved, is_the_queue, report);
             if is_worth_retrying {
                 return;
@@ -255,6 +260,21 @@ mod tests {
         }
 
         assert_eq!(writer.take_failures().len(), 2);
+    }
+
+    #[test]
+    fn a_queue_change_waiting_behind_another_that_failed_is_reported_as_not_saved() {
+        let writer = StateWriter::start_saving_with(|_| Err(database_failure())).unwrap();
+
+        writer.save(Change::LastDestination("agency".into()));
+        writer.wait_until_written();
+        writer.save(Change::UploadQueue(Default::default()));
+        writer.wait_until_written();
+
+        assert!(matches!(
+            writer.take_failures()[..],
+            [NotSaved::State(_), NotSaved::UploadQueue(_)]
+        ));
     }
 
     #[test]
