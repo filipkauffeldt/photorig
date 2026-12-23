@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use photorig_transfer::{DestinationPreset, JobId, UploadJob};
 
@@ -162,6 +162,20 @@ impl Preparations {
 
     pub(super) fn planning_of(&self, job: JobId) -> Option<&PhotoToPlan> {
         self.planning.get(&job)
+    }
+
+    pub(super) fn photo_not_yet_planned(&self, job: JobId) -> Option<&PathBuf> {
+        let photo = self.planning.get(&job).or_else(|| self.unplanned.get(&job));
+        photo.map(|photo| &photo.record.path)
+    }
+
+    pub(super) fn holds(&self, photo: &Path) -> bool {
+        self.held_photos.contains(photo)
+    }
+
+    pub(super) fn forget(&mut self, job: JobId) {
+        self.cancel(job);
+        self.unplanned.remove(&job);
     }
 
     fn keep_unplanned(&mut self, placeholder: JobId, photo: PhotoToPlan) {
@@ -453,8 +467,6 @@ impl Uploads {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use super::*;
     use crate::state::uploads::test_uploads::{queued_render_of, queued_send_of};
 

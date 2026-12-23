@@ -241,12 +241,15 @@ impl Uploads {
     }
 
     pub(crate) fn mark_sending_again(&mut self, job: JobId) {
-        if let Some(photo) = self.photo_of(job) {
+        if let Some(photo) = self.photo_of(job).filter(|_| !self.has_lost_its_file(job)) {
             self.marks.mark_sending(photo);
         }
     }
 
     pub(crate) fn record_the_send_of(&mut self, job: JobId, outcome: KeptMark) {
+        if self.has_lost_its_file(job) {
+            return;
+        }
         let Some(upload) = self.recipes.get(&job).map(|recipe| &recipe.upload) else {
             return;
         };

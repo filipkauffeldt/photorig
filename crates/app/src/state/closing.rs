@@ -26,7 +26,7 @@ impl State {
 
     pub(crate) fn quit_despite_running_work(&mut self, transaction: &mut Tx) {
         self.close_overlay();
-        if !self.close_once_held_edits_are_written() {
+        if !self.close_once_held_work_is_written() {
             transaction.close_window();
         }
     }

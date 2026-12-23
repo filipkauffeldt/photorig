@@ -92,19 +92,19 @@ impl State {
     pub(super) fn release_photos(&mut self, moves: &[MovedFile], deleted: Vec<PathBuf>) {
         let held_files = (self.holds.held.take()).map_or_else(Vec::new, |hold| hold.files);
         let renamed = moves.iter().map(|one| (one.from.clone(), one.to.clone()));
-        self.metadata.release_saves(renamed.collect(), deleted);
+        self.metadata
+            .release_saves(renamed.collect(), deleted.clone());
         self.uploads.marks.carry_marks_along(moves);
-        self.uploads.follow_the_moves(moves);
-        self.resume_the_held_uploads();
+        self.release_the_uploads(moves, &deleted);
         self.adopt_moved_paths(&held_files, moves);
     }
 
-    fn resume_the_held_uploads(&mut self) {
+    fn release_the_uploads(&mut self, moves: &[MovedFile], deleted: &[PathBuf]) {
         let check = match self.uploads.preparations.has_parked_work() {
             true => self.metadata.retry_unsaved_then_check(),
             false => SaveCheck::not_needed(),
         };
-        self.uploads.release(check);
+        self.uploads.release(moves, deleted, check);
         self.uploads.save_the_queue_if_changed();
     }
 
@@ -134,14 +134,17 @@ impl State {
         }
     }
 
-    // Quitting now would lose the edits that wait for the operation, so it is cancelled and the
-    // window closes once they are written. Asking a second time does not wait.
-    pub(super) fn close_once_held_edits_are_written(&mut self) -> bool {
+    // Quitting now would lose the edits that wait for the operation, and leave the saved uploads at
+    // their old paths, so it is cancelled and the window closes once both are written. Asking a
+    // second time does not wait.
+    pub(super) fn close_once_held_work_is_written(&mut self) -> bool {
         let Some(job) = self.holds.held.as_ref().map(|hold| hold.job) else {
             return false;
         };
         self.metadata.wait_for_saves();
-        if self.holds.window_is_waiting_to_close || !self.metadata.unsaved().holds_changes() {
+        let nothing_would_be_lost =
+            !self.metadata.unsaved().holds_changes() && !self.uploads.holds_saved_uploads();
+        if self.holds.window_is_waiting_to_close || nothing_would_be_lost {
             return false;
         }
         self.batch_jobs.cancel(job);

@@ -10,7 +10,7 @@ use photorig_meta::{
 };
 use photorig_preview::{RgbaImage, decode_jpeg, encode_jpeg};
 use photorig_transfer::{Credential, Protocol, ResolvedDestination, keychain};
-use rune::TextEdit;
+use rune::{Shell, TextEdit};
 
 use super::background_file_operations::{hold_the_file_operation, release_the_file_operation};
 use super::ftp_server::{ScriptedFtpServer, ServerBehavior};
@@ -18,6 +18,7 @@ use super::*;
 use crate::facts::tests::exif_tiff;
 use crate::send::{SendOptions, Transmit};
 use crate::state::{UploadMark, UploadPhase};
+use crate::upload::queue_file;
 use crate::upload::work::run_prepare_work;
 
 const PASSWORD: &str = "correct horse";
@@ -324,7 +325,6 @@ fn check_one_case(
 }
 
 #[test]
-#[ignore = "the queued jobs do not follow yet"]
 fn an_upload_sends_the_photo_it_was_made_for_when_another_takes_its_name() {
     let moments = [
         (Moment::ConnectedButNotYetOpened, Kind::Original),
@@ -373,4 +373,170 @@ fn a_send_pressed_while_a_rename_runs_waits_for_it_and_keeps_the_names_it_showed
         &server_root.path().join("incoming"),
         folder.path(),
     );
+}
+
+fn rows(app: &Harness) -> Vec<(String, UploadPhase, Option<String>)> {
+    let mut rows: Vec<_> = (app.state().uploads.jobs().iter())
+        .map(|job| (job.file_name.clone(), job.phase, job.failure.clone()))
+        .collect();
+    rows.sort_by(|one, other| one.0.cmp(&other.0));
+    rows
+}
+
+fn without_a_photo(name: &str) -> (String, UploadPhase, Option<String>) {
+    let reason = Some("Photo deleted".to_owned());
+    (name.to_owned(), UploadPhase::Unsendable, reason)
+}
+
+fn delete_photo(app: &mut Harness, name: &str) {
+    let index = index_of_named_photo(app, name);
+    app.runtime.update(move |state, transaction| {
+        state.click(index, Mods::default());
+        state.open_delete_confirmation();
+        state.confirm_delete(transaction);
+    });
+    app.settle();
+    let request = app.runtime.take_trash_requests().remove(0);
+    for trashed in &request.paths {
+        std::fs::remove_file(trashed).unwrap();
+    }
+    app.runtime.complete_trash(request.id, Ok(()));
+    app.settle();
+    app.wait_for_the_file_operation();
+}
+
+#[test]
+fn a_photo_deleted_while_its_upload_connects_is_not_sent_and_cannot_be_retried() {
+    let folder = marked_folder();
+    let server_root = tempfile::tempdir().unwrap();
+    let greeting = Arc::new(Mutex::new(()));
+    let behavior = ServerBehavior {
+        greeting_gate: Some(greeting.clone()),
+        ..ServerBehavior::default()
+    };
+    let server = ScriptedFtpServer::spawn(server_root.path(), behavior);
+    let mut app = open(&folder);
+    keychain::store_password(ACCOUNT, PASSWORD).unwrap();
+    let held_greeting = greeting.lock().unwrap();
+    send_every_photo(&mut app, &server, SendOptions::default());
+
+    delete_photo(&mut app, "2.jpg");
+    drop(held_greeting);
+    app.wait_until("every job ends", |state| {
+        state.uploads.unfinished_count() == 0
+    });
+
+    let sent = ("3.jpg".to_owned(), UploadPhase::Succeeded, None::<String>);
+    assert_eq!(rows(&app), [without_a_photo("2.jpg"), sent]);
+    assert!(!server_root.path().join("incoming/2.jpg").exists());
+    assert!(app.state().notices.toast().is_none());
+}
+
+#[test]
+fn a_failed_upload_cannot_be_retried_once_its_photo_is_gone_or_replaced() {
+    let folder = marked_folder();
+    let server_root = tempfile::tempdir().unwrap();
+    let behavior = ServerBehavior {
+        refuse_login: true,
+        ..ServerBehavior::default()
+    };
+    let server = ScriptedFtpServer::spawn(server_root.path(), behavior);
+    let mut app = open(&folder);
+    keychain::store_password(ACCOUNT, PASSWORD).unwrap();
+    send_every_photo(&mut app, &server, SendOptions::default());
+    app.wait_until("both jobs fail", |state| {
+        state.uploads.unfinished_count() == 0
+    });
+
+    std::fs::remove_file(folder.path().join("2.jpg")).unwrap();
+    take_step(&mut app, Step::Rename("3.jpg", "2"));
+    let followed = (app.state().uploads.jobs().iter())
+        .find(|job| job.file_name == "3.jpg")
+        .map(|job| job.phase);
+    assert_eq!(followed, Some(UploadPhase::Failed));
+    delete_photo(&mut app, "2.jpg");
+
+    assert_eq!(
+        rows(&app),
+        [without_a_photo("2.jpg"), without_a_photo("3.jpg")]
+    );
+    app.runtime
+        .update(|state, _| state.uploads.save_the_queue_and_wait());
+    let saved = queue_file::load(&app.config_file("upload-queue.toml")).unwrap();
+    assert!(saved.is_none_or(|queue| queue.jobs.is_empty()));
+}
+
+#[test]
+fn uploads_held_for_a_rename_that_panics_are_still_sent() {
+    let folder = marked_folder();
+    let server_root = tempfile::tempdir().unwrap();
+    let greeting = Arc::new(Mutex::new(()));
+    let behavior = ServerBehavior {
+        greeting_gate: Some(greeting.clone()),
+        ..ServerBehavior::default()
+    };
+    let server = ScriptedFtpServer::spawn(server_root.path(), behavior);
+    let mut app = open(&folder);
+    keychain::store_password(ACCOUNT, PASSWORD).unwrap();
+    let at_send = photos_by_name(folder.path());
+    let held_greeting = greeting.lock().unwrap();
+    send_every_photo(&mut app, &server, SendOptions::default());
+    hold_the_file_operation(&mut app);
+    app.command_key('a');
+    rename_the_selection(&mut app, "{seqn}");
+    drop(held_greeting);
+    app.settle();
+    assert_eq!(app.state().uploads.unfinished_count(), PHOTOS.len());
+
+    app.runtime
+        .update(|state, _| state.file_operations.release_workers_into_a_panic());
+    app.wait_until("every job ends", |state| {
+        state.batch_jobs.is_idle() && state.uploads.unfinished_count() == 0
+    });
+
+    assert_sent_as_it_was_when_send_was_pressed(
+        &app,
+        "held for a rename that panics",
+        Kind::Original,
+        &at_send,
+        &server_root.path().join("incoming"),
+        folder.path(),
+    );
+}
+
+#[test]
+fn quitting_during_a_rename_waits_until_the_waiting_uploads_know_where_their_photos_are() {
+    let folder = marked_folder();
+    let server_root = tempfile::tempdir().unwrap();
+    let greeting = Arc::new(Mutex::new(()));
+    let behavior = ServerBehavior {
+        greeting_gate: Some(greeting.clone()),
+        ..ServerBehavior::default()
+    };
+    let server = ScriptedFtpServer::spawn(server_root.path(), behavior);
+    let mut app = open(&folder);
+    keychain::store_password(ACCOUNT, PASSWORD).unwrap();
+    let _held_greeting = greeting.lock().unwrap();
+    send_every_photo(&mut app, &server, SendOptions::default());
+    hold_the_file_operation(&mut app);
+    app.command_key('a');
+    rename_the_selection(&mut app, "final-{seqn}");
+    app.runtime.update(|state, _| {
+        state.ask_before_closing();
+    });
+    app.settle();
+
+    app.click("quit");
+    let closed_before_the_rename_ended = app.runtime.take_shell_request();
+    release_the_file_operation(&mut app);
+    app.wait_until("the rename ends", |state| state.batch_jobs.is_idle());
+
+    assert_eq!(closed_before_the_rename_ended, None);
+    assert_eq!(app.runtime.take_shell_request(), Some(Shell::Close));
+    app.runtime
+        .update(|state, _| state.uploads.save_the_queue_and_wait());
+    let saved = queue_file::load(&app.config_file("upload-queue.toml")).unwrap();
+    let jobs = saved.unwrap().jobs;
+    assert_eq!(jobs.len(), PHOTOS.len());
+    assert!(jobs.iter().all(|job| job.photo.exists()), "{jobs:?}");
 }

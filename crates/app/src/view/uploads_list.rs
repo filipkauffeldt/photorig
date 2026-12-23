@@ -95,7 +95,7 @@ fn job_row(job: &UploadJobView, file_names: NameTruncation) -> El {
                 .children(job_failure_details(job))
                 .children(job_controls(job)),
         )
-        .children(waiting_notice(job))
+        .children(job_explanation(job))
         .child(job_progress(job))
 }
 
@@ -105,23 +105,27 @@ fn job_state(job: &UploadJobView) -> Option<El> {
         UploadPhase::Queued => "queued".to_owned(),
         UploadPhase::Sending => format!("{}%", (job.fraction() * 100.0).round()),
         UploadPhase::Retrying(attempt) => format!("retry {attempt}"),
-        // Too long to share the line with the name: `waiting_notice` says it below.
+        // Too long to share the line with the name: `job_explanation` says it below.
         UploadPhase::Waiting => return None,
         UploadPhase::Succeeded => "sent".to_owned(),
         UploadPhase::Skipped => "skipped".to_owned(),
         UploadPhase::Canceled => "canceled".to_owned(),
-        UploadPhase::Failed => "failed".to_owned(),
+        UploadPhase::Failed | UploadPhase::Unsendable => "failed".to_owned(),
     };
     let ink = match job.phase {
-        UploadPhase::Failed => colors().text,
+        UploadPhase::Failed | UploadPhase::Unsendable => colors().text,
         _ => colors().dim,
     };
     Some(text(shown).font(type_::SMALL).color(ink))
 }
 
-fn waiting_notice(job: &UploadJobView) -> Option<El> {
-    let waiting = job.phase == UploadPhase::Waiting;
-    let reason = job.failure.clone().filter(|_| waiting)?;
+fn job_explanation(job: &UploadJobView) -> Option<El> {
+    let heading = match job.phase {
+        UploadPhase::Waiting => Some("Waiting for connection"),
+        UploadPhase::Unsendable => None,
+        _ => return None,
+    };
+    let reason = job.failure.clone()?;
     let line = |shown: String| {
         text(shown)
             .font(type_::SMALL)
@@ -129,11 +133,11 @@ fn waiting_notice(job: &UploadJobView) -> Option<El> {
             .w_full()
             .wrap_anywhere()
     };
-    let notice = col()
+    let explanation = col()
         .w_full()
-        .child(line("Waiting for connection".to_owned()))
+        .children(heading.map(|heading| line(heading.to_owned())))
         .child(line(reason));
-    Some(notice)
+    Some(explanation)
 }
 
 fn job_failure_details(job: &UploadJobView) -> Option<El> {

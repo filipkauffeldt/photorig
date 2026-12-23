@@ -111,7 +111,7 @@ impl Uploads {
     }
 
     pub(crate) fn record_sent(&mut self, job: JobId) {
-        let Some(recipe) = self.recipes.get(&job) else {
+        let Some(recipe) = (self.recipes.get(&job)).filter(|_| !self.has_lost_its_file(job)) else {
             return;
         };
         let record = SentRecord {
@@ -122,7 +122,7 @@ impl Uploads {
     }
 
     fn saved_job_of(&self, view: &UploadJobView) -> Option<SavedJob> {
-        let phase = saved_phase_of(view.phase)?;
+        let phase = saved_phase_of(view.phase).filter(|_| !self.has_lost_its_file(view.job))?;
         let recipe = self.recipes.get(&view.job)?;
         let upload = &recipe.upload;
         Some(SavedJob {
@@ -228,7 +228,10 @@ pub(super) fn saved_phase_of(phase: UploadPhase) -> Option<SavedPhase> {
         // A phase of its own would make an older PhotoRig set the whole queue aside as unreadable.
         UploadPhase::Retrying(_) | UploadPhase::Waiting => Some(SavedPhase::Retrying),
         UploadPhase::Failed => Some(SavedPhase::Failed),
-        UploadPhase::Succeeded | UploadPhase::Skipped | UploadPhase::Canceled => None,
+        UploadPhase::Succeeded
+        | UploadPhase::Skipped
+        | UploadPhase::Canceled
+        | UploadPhase::Unsendable => None,
     }
 }
 
