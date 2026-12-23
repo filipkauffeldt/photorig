@@ -9,7 +9,10 @@ use photorig_core::{CardId, FileCounts, FileTiming, IngestEvent};
 
 use crate::card_reader::{PhotoBytes, StagedShot, UnreadVoiceMemo, read_in_filename_order};
 use crate::card_slots::CardSlots;
-use crate::copy::{CopiedShot, CopyContext, CopyMeasures, PendingShot, copy_shot, file_name_of};
+use crate::copy::{
+    CopiedShot, CopyContext, CopyMeasures, PendingShot, copy_files_beside_a_streamed_picture,
+    copy_shot, file_name_of,
+};
 use crate::stream::{StreamedCopy, copy_streamed_file};
 use crate::video::record_copied_video;
 use crate::{Card, IngestError};
@@ -162,10 +165,25 @@ fn finish_streamed_shot<'a>(
     if !pending.shot.lands_as_a_record() {
         return FinishedShot::without_voice_memo(pending, ShotOutcome::CopiedFile, measures);
     }
-    let copied = record_copied_video(&job.context, &job.card, pending, streamed);
-    let measures = copied.measures;
-    let outcome = ShotOutcome::CopiedWithRecord(Box::new(copied));
-    FinishedShot::without_voice_memo(pending, outcome, measures)
+    let copied = match pending.shot.is_photo() {
+        true => copy_files_beside_a_streamed_picture(&job.context, &job.card, pending, streamed),
+        false => Ok(record_copied_video(
+            &job.context,
+            &job.card,
+            pending,
+            streamed,
+        )),
+    };
+    match copied {
+        Ok(copied) => {
+            let measures = copied.measures;
+            let outcome = ShotOutcome::CopiedWithRecord(Box::new(copied));
+            FinishedShot::without_voice_memo(pending, outcome, measures)
+        }
+        Err(failure) => {
+            FinishedShot::without_voice_memo(pending, ShotOutcome::Failed(failure), measures)
+        }
+    }
 }
 
 fn copy_photo<'a>(job: &CardJob, pending: &'a PendingShot, read: PhotoBytes) -> FinishedShot<'a> {

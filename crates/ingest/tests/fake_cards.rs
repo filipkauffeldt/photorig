@@ -842,6 +842,106 @@ fn a_heif_beside_its_raw_is_its_companion_and_the_raw_alone_is_described() {
     assert_eq!(destination["001.xmp"], b"NEF");
 }
 
+// An EXIF block holding only DateTimeOriginal, the recording time.
+fn exif_of_the_recording_time() -> Vec<u8> {
+    let mut tiff = b"II*\0\x08\0\0\0".to_vec();
+    tiff.extend([1, 0, 0x69, 0x87, 4, 0, 1, 0, 0, 0, 26, 0, 0, 0, 0, 0, 0, 0]);
+    tiff.extend([1, 0, 0x03, 0x90, 2, 0, 20, 0, 0, 0, 44, 0, 0, 0, 0, 0, 0, 0]);
+    tiff.extend(b"2026:12:01 09:30:00\0");
+    tiff
+}
+
+// Adobe Photoshop File Formats Specification: the header of a PSB, then its EXIF image resource.
+fn psb_taken_at_the_recording_time() -> Vec<u8> {
+    let exif = exif_of_the_recording_time();
+    let length = u32::try_from(exif.len()).unwrap().to_be_bytes();
+    let resource = [b"8BIM\x04\x22\0\0".as_slice(), &length, &exif].concat();
+    let mut psb = b"8BPS\0\x02\0\0\0\0\0\0\0\x03".to_vec();
+    psb.extend([0, 0, 0, 1, 0, 0, 0, 1, 0, 8, 0, 3, 0, 0, 0, 0]);
+    psb.extend(u32::try_from(resource.len()).unwrap().to_be_bytes());
+    psb.extend(resource);
+    psb
+}
+
+fn plan_filing_by_date(root: &Path) -> IngestPlan {
+    IngestPlan {
+        backup: None,
+        layout: Layout::new("{date}", "{filename}").unwrap(),
+        metadata: Some(Box::new(|file| {
+            let card_sidecar = file.card_sidecar.unwrap_or_default();
+            Ok(MetadataOutput::Sidecar(
+                [card_sidecar, b"+template"].concat(),
+            ))
+        })),
+        ..plan_in(root)
+    }
+}
+
+#[test]
+fn a_photoshop_file_lands_as_a_photo_filed_by_its_capture_time() {
+    let root = TempDir::new().unwrap();
+    let card = root.path().join("card");
+    write_file(
+        &card.join("DCIM/100ND5/EDIT.PSB"),
+        &psb_taken_at_the_recording_time(),
+    );
+
+    let run = ingest(plan_filing_by_date(root.path()), vec![open(&card)]);
+
+    let records = run.records();
+    assert_eq!(records.len(), 1);
+    assert!(records[0].path.ends_with("destination/2026-12-01/EDIT.PSB"));
+    assert_eq!(records[0].capture_time, Some(recording_time()));
+    let sidecar = root.path().join("destination/2026-12-01/EDIT.xmp");
+    assert_eq!(fs::read(sidecar).unwrap(), b"+template");
+}
+
+// Larger than a picture that is read whole, so it is copied in chunks.
+#[test]
+fn a_large_photoshop_file_lands_with_its_sidecar_and_voice_memo() {
+    const LARGE: u64 = 300 << 20;
+    let root = TempDir::new().unwrap();
+    let card = root.path().join("card");
+    let picture = card.join("DCIM/100ND5/EDIT.PSB");
+    write_file(&picture, &psb_taken_at_the_recording_time());
+    fs::File::options()
+        .write(true)
+        .open(&picture)
+        .unwrap()
+        .set_len(LARGE)
+        .unwrap();
+    write_file(&card.join("DCIM/100ND5/EDIT.xmp"), b"<xmp/>");
+    write_file(&card.join("DCIM/100ND5/EDIT.WAV"), b"memo");
+    let folder = root.path().join("destination/2026-12-01");
+    write_file(&folder.join("EDIT.NEF"), b"another photo's raw");
+
+    let run = ingest(plan_filing_by_date(root.path()), vec![open(&card)]);
+
+    assert_eq!(run.totals(), (3, 0, 0));
+    let records = run.records();
+    assert_eq!(records.len(), 1);
+    assert!(
+        records[0]
+            .path
+            .ends_with("destination/2026-12-01/EDIT_1.PSB")
+    );
+    assert_eq!(records[0].capture_time, Some(recording_time()));
+    assert_eq!(records[0].file_size, LARGE);
+    let voice_memo = records[0].voice_memo.as_ref().unwrap();
+    assert!(voice_memo.ends_with("destination/2026-12-01/EDIT_1.WAV"));
+    assert_eq!(
+        fs::metadata(folder.join("EDIT_1.PSB")).unwrap().len(),
+        LARGE
+    );
+    assert_eq!(fs::read(folder.join("EDIT_1.WAV")).unwrap(), b"memo");
+    assert_eq!(
+        fs::read(folder.join("EDIT_1.xmp")).unwrap(),
+        b"<xmp/>+template"
+    );
+    let again = ingest(plan_filing_by_date(root.path()), vec![open(&card)]);
+    assert_eq!(again.totals(), (0, 3, 0));
+}
+
 #[test]
 fn nothing_in_dcim_is_left_behind() {
     let root = TempDir::new().unwrap();

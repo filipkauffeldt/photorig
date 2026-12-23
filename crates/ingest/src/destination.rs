@@ -95,6 +95,20 @@ pub(crate) fn inspect_stem(
     Ok(state)
 }
 
+// Occupied where a raw, or a file that goes with a photo, already has the stem.
+pub(crate) fn inspect_related_files(
+    roots: &[PathBuf],
+    folder: &Path,
+    stem: &str,
+) -> Result<StemState, IngestError> {
+    for root in roots {
+        if has_related_file(&root.join(folder), stem)? {
+            return Ok(StemState::Occupied);
+        }
+    }
+    Ok(StemState::Vacant)
+}
+
 pub(crate) fn inspect_file_name(
     roots: &[PathBuf],
     folder: &Path,

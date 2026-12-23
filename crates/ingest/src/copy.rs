@@ -21,6 +21,8 @@ use crate::listing::{FileKind, Shot, SourceFile};
 use crate::naming::{Layout, NameCodes, NameValues, NamedFile};
 use crate::presence::{BACKUP, DESTINATION, FileWork, ShotCheck};
 use crate::read_back::Verification;
+use crate::source::read_whole_file;
+use crate::stream::StreamedCopy;
 use crate::{Card, FileForMetadata, IngestError, MetadataOutput, MetadataWriter};
 
 pub(crate) struct CopySettings {
@@ -179,6 +181,51 @@ pub(crate) fn copy_shot(
         preview_jpeg: shot.facts.preview_jpeg,
         measures: written.measures,
     })
+}
+
+// The picture itself is in place already. Its memo, its sidecar and its metadata follow it.
+pub(crate) fn copy_files_beside_a_streamed_picture(
+    context: &CopyContext,
+    card: &Card,
+    pending: &PendingShot,
+    picture: StreamedCopy,
+) -> Result<CopiedShot, IngestError> {
+    let bytes_per_file = read_all_but_the_picture(pending)?;
+    let mut shot = read_shot_facts(context, card, pending, &bytes_per_file);
+    shot.facts = picture.facts;
+    let mut prepared = prepare_outputs(&shot, &picture.folder, &picture.stem)?;
+    let the_picture = 0;
+    (prepared.outputs)
+        .retain(|planned| planned.goes_with != the_picture || planned.output.is_generated);
+    prepared.record.file_size = pending.shot.primary.size;
+    if picture.keeps_existing_sidecar {
+        keep_existing_generated_sidecars(&mut prepared.outputs);
+    }
+    let claim = Claim {
+        stem: picture.stem,
+        key: picture.claim_key,
+        prepared,
+    };
+    let written = write_claimed_name(&shot, &picture.folder, claim, picture.read)?;
+    let mut measures = picture.measures;
+    measures.timing.metadata = written.measures.timing.metadata;
+    Ok(CopiedShot {
+        record: written.record,
+        skipped_metadata: written.skipped_metadata,
+        preview_jpeg: None,
+        measures,
+    })
+}
+
+// An empty entry stands for the picture, which is never in memory as a whole.
+fn read_all_but_the_picture(pending: &PendingShot) -> Result<Vec<Vec<u8>>, IngestError> {
+    let attached = pending.shot.files().skip(1).map(|file| {
+        read_whole_file(file).map_err(|source| IngestError::ReadSource {
+            path: file.path.clone(),
+            source,
+        })
+    });
+    std::iter::once(Ok(Vec::new())).chain(attached).collect()
 }
 
 struct ShotInMemory<'a> {

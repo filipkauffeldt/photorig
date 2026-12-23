@@ -1,7 +1,8 @@
 use std::fs::File;
+use std::io::{Cursor, Read, Seek};
 use std::path::Path;
 
-use photorig_preview::{PreviewFormat, RawInfo};
+use photorig_preview::{PreviewFormat, RawInfo, read_picture_header};
 
 use crate::listing::FileKind;
 
@@ -21,6 +22,9 @@ pub(crate) fn read_capture_facts(
     file_bytes: &[u8],
     preview_long_edge: u32,
 ) -> CaptureFacts {
+    if kind == FileKind::OtherPhoto {
+        return read_picture_facts(Cursor::new(file_bytes));
+    }
     let Some(tiff_bytes) = tiff_part_of(kind, file_bytes) else {
         return CaptureFacts::default();
     };
@@ -40,11 +44,17 @@ pub(crate) fn read_header_facts(kind: FileKind, path: &Path) -> CaptureFacts {
         FileKind::Jpeg => std::fs::read(path)
             .map(|bytes| read_capture_facts(kind, &bytes, 0))
             .unwrap_or_default(),
-        FileKind::OtherPhoto
-        | FileKind::VoiceMemo
-        | FileKind::CardSidecar
-        | FileKind::Video
-        | FileKind::Other => CaptureFacts::default(),
+        FileKind::OtherPhoto => File::open(path).map(read_picture_facts).unwrap_or_default(),
+        FileKind::VoiceMemo | FileKind::CardSidecar | FileKind::Video | FileKind::Other => {
+            CaptureFacts::default()
+        }
+    }
+}
+
+fn read_picture_facts(picture: impl Read + Seek) -> CaptureFacts {
+    CaptureFacts {
+        info: read_picture_header(picture).ok().map(|header| header.exif),
+        preview_jpeg: None,
     }
 }
 
