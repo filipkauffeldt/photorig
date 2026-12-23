@@ -53,7 +53,7 @@ pub(super) fn photo_menu_layer(state: &State) -> Vec<El> {
         ))
         .item(action_item(
             "menu-apply-template",
-            apply_template_label(state.settings.metadata_template.as_deref()),
+            apply_template_label(state.metadata_tools.active_template_file.as_deref()),
             Action::ApplyTemplate,
         ))
         .separator_keyed("menu-metadata-sep")
@@ -266,7 +266,7 @@ fn sort_item_key(sort: SortOrder) -> String {
     format!("sort-{}", sort.name().to_lowercase().replace(' ', "-"))
 }
 
-pub(super) fn template_menu_layer(settings: &Settings, metadata_tools: &MetadataTools) -> Vec<El> {
+pub(super) fn template_menu_layer(metadata_tools: &MetadataTools) -> Vec<El> {
     let Some((x, y)) = metadata_tools.template_menu() else {
         return Vec::new();
     };
@@ -281,7 +281,7 @@ pub(super) fn template_menu_layer(settings: &Settings, metadata_tools: &Metadata
         .item(
             MenuItem::new("Edit template")
                 .key("template-menu-edit")
-                .disabled(settings.metadata_template.is_none())
+                .disabled(metadata_tools.active_template_file.is_none())
                 .on_select_tx(|state: &mut State, transaction: &mut Tx| {
                     transaction.instant();
                     state.metadata_tools.close_template_menu();

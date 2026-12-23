@@ -19,12 +19,13 @@ use super::photo_name::photo_accessible_name;
 use super::picture::turned_picture;
 use super::video::video_tile;
 use crate::loader::{Loader, ThumbnailCache};
-use crate::settings::{NameKind, NameTruncation, ThumbnailsPerRow};
+use crate::settings::{NameKind, NameTruncation};
 use crate::state::{
     Browsing, Folder, GridLayout, Loupe, Order, Photos, PictureSources, Placeholder,
     PointerPosition, Selection, State, UploadMarks, cell_key,
 };
 use crate::theme::{self, colors, kit, size, space, type_};
+use crate::thumbnails_per_row::ThumbnailsPerRow;
 
 const WHEEL_POINTS_FOR_THE_WHOLE_SIZE_RANGE: f32 = 600.0;
 const NOTCHES_ACROSS_THE_WHOLE_SIZE_RANGE: u32 =
@@ -70,7 +71,7 @@ fn scale_on_command_wheel(state: &mut State, wheel: WheelEvent, transaction: &mu
     if !wheel.mods.cmd && !wheel.mods.ctrl {
         return false;
     }
-    let current = state.settings.general.thumbnails_per_row;
+    let current = state.browsing.grid().thumbnails_per_row();
     let per_row = match wheel.notch {
         true => stepped_by_notches(current, wheel.dy.signum() as i32),
         false => ThumbnailsPerRow::from_size_fraction(
@@ -82,7 +83,7 @@ fn scale_on_command_wheel(state: &mut State, wheel: WheelEvent, transaction: &mu
 }
 
 fn scale_on_pinch(state: &mut State, pinch: MagnifyEvent, transaction: &mut Tx) -> bool {
-    let current = state.settings.general.thumbnails_per_row;
+    let current = state.browsing.grid().thumbnails_per_row();
     let per_row = match whole_notches(&pinch) {
         Some(notches) => stepped_by_notches(current, notches),
         None => ThumbnailsPerRow::new(current.count() / (1.0 + pinch.delta).max(0.1)),

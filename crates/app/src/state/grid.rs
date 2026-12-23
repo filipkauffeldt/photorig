@@ -5,8 +5,8 @@ use rune::Tx;
 use super::{Browsing, GridLine, GridLines, Order, State, ZoomStep};
 use crate::loader::{Loader, ThumbnailCache, thumbnail_edge_covering};
 use crate::panels::{PanelEdge, Panels};
-use crate::settings::ThumbnailsPerRow;
 use crate::theme::size;
+use crate::thumbnails_per_row::ThumbnailsPerRow;
 
 pub(super) const RETAINED_VIEWPORTS: usize = 3;
 const FIT_TOLERANCE: f32 = 0.01;
@@ -65,7 +65,7 @@ impl State {
         GridLayout::new(
             grid_width,
             width_beside_panels(grid_width, &self.window.panels),
-            self.settings.general.thumbnails_per_row,
+            self.browsing.grid().thumbnails_per_row(),
         )
     }
 
@@ -137,7 +137,7 @@ impl State {
     }
 
     pub(crate) fn step_thumbnail_size(&mut self, step: ZoomStep, transaction: &mut Tx) {
-        let current = self.settings.general.thumbnails_per_row;
+        let current = self.browsing.grid().thumbnails_per_row();
         let per_row = match step {
             ZoomStep::In => current.one_fewer(),
             ZoomStep::Out => current.one_more(),
@@ -151,7 +151,7 @@ impl State {
         pointer: Option<PointerPosition>,
         transaction: &mut Tx,
     ) {
-        if per_row == self.settings.general.thumbnails_per_row {
+        if per_row == self.browsing.grid().thumbnails_per_row() {
             return;
         }
         let before = self.grid_layout();
@@ -159,8 +159,8 @@ impl State {
         let anchor = scroll_anchor(&self.browsing, &lines_before, before, pointer);
         let cursor_was_in_view =
             cursor_is_in_view(&self.browsing, &lines_before, before.frame_height);
-        self.settings.general.thumbnails_per_row = per_row;
-        self.save_settings();
+        self.browsing.set_thumbnails_per_row(per_row);
+        self.save_thumbnails_per_row();
         let row_height = self.grid_layout().row_height;
         let lines = self.grid_lines();
         restore_scroll_anchor(

@@ -9,8 +9,8 @@ use super::report::{median_and_worst, milliseconds};
 use super::rust_heap;
 use crate::error::AppError;
 use crate::options::Options;
-use crate::settings::ThumbnailsPerRow;
 use crate::state::State;
+use crate::thumbnails_per_row::ThumbnailsPerRow;
 
 const STEPS_THROUGH_SINGLE_VIEW: usize = 50;
 const ZOOMED_STEPS: usize = 5;
@@ -291,10 +291,13 @@ fn ingest(harness: &mut Harness, options: &Options) -> Result<String, AppError> 
         return Err(AppError::NoIngestToMeasure);
     };
     harness.runtime.update(move |state, _| {
-        state.settings.ingest.destination = Some(destination);
+        state.ingest.options.destination = Some(destination);
     });
     harness.wait_until("the card survey", |state| {
-        state.ingest.can_start(&state.settings)
+        state.ingest.can_start(
+            state.metadata_tools.active_template_file.as_deref(),
+            &state.settings.code_replacement_files,
+        )
     })?;
     let started = Instant::now();
     harness

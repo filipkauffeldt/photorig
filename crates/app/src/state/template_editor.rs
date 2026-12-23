@@ -37,7 +37,7 @@ impl State {
     }
 
     pub(crate) fn edit_active_template(&mut self, transaction: &mut Tx) {
-        let step = match &self.settings.metadata_template {
+        let step = match &self.metadata_tools.active_template_file {
             Some(active) => EditorStep::Open(active.clone()),
             None => EditorStep::New,
         };
@@ -342,7 +342,7 @@ impl State {
             .recent_templates
             .remember(path.to_owned());
         self.save_recent_templates();
-        if self.settings.metadata_template.as_deref() == Some(path) {
+        if self.metadata_tools.active_template_file.as_deref() == Some(path) {
             self.apply_metadata_settings();
         }
         self.list_templates_in_the_editor();

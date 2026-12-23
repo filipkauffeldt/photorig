@@ -3,8 +3,10 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use super::Browsing;
+use crate::thumbnails_per_row::ThumbnailsPerRow;
 
 pub(crate) struct GridViewport {
+    thumbnails_per_row: ThumbnailsPerRow,
     width: f32,
     height: f32,
     scroll_offset: Rc<Cell<f32>>,
@@ -14,11 +16,16 @@ pub(crate) struct GridViewport {
 impl GridViewport {
     pub(super) fn new(width: f32) -> Self {
         Self {
+            thumbnails_per_row: ThumbnailsPerRow::default(),
             width,
             height: 600.0,
             scroll_offset: Rc::default(),
             visible_positions: 0..0,
         }
+    }
+
+    pub(crate) fn thumbnails_per_row(&self) -> ThumbnailsPerRow {
+        self.thumbnails_per_row
     }
 
     pub(crate) fn width(&self) -> f32 {
@@ -51,6 +58,10 @@ impl GridViewport {
 impl Browsing {
     pub(crate) fn grid(&self) -> &GridViewport {
         &self.grid
+    }
+
+    pub(in crate::state) fn set_thumbnails_per_row(&mut self, per_row: ThumbnailsPerRow) {
+        self.grid.thumbnails_per_row = per_row;
     }
 
     pub(in crate::state) fn resize_grid(&mut self, width: f32, height: f32) {

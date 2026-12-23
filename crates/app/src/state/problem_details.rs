@@ -36,7 +36,12 @@ impl State {
         if !matches!(self.overlay.top, Overlay::Ingest) {
             return None;
         }
-        self.ingest.sheet_problem(&self.settings)?.detail
+        self.ingest
+            .sheet_problem(
+                self.metadata_tools.active_template_file.as_deref(),
+                &self.settings.code_replacement_files,
+            )?
+            .detail
     }
 
     fn caption_start_rule_detail(&self, position: usize) -> Option<String> {

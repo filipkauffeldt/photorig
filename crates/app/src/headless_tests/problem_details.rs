@@ -15,9 +15,9 @@ fn sheet_with_a_broken_name_template() -> Harness {
     let destination = tempfile::tempdir().unwrap();
     let mut app = synthetic(5);
     app.runtime.update(|state, _| {
-        state.settings.ingest.destination = Some(destination.path().to_owned());
-        state.settings.ingest.rename = true;
-        state.settings.ingest.file_name_template =
+        state.ingest.options.destination = Some(destination.path().to_owned());
+        state.ingest.options.rename = true;
+        state.ingest.options.file_name_template =
             "{date}_{a_variable_nobody_ever_defined}_{filename}".into();
     });
     app.command_key('g');

@@ -57,7 +57,7 @@ impl State {
     }
 
     fn configured_template(&mut self) -> Option<MetadataTemplate> {
-        let Some(template_file) = self.settings.metadata_template.clone() else {
+        let Some(template_file) = self.metadata_tools.active_template_file.clone() else {
             return self.photos.shows_sample_content().then(sample_template);
         };
         match load_template(&template_file) {

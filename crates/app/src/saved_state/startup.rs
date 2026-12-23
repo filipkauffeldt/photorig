@@ -94,7 +94,7 @@ fn restore(mut database: StateDatabase, old: OldSources) -> Result<RestoredState
 }
 
 fn state_not_saved(failure: &SaveError) -> Problem {
-    let outcome = "Changes to folders, views and panels will not be saved.";
+    let outcome = "Changes to folders, views, panels and ingest choices will not be saved.";
     Problem::new(
         "State not saved",
         format!("{}. {outcome}", describe(failure)),

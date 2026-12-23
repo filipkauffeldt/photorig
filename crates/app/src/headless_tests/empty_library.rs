@@ -55,7 +55,7 @@ fn choices(app: &Harness) -> Choices {
         view: format!("{:?}", state.browsing.view_mode()),
         auto_advance: state.settings.general.auto_advance,
         metadata_panel: state.window.panels.metadata,
-        thumbnails: state.settings.general.thumbnails_per_row.size_fraction(),
+        thumbnails: state.browsing.grid().thumbnails_per_row().size_fraction(),
     }
 }
 

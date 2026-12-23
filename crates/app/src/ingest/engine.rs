@@ -299,8 +299,8 @@ fn writer_applying(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ingest::IngestOptions;
     use crate::ingest::inbox::Inbox;
-    use crate::settings::Settings;
 
     #[test]
     fn what_is_sent_to_a_thread_that_is_gone_is_reported_as_not_started() {
@@ -313,10 +313,12 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let card = Card::open(folder.path()).unwrap();
         let id = card.id();
-        let mut settings = Settings::default();
-        settings.ingest.destination = Some(folder.path().join("shoot"));
+        let options = IngestOptions {
+            destination: Some(folder.path().join("shoot")),
+            ..IngestOptions::default()
+        };
 
-        let order = IngestOrder::from_settings(&settings).unwrap();
+        let order = IngestOrder::from_choices(&options, None, &[]).unwrap();
 
         engine.ingest(order.clone(), vec![card.clone()]);
         engine.ingest_batch(order, card, FileBatch::default());

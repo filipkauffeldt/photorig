@@ -6,11 +6,11 @@ use rune::{TextEdit, Tx};
 
 use super::{DialogPlace, Overlay, State, ViewMode, canonical, titled};
 use crate::ingest::{
-    AmountToCopy, CardOrigin, CardRun, IngestForm, IngestMessage, IngestOrder, IngestState, Media,
-    OrderError, amount_to_copy, measure_free_space_in_background, media_mounted_at,
+    AmountToCopy, CardOrigin, CardRun, IngestFileTypes, IngestForm, IngestLocks, IngestMessage,
+    IngestOrder, IngestState, Media, OrderError, amount_to_copy, measure_free_space_in_background,
+    media_mounted_at,
 };
 use crate::problem::Problem;
-use crate::settings::{IngestFileTypes, IngestLocks, Settings};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum IngestPath {
@@ -32,37 +32,38 @@ impl State {
     }
 
     pub(crate) fn reset_ingest_form(&mut self) {
-        let defaults = &self.settings.ingest;
+        let options = &self.ingest.options;
         self.ingest.form = IngestForm {
-            folder_template: TextEdit::new(&defaults.folder_template),
-            file_name_template: TextEdit::new(&defaults.file_name_template),
+            folder_template: TextEdit::new(&options.folder_template),
+            file_name_template: TextEdit::new(&options.file_name_template),
         };
     }
 
     pub(crate) fn save_typed_ingest_templates(&mut self) {
-        self.settings.ingest.folder_template = self.ingest.form.folder_template.text.clone();
-        self.settings.ingest.file_name_template = self.ingest.form.file_name_template.text.clone();
-        self.save_ingest_settings();
+        self.ingest.options.folder_template = self.ingest.form.folder_template.text.clone();
+        self.ingest.options.file_name_template = self.ingest.form.file_name_template.text.clone();
+        self.clear_the_problem_and_save_the_options();
     }
 
     pub(crate) fn set_ingest_path(&mut self, which: IngestPath, path: Option<PathBuf>) {
         match which {
             IngestPath::Destination => {
-                self.settings.ingest.destination = path;
+                self.ingest.options.destination = path;
                 self.survey_cards_on_the_sheet();
             }
             IngestPath::Backup => {
-                self.settings.ingest.backup = path;
+                self.ingest.options.backup = path;
                 self.survey_cards_on_the_sheet();
             }
             IngestPath::Template => return self.set_active_template_from_ingest(path),
         }
-        self.save_ingest_settings();
+        self.clear_the_problem_and_save_the_options();
         self.measure_free_space_of_chosen_folders();
     }
 
     fn set_active_template_from_ingest(&mut self, path: Option<PathBuf>) {
-        self.settings.ingest.apply_template |= path.is_some();
+        self.ingest.options.apply_template |= path.is_some();
+        self.save_ingest_options();
         if let Some(chosen) = &path {
             self.metadata_tools
                 .recent_templates
@@ -74,57 +75,57 @@ impl State {
     }
 
     pub(crate) fn toggle_ingest_verify(&mut self) {
-        self.settings.ingest.verify = !self.settings.ingest.verify;
-        self.save_ingest_settings();
+        self.ingest.options.verify = !self.ingest.options.verify;
+        self.clear_the_problem_and_save_the_options();
     }
 
     pub(crate) fn toggle_ingest_template(&mut self) {
-        self.settings.ingest.apply_template = !self.settings.ingest.apply_template;
-        self.save_ingest_settings();
+        self.ingest.options.apply_template = !self.ingest.options.apply_template;
+        self.clear_the_problem_and_save_the_options();
     }
 
     pub(crate) fn toggle_ingest_rename(&mut self) {
-        self.settings.ingest.rename = !self.settings.ingest.rename;
-        self.save_ingest_settings();
+        self.ingest.options.rename = !self.ingest.options.rename;
+        self.clear_the_problem_and_save_the_options();
     }
 
     pub(crate) fn toggle_ingest_rated_only(&mut self) {
-        self.settings.ingest.rated_only = !self.settings.ingest.rated_only;
-        self.save_ingest_settings();
-        if self.settings.ingest.rated_only {
+        self.ingest.options.rated_only = !self.ingest.options.rated_only;
+        self.clear_the_problem_and_save_the_options();
+        if self.ingest.options.rated_only {
             self.survey_cards_on_the_sheet();
         }
     }
 
     pub(crate) fn toggle_ingest_skip(&mut self) {
-        self.settings.ingest.skip_ingested = !self.settings.ingest.skip_ingested;
-        self.save_ingest_settings();
+        self.ingest.options.skip_ingested = !self.ingest.options.skip_ingested;
+        self.clear_the_problem_and_save_the_options();
     }
 
     pub(crate) fn toggle_ingest_copy_missing(&mut self) {
-        self.settings.ingest.copy_missing = !self.settings.ingest.copy_missing;
-        self.save_ingest_settings();
+        self.ingest.options.copy_missing = !self.ingest.options.copy_missing;
+        self.clear_the_problem_and_save_the_options();
     }
 
     pub(crate) fn set_ingest_file_types(&mut self, file_types: IngestFileTypes) {
         if self.ingest.settings_are_locked() {
             return;
         }
-        self.settings.ingest.file_types = file_types;
-        self.save_ingest_settings();
+        self.ingest.options.file_types = file_types;
+        self.clear_the_problem_and_save_the_options();
     }
 
     pub(crate) fn set_ingest_locks(&mut self, locks: IngestLocks) {
         if self.ingest.settings_are_locked() {
             return;
         }
-        self.settings.ingest.locks = locks;
-        self.save_ingest_settings();
+        self.ingest.options.locks = locks;
+        self.clear_the_problem_and_save_the_options();
     }
 
-    fn save_ingest_settings(&mut self) {
+    fn clear_the_problem_and_save_the_options(&mut self) {
         self.ingest.problem = None;
-        self.save_settings();
+        self.save_ingest_options();
     }
 
     pub(crate) fn choose_ingest_path(&mut self, which: IngestPath, transaction: &mut Tx) {
@@ -197,8 +198,8 @@ impl State {
     }
 
     fn survey_card_in_background(&mut self, card: &Card) {
-        let history = self.ingest.history_of(&self.settings.ingest);
-        let filters = self.settings.ingest.ingest_filters();
+        let history = self.ingest.history();
+        let filters = self.ingest.options.ingest_filters();
         let post = self.ingest.inbox.post();
         let known = self.ingest.available.find(card.id());
         let is_left_on_card_counted = known.is_some_and(|known| known.left_on_card.is_some());
@@ -233,16 +234,14 @@ impl State {
         surveyed_against: Option<IngestHistory>,
         survey: CardSurvey,
     ) {
-        let filters = self.settings.ingest.ingest_filters();
-        if self.ingest.history_of(&self.settings.ingest) == surveyed_against
-            && survey.covers(&filters)
-        {
+        let filters = self.ingest.options.ingest_filters();
+        if self.ingest.history() == surveyed_against && survey.covers(&filters) {
             self.ingest.available.record_survey(card, survey);
         }
     }
 
     fn measure_free_space_of_chosen_folders(&self) {
-        let chosen = &self.settings.ingest;
+        let chosen = &self.ingest.options;
         for folder in chosen.destination.iter().chain(&chosen.backup) {
             measure_free_space_in_background(
                 folder.clone(),
@@ -269,7 +268,10 @@ impl State {
         folders: Vec<Card>,
         transaction: &mut Tx,
     ) -> Result<(), OrderError> {
-        let order = self.ingest.order_for_new_cards(&self.settings)?;
+        let order = self.ingest.order_for_new_cards(
+            self.metadata_tools.active_template_file.as_deref(),
+            &self.settings.code_replacement_files,
+        )?;
         self.ingest.refuse_overlapping_watches(&order, &folders)?;
         let order = prepare_destination(order, &cards)?;
         order.load_metadata_template()?;
@@ -300,8 +302,13 @@ impl State {
 }
 
 impl IngestState {
-    pub(crate) fn can_start(&self, settings: &Settings) -> bool {
-        self.order_for_new_cards(settings).is_ok()
+    pub(crate) fn can_start(
+        &self,
+        active_template: Option<&Path>,
+        code_replacement_files: &[PathBuf],
+    ) -> bool {
+        self.order_for_new_cards(active_template, code_replacement_files)
+            .is_ok()
             && !(self.cards_to_ingest().is_empty() && self.card_folders_to_watch().is_empty())
     }
 
@@ -361,32 +368,39 @@ impl IngestState {
         }
     }
 
-    pub(crate) fn amount_to_copy(&self, settings: &Settings) -> Option<AmountToCopy> {
-        let filters = settings.ingest.ingest_filters();
+    pub(crate) fn amount_to_copy(&self) -> Option<AmountToCopy> {
+        let filters = self.options.ingest_filters();
         amount_to_copy(self.sources_to_copy(), &filters)
     }
 
     pub(crate) fn order_for_new_cards(
         &self,
-        settings: &Settings,
+        active_template: Option<&Path>,
+        code_replacement_files: &[PathBuf],
     ) -> Result<IngestOrder, OrderError> {
         match self.running_order() {
             Some(running) => Ok(running.clone()),
-            None => IngestOrder::from_settings(settings),
+            None => {
+                IngestOrder::from_choices(&self.options, active_template, code_replacement_files)
+            }
         }
     }
 
-    pub(crate) fn sheet_problem(&self, settings: &Settings) -> Option<Problem> {
-        let from_settings = match self.order_for_new_cards(settings) {
+    pub(crate) fn sheet_problem(
+        &self,
+        active_template: Option<&Path>,
+        code_replacement_files: &[PathBuf],
+    ) -> Option<Problem> {
+        let from_choices = match self.order_for_new_cards(active_template, code_replacement_files) {
             Ok(_) | Err(OrderError::NoDestination) => None,
             Err(error) => Some(error.problem()),
         };
-        let unchecked = || self.unchecked_copies_problem(settings);
-        self.problem.clone().or(from_settings).or_else(unchecked)
+        let unchecked = || self.unchecked_copies_problem();
+        self.problem.clone().or(from_choices).or_else(unchecked)
     }
 
-    fn unchecked_copies_problem(&self, settings: &Settings) -> Option<Problem> {
-        let filters = settings.ingest.ingest_filters();
+    fn unchecked_copies_problem(&self) -> Option<Problem> {
+        let filters = self.options.ingest_filters();
         let failure = self
             .sources_to_copy()
             .find_map(|source| source.check_failure(&filters))?;

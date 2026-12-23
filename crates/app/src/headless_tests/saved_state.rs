@@ -1,9 +1,11 @@
 use super::*;
 use crate::config_files::ConfigFiles;
+use crate::ingest::IngestOptions;
 use crate::metadata::FoldedGroup;
 use crate::panels::PanelEdge;
 use crate::saved_state::{OldData, StateAtStart};
-use crate::state::canonical;
+use crate::state::{IngestPath, canonical};
+use crate::thumbnails_per_row::ThumbnailsPerRow;
 
 const SETTINGS: &str = "settings.toml";
 const DATABASE: &str = "state.sqlite";
@@ -11,6 +13,10 @@ const PHOTOS: &[(&str, &str, &str)] = &[
     ("a.jpg", "NIKON Z 6", "2026:12:01 10:00:00"),
     ("b.jpg", "NIKON Z 6", "2026:12:01 10:00:01"),
 ];
+
+const JOB_CHOICES: &str = "metadata_template = \"/templates/match.toml\"\n\
+    [general]\nthumbnails_per_row = 3.0\n\
+    [ingest]\ndestination = \"/photos/match day\"\nverify = false\n";
 
 struct OldFiles {
     config: TempDir,
@@ -26,6 +32,7 @@ fn old_files() -> OldFiles {
     let settings = format!(
         "recent_folders = [{first_path:?}, {second_path:?}]\n\
          last_opened_folder = {second_path:?}\n\
+         {JOB_CHOICES}\
          [panels]\nsidebar = false\nmetadata_width = 400.0\n"
     );
     let views = format!("[[folder]]\npath = {second_path:?}\ncursor = \"b.jpg\"\n");
@@ -73,6 +80,24 @@ fn assert_shows_what_the_old_files_held(app: &Harness, first: &TempDir, second: 
             .open_groups
             .contains(&FoldedGroup::Location)
     );
+    assert_has_the_job_choices_of_the_settings(app);
+}
+
+fn assert_has_the_job_choices_of_the_settings(app: &Harness) {
+    let state = app.state();
+    assert_eq!(
+        state.ingest.options,
+        IngestOptions {
+            destination: Some("/photos/match day".into()),
+            verify: false,
+            ..IngestOptions::default()
+        }
+    );
+    assert_eq!(
+        state.metadata_tools.active_template_file,
+        Some("/templates/match.toml".into())
+    );
+    assert_eq!(state.browsing.grid().thumbnails_per_row().count(), 3.0);
 }
 
 fn toast_message(app: &Harness) -> Option<String> {
@@ -103,7 +128,14 @@ fn the_old_state_files_are_imported_once_and_their_stale_copies_ignored_from_the
     assert!(!app.config_file("sidebar.toml").exists());
     change_a_setting(&mut app);
     let saved = app.saved_settings();
-    for retired in ["recent_folders", "last_opened_folder", "[panels]"] {
+    for retired in [
+        "recent_folders",
+        "last_opened_folder",
+        "[panels]",
+        "metadata_template",
+        "[ingest]",
+        "thumbnails_per_row",
+    ] {
         assert!(!saved.contains(retired), "{retired} is still in {saved}");
     }
 
@@ -122,6 +154,80 @@ fn the_old_state_files_are_imported_once_and_their_stale_copies_ignored_from_the
             .open_groups
             .contains(&FoldedGroup::Location)
     );
+}
+
+fn as_the_version_without_job_choices_left_it(database: &std::path::Path) {
+    let database = rusqlite::Connection::open(database).unwrap();
+    database
+        .execute_batch(
+            "DELETE FROM imported_sources WHERE source = 'job choices in settings.toml';
+             DROP TABLE ingest_options;
+             DROP TABLE active_template;
+             DROP TABLE thumbnails_per_row;
+             PRAGMA user_version = 1;",
+        )
+        .unwrap();
+}
+
+#[test]
+fn job_choices_are_imported_for_someone_whose_other_state_already_was() {
+    let folder = photo_folder(PHOTOS);
+    let mut app = open(&folder);
+    app.runtime
+        .update(|state, transaction| state.toggle_sidebar(transaction));
+    app.runtime.state.save_before_closing();
+    let Harness { runtime, config } = app;
+    drop(runtime);
+    as_the_version_without_job_choices_left_it(&config.path().join(DATABASE));
+    let stale =
+        format!("recent_folders = [\"/long/gone\"]\n{JOB_CHOICES}[panels]\nsidebar = true\n");
+    std::fs::write(config.path().join(SETTINGS), stale).unwrap();
+
+    let mut app = start_with(config);
+
+    assert_has_the_job_choices_of_the_settings(&app);
+    assert_eq!(listed_folders(&app), [canonical(folder.path())]);
+    assert!(!app.state().window.panels.sidebar);
+    change_a_setting(&mut app);
+    let saved = app.saved_settings();
+    assert!(!saved.contains("[ingest]"), "{saved}");
+    let app = restart(app);
+    assert_has_the_job_choices_of_the_settings(&app);
+}
+
+#[test]
+fn the_template_once_kept_under_ingest_is_the_one_imported() {
+    let config = tempfile::tempdir().unwrap();
+    std::fs::write(
+        config.path().join(SETTINGS),
+        "metadata_template = \"/templates/sidebar.toml\"\n\
+         [ingest]\ntemplate = \"/templates/ingest.toml\"\n",
+    )
+    .unwrap();
+
+    let app = synthetic_with_config(5, config);
+
+    assert_eq!(
+        app.state().metadata_tools.active_template_file,
+        Some("/templates/ingest.toml".into())
+    );
+}
+
+#[test]
+fn a_restart_keeps_the_job_choices_and_no_settings_file_is_written_for_them() {
+    let mut app = synthetic(5);
+    app.runtime.update(|state, transaction| {
+        state.set_ingest_path(IngestPath::Destination, Some("/photos/match day".into()));
+        state.set_metadata_template(Some("/templates/match.toml".into()));
+        state.toggle_ingest_verify();
+        state.resize_thumbnails(ThumbnailsPerRow::new(3.0), None, transaction);
+    });
+    app.wait_for_the_settings_to_be_written();
+    assert!(!app.config_file(SETTINGS).exists());
+
+    let app = restart(app);
+
+    assert_has_the_job_choices_of_the_settings(&app);
 }
 
 #[cfg(unix)]
@@ -243,7 +349,14 @@ fn a_database_from_a_newer_photorig_is_left_alone_and_the_old_keys_stay_in_the_s
     change_a_setting(&mut app);
 
     let saved = app.saved_settings();
-    for kept in ["auto_advance = true", "recent_folders", "[panels]"] {
+    for kept in [
+        "auto_advance = true",
+        "recent_folders",
+        "[panels]",
+        "metadata_template",
+        "[ingest]",
+        "thumbnails_per_row = 3.0",
+    ] {
         assert!(saved.contains(kept), "{kept} is missing from {saved}");
     }
     assert!(app.config_file("folder-views.toml").exists());
@@ -272,12 +385,22 @@ fn a_path_that_is_not_unicode_comes_back_byte_for_byte() {
     app.runtime.update(|state, _| {
         (state.metadata_tools.recent_templates).remember(awkward.clone());
         state.save_recent_templates();
+        state.set_metadata_template(Some(awkward.clone()));
+        state.set_ingest_path(IngestPath::Backup, Some(awkward.clone()));
     });
 
     let app = restart_without_a_folder(app);
 
-    let templates = &app.state().metadata_tools.recent_templates;
-    assert_eq!(templates.recent, [awkward]);
+    let state = app.state();
+    assert_eq!(
+        state.metadata_tools.recent_templates.recent,
+        std::slice::from_ref(&awkward)
+    );
+    assert_eq!(
+        state.metadata_tools.active_template_file,
+        Some(awkward.clone())
+    );
+    assert_eq!(state.ingest.options.backup, Some(awkward));
 }
 
 #[cfg(target_os = "linux")]

@@ -3,9 +3,9 @@ use std::path::{Path, PathBuf};
 use photorig_ingest::{IngestError, IngestFilters, IngestPlan, Layout, TemplateError};
 use photorig_meta::{CodeReplacementSet, MetaError, MetadataTemplate, load_template};
 
+use super::IngestOptions;
 use crate::error::describe;
 use crate::problem::Problem;
-use crate::settings::Settings;
 
 const PREVIEW_LONG_EDGE: u32 = 640;
 
@@ -55,8 +55,11 @@ impl OrderError {
 }
 
 impl IngestOrder {
-    pub(crate) fn from_settings(settings: &Settings) -> Result<Self, OrderError> {
-        let ingest = &settings.ingest;
+    pub(crate) fn from_choices(
+        ingest: &IngestOptions,
+        active_template: Option<&Path>,
+        code_replacement_files: &[PathBuf],
+    ) -> Result<Self, OrderError> {
         let destination = ingest
             .destination
             .clone()
@@ -74,8 +77,10 @@ impl IngestOrder {
             layout,
             filters: ingest.ingest_filters(),
             verify: ingest.verify,
-            template: settings.ingest_template().cloned(),
-            code_replacement_files: settings.code_replacement_files.clone(),
+            template: ingest
+                .template_to_apply(active_template)
+                .map(Path::to_owned),
+            code_replacement_files: code_replacement_files.to_vec(),
         })
     }
 
@@ -108,64 +113,58 @@ pub(crate) fn load_codes(files: &[PathBuf]) -> (CodeReplacementSet, Vec<MetaErro
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::settings::IngestFileTypes;
+    use crate::ingest::IngestFileTypes;
 
-    fn settings() -> Settings {
-        let mut settings = Settings::default();
-        settings.ingest.destination = Some("/photos".into());
-        settings.metadata_template = Some("/templates/match.toml".into());
-        settings
+    fn options() -> IngestOptions {
+        IngestOptions {
+            destination: Some("/photos".into()),
+            ..IngestOptions::default()
+        }
+    }
+
+    fn order_of(options: &IngestOptions) -> Result<IngestOrder, OrderError> {
+        IngestOrder::from_choices(options, Some(Path::new("/templates/match.toml")), &[])
     }
 
     #[test]
     fn applies_the_active_template_unless_ingest_turns_it_off() {
-        let mut settings = settings();
-        let template_of =
-            |settings: &Settings| IngestOrder::from_settings(settings).unwrap().template;
+        let mut options = options();
+        let template_of = |options: &IngestOptions| order_of(options).unwrap().template;
 
-        assert_eq!(template_of(&settings), Some("/templates/match.toml".into()));
-        settings.ingest.apply_template = false;
-        assert_eq!(template_of(&settings), None);
+        assert_eq!(template_of(&options), Some("/templates/match.toml".into()));
+        options.apply_template = false;
+        assert_eq!(template_of(&options), None);
     }
 
     #[test]
     fn refuses_a_missing_destination_and_a_bad_rename_template() {
-        let mut settings = settings();
-        settings.ingest.rename = true;
-        settings.ingest.file_name_template = "{nope}".into();
-        assert!(matches!(
-            IngestOrder::from_settings(&settings),
-            Err(OrderError::Template(_))
-        ));
-        settings.ingest.destination = None;
-        assert!(matches!(
-            IngestOrder::from_settings(&settings),
-            Err(OrderError::NoDestination)
-        ));
+        let mut options = options();
+        options.rename = true;
+        options.file_name_template = "{nope}".into();
+        assert!(matches!(order_of(&options), Err(OrderError::Template(_))));
+        options.destination = None;
+        assert!(matches!(order_of(&options), Err(OrderError::NoDestination)));
     }
 
     #[test]
     fn an_unused_rename_template_is_not_checked_and_names_stay_as_the_camera_wrote_them() {
-        let mut settings = settings();
-        settings.ingest.file_name_template = "{nope}".into();
+        let mut options = options();
+        options.file_name_template = "{nope}".into();
 
-        let order = IngestOrder::from_settings(&settings).unwrap();
+        let order = order_of(&options).unwrap();
 
         assert!(!order.layout.renames_files());
-        settings.ingest.rename = true;
-        assert!(matches!(
-            IngestOrder::from_settings(&settings),
-            Err(OrderError::Template(_))
-        ));
+        options.rename = true;
+        assert!(matches!(order_of(&options), Err(OrderError::Template(_))));
     }
 
     #[test]
     fn the_filters_follow_the_settings() {
-        let mut settings = settings();
-        settings.ingest.file_types = IngestFileTypes::Raw;
-        settings.ingest.skip_ingested = false;
+        let mut options = options();
+        options.file_types = IngestFileTypes::Raw;
+        options.skip_ingested = false;
 
-        let order = IngestOrder::from_settings(&settings).unwrap();
+        let order = order_of(&options).unwrap();
 
         assert_eq!(
             order.filters,

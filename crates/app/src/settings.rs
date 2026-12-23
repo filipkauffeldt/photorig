@@ -11,7 +11,6 @@ use crate::saved_filters::SavedFilter;
 use crate::saved_state::state_keys_in;
 use crate::send::SendOptions;
 
-const UPLOADS_TABLE: &str = "uploads";
 // PhotoRig 0.x rejects a whole settings file whose `copy_fields` names a field it does not know,
 // so that key holds only the fields it knows: the first of `FieldName::ALL`.
 const FIELDS_UNDER_THE_FIRST_COPY_KEY: usize = 23;
@@ -21,17 +20,11 @@ const FIELDS_UNDER_THE_FIRST_COPY_KEY: usize = 23;
 pub(crate) struct Settings {
     #[serde(with = "crate::saved_path::list")]
     pub(crate) code_replacement_files: Vec<PathBuf>,
-    #[serde(
-        skip_serializing_if = "Option::is_none",
-        with = "crate::saved_path::option"
-    )]
-    pub(crate) metadata_template: Option<PathBuf>,
     pub(crate) caption_start: CaptionStartRules,
     #[serde(flatten)]
     pub(crate) copy_fields: CopyFields,
     pub(crate) general: General,
     pub(crate) editor: ExternalEditor,
-    pub(crate) ingest: IngestDefaults,
     pub(crate) uploads: UploadPreferences,
     pub(crate) updates: UpdatePreferences,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -165,9 +158,7 @@ pub(crate) fn load(path: &Path) -> Result<Settings, SettingsError> {
             message: source.to_string(),
         })?;
     settings.state_once_kept_here = state_keys_in(&toml_text);
-    Ok(settings
-        .with_one_active_template()
-        .with_send_size_limits_in_range())
+    Ok(settings.with_send_size_limits_in_range())
 }
 
 impl Settings {
@@ -179,29 +170,20 @@ impl Settings {
         self
     }
 
-    fn with_one_active_template(mut self) -> Self {
-        if let Some(ingest_choice) = self.ingest.retired_ingest_template.take() {
-            self.metadata_template = Some(ingest_choice);
-        }
-        self
-    }
-
     pub(crate) fn to_toml(&self) -> Result<String, toml::ser::Error> {
         if self.state_once_kept_here.is_empty() {
             return toml::to_string_pretty(self);
         }
         let mut written = toml::Table::try_from(self)?;
-        put_back_beside_the_upload_settings(&mut written, &self.state_once_kept_here);
+        put_back_beside_the_settings(&mut written, &self.state_once_kept_here);
         toml::to_string_pretty(&written)
     }
 }
 
-fn put_back_beside_the_upload_settings(written: &mut toml::Table, state: &toml::Table) {
+fn put_back_beside_the_settings(written: &mut toml::Table, state: &toml::Table) {
     for (key, value) in state {
         match (written.get_mut(key), value) {
-            (Some(toml::Value::Table(settings)), toml::Value::Table(state))
-                if key == UPLOADS_TABLE =>
-            {
+            (Some(toml::Value::Table(settings)), toml::Value::Table(state)) => {
                 settings.extend(state.clone());
             }
             _ => {
@@ -220,7 +202,6 @@ pub(crate) struct General {
     pub(crate) show_focus_peaking: bool,
     pub(crate) sort: SortOrder,
     pub(crate) reverse_sort: bool,
-    pub(crate) thumbnails_per_row: ThumbnailsPerRow,
     pub(crate) multiple_folders: MultipleFolders,
     pub(crate) file_name_truncation: NameTruncation,
     pub(crate) folder_name_truncation: NameTruncation,
@@ -239,7 +220,6 @@ impl Default for General {
             show_focus_peaking: false,
             sort: SortOrder::default(),
             reverse_sort: false,
-            thumbnails_per_row: ThumbnailsPerRow::default(),
             multiple_folders: MultipleFolders::default(),
             file_name_truncation: NameTruncation::End,
             folder_name_truncation: NameTruncation::Start,
@@ -465,53 +445,6 @@ impl SortOrder {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
-pub(crate) struct ThumbnailsPerRow(f32);
-
-impl ThumbnailsPerRow {
-    pub(crate) const FEWEST: f32 = 2.0;
-    pub(crate) const MOST: f32 = 6.0;
-
-    pub(crate) fn new(per_row: f32) -> Self {
-        match per_row.is_finite() {
-            true => Self(per_row.clamp(Self::FEWEST, Self::MOST)),
-            false => Self::default(),
-        }
-    }
-
-    pub(crate) fn from_size_fraction(fraction: f32) -> Self {
-        Self::new(Self::MOST * (Self::FEWEST / Self::MOST).powf(fraction.clamp(0.0, 1.0)))
-    }
-
-    pub(crate) fn size_fraction(self) -> f32 {
-        (self.0 / Self::MOST).ln() / (Self::FEWEST / Self::MOST).ln()
-    }
-
-    pub(crate) fn count(self) -> f32 {
-        self.0
-    }
-
-    pub(crate) fn one_fewer(self) -> Self {
-        Self::new(self.0.ceil() - 1.0)
-    }
-
-    pub(crate) fn one_more(self) -> Self {
-        Self::new(self.0.floor() + 1.0)
-    }
-}
-
-impl Default for ThumbnailsPerRow {
-    fn default() -> Self {
-        Self(5.0)
-    }
-}
-
-impl<'de> Deserialize<'de> for ThumbnailsPerRow {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        f32::deserialize(deserializer).map(Self::new)
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct ExternalEditor {
@@ -538,105 +471,6 @@ pub(crate) enum PairFile {
     Jpeg,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum IngestFileTypes {
-    #[default]
-    All,
-    Raw,
-    Jpeg,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum IngestLocks {
-    #[default]
-    All,
-    Locked,
-    Unlocked,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub(crate) struct IngestDefaults {
-    #[serde(
-        skip_serializing_if = "Option::is_none",
-        with = "crate::saved_path::option"
-    )]
-    pub(crate) destination: Option<PathBuf>,
-    #[serde(
-        skip_serializing_if = "Option::is_none",
-        with = "crate::saved_path::option"
-    )]
-    pub(crate) backup: Option<PathBuf>,
-    pub(crate) folder_template: String,
-    pub(crate) file_name_template: String,
-    pub(crate) rename: bool,
-    pub(crate) file_types: IngestFileTypes,
-    pub(crate) locks: IngestLocks,
-    pub(crate) rated_only: bool,
-    pub(crate) skip_ingested: bool,
-    pub(crate) copy_missing: bool,
-    pub(crate) verify: bool,
-    pub(crate) eject_when_done: bool,
-    pub(crate) apply_template: bool,
-    #[serde(
-        rename = "template",
-        skip_serializing,
-        with = "crate::saved_path::option"
-    )]
-    pub(crate) retired_ingest_template: Option<PathBuf>,
-}
-
-impl Default for IngestDefaults {
-    fn default() -> Self {
-        Self {
-            destination: None,
-            backup: None,
-            folder_template: String::new(),
-            file_name_template: "{filename}".into(),
-            rename: false,
-            file_types: IngestFileTypes::default(),
-            locks: IngestLocks::default(),
-            rated_only: false,
-            skip_ingested: true,
-            copy_missing: true,
-            verify: true,
-            eject_when_done: false,
-            apply_template: true,
-            retired_ingest_template: None,
-        }
-    }
-}
-
-impl IngestDefaults {
-    pub(crate) fn ingest_filters(&self) -> photorig_ingest::IngestFilters {
-        photorig_ingest::IngestFilters {
-            file_types: match self.file_types {
-                IngestFileTypes::All => photorig_ingest::FileTypes::All,
-                IngestFileTypes::Raw => photorig_ingest::FileTypes::Raw,
-                IngestFileTypes::Jpeg => photorig_ingest::FileTypes::Jpeg,
-            },
-            lock: match self.locks {
-                IngestLocks::All => photorig_ingest::LockFilter::All,
-                IngestLocks::Locked => photorig_ingest::LockFilter::LockedOnly,
-                IngestLocks::Unlocked => photorig_ingest::LockFilter::UnlockedOnly,
-            },
-            rated_only: self.rated_only,
-            skip_ingested: self.skip_ingested,
-            copy_missing: self.copy_missing,
-        }
-    }
-}
-
-impl Settings {
-    pub(crate) fn ingest_template(&self) -> Option<&PathBuf> {
-        self.metadata_template
-            .as_ref()
-            .filter(|_| self.ingest.apply_template)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use photorig_transfer::IfExists;
@@ -654,19 +488,14 @@ mod tests {
 
     #[test]
     fn settings_with_ordinary_paths_load_unchanged_and_save_the_same_bytes() {
-        let mut settings = Settings::default();
-        settings.ingest.destination = Some(PathBuf::from("/photos/ingest"));
-        settings.ingest.backup = Some(PathBuf::from("/backup"));
-        settings.metadata_template = Some(PathBuf::from("/templates/web.toml"));
-        settings.code_replacement_files = vec![PathBuf::from("/codes.txt")];
+        let settings = Settings {
+            code_replacement_files: vec![PathBuf::from("/codes.txt")],
+            ..Settings::default()
+        };
         let saved = settings.to_toml().unwrap();
 
         let reloaded = loaded_from(&saved);
 
-        assert!(
-            saved.contains("destination = \"/photos/ingest\""),
-            "{saved}"
-        );
         assert!(
             saved.contains("code_replacement_files = [\"/codes.txt\"]"),
             "{saved}"
@@ -682,11 +511,10 @@ mod tests {
 
         let awkward =
             |name: &[u8]| PathBuf::from(std::ffi::OsString::from_vec([b"/photos/", name].concat()));
-        let mut settings = Settings::default();
-        settings.ingest.destination = Some(awkward(b"caf\xe9"));
-        settings.ingest.backup = Some(awkward(b"\xff\xfe"));
-        settings.metadata_template = Some(awkward(b"template\xc3.toml"));
-        settings.code_replacement_files = vec![awkward(b"codes\x80.txt"), PathBuf::from("/plain")];
+        let mut settings = Settings {
+            code_replacement_files: vec![awkward(b"codes\x80.txt"), PathBuf::from("/plain")],
+            ..Settings::default()
+        };
         settings.uploads.options.insert(
             "agency".into(),
             SendOptions {
@@ -917,24 +745,12 @@ mod tests {
         let mut settings = Settings::default();
         settings.general.auto_advance = true;
         settings.general.sort = SortOrder::Filename;
-        settings.general.thumbnails_per_row = ThumbnailsPerRow::new(3.5);
         settings.general.multiple_folders = MultipleFolders::GroupedByFolder;
         settings.general.file_name_truncation = NameTruncation::Start;
         settings.general.folder_name_truncation = NameTruncation::Middle;
         settings.editor.command = "/usr/bin/darktable".into();
         settings.editor.send = PairFile::Jpeg;
         settings.code_replacement_files = vec!["/codes.txt".into()];
-        settings.metadata_template = Some("/template.toml".into());
-        settings.ingest.destination = Some("/photos".into());
-        settings.ingest.verify = false;
-        settings.ingest.eject_when_done = true;
-        settings.ingest.folder_template = "{date}".into();
-        settings.ingest.rename = true;
-        settings.ingest.file_types = IngestFileTypes::Raw;
-        settings.ingest.locks = IngestLocks::Unlocked;
-        settings.ingest.rated_only = true;
-        settings.ingest.skip_ingested = false;
-        settings.ingest.copy_missing = false;
 
         let read_back: Settings = toml::from_str(&settings.to_toml().unwrap()).unwrap();
 
@@ -942,18 +758,10 @@ mod tests {
     }
 
     #[test]
-    fn ingest_verifies_unless_a_saved_choice_says_otherwise() {
-        let verifies = |toml_text| toml::from_str::<Settings>(toml_text).unwrap().ingest.verify;
-
-        assert!(verifies("[ingest]\nrename = true\n"));
-        assert!(!verifies("[ingest]\nverify = false\n"));
-    }
-
-    #[test]
     fn missing_entries_fall_back_to_defaults_and_sizes_are_clamped() {
-        let settings: Settings = toml::from_str("[general]\nthumbnails_per_row = 40.0\n").unwrap();
+        let settings: Settings = toml::from_str("[general]\nauto_advance = true\n").unwrap();
 
-        assert_eq!(settings.general.thumbnails_per_row.count(), 6.0);
+        assert!(settings.general.auto_advance);
         assert!(!settings.general.reverse_sort);
         assert_eq!(settings.editor.arguments, "{files}");
     }
@@ -974,7 +782,6 @@ mod tests {
             settings.code_replacement_files,
             [PathBuf::from("/codes.txt")]
         );
-        assert_eq!(settings.metadata_template, None);
     }
 
     #[test]
@@ -1023,63 +830,6 @@ mod tests {
 
         assert!(settings.to_toml().unwrap().contains("caption_start = []"));
         assert_eq!(read_back.caption_start, CaptionStartRules::new([]));
-    }
-
-    #[test]
-    fn the_ingest_template_wins_over_the_metadata_template_when_both_are_in_the_file() {
-        let folder = tempfile::tempdir().unwrap();
-        let path = folder.path().join("settings.toml");
-        std::fs::write(
-            &path,
-            "metadata_template = \"/templates/sidebar.toml\"\n[ingest]\ntemplate = \"/templates/ingest.toml\"\n",
-        )
-        .unwrap();
-
-        let settings = load(&path).unwrap();
-
-        assert_eq!(
-            settings.metadata_template,
-            Some(PathBuf::from("/templates/ingest.toml"))
-        );
-        assert_eq!(
-            settings.to_toml().unwrap().matches("ingest.toml").count(),
-            1
-        );
-        assert_eq!(
-            settings.ingest_template(),
-            settings.metadata_template.as_ref()
-        );
-    }
-
-    #[test]
-    fn the_ingest_template_alone_becomes_the_metadata_template() {
-        let folder = tempfile::tempdir().unwrap();
-        let path = folder.path().join("settings.toml");
-        std::fs::write(&path, "[ingest]\ntemplate = \"/templates/ingest.toml\"\n").unwrap();
-
-        let settings = load(&path).unwrap();
-
-        assert_eq!(
-            settings.metadata_template,
-            Some(PathBuf::from("/templates/ingest.toml"))
-        );
-    }
-
-    #[test]
-    fn the_size_fraction_runs_from_six_per_row_to_two() {
-        assert_eq!(ThumbnailsPerRow::from_size_fraction(0.0).count(), 6.0);
-        assert!((ThumbnailsPerRow::from_size_fraction(1.0).count() - 2.0).abs() < 1e-5);
-        assert!((ThumbnailsPerRow::new(2.0).size_fraction() - 1.0).abs() < 1e-5);
-    }
-
-    #[test]
-    fn key_steps_land_on_whole_thumbnails_per_row() {
-        let between = ThumbnailsPerRow::new(3.4);
-
-        assert_eq!(between.one_fewer().count(), 3.0);
-        assert_eq!(between.one_more().count(), 4.0);
-        assert_eq!(ThumbnailsPerRow::new(2.0).one_fewer().count(), 2.0);
-        assert_eq!(ThumbnailsPerRow::new(6.0).one_more().count(), 6.0);
     }
 
     #[test]

@@ -782,5 +782,8 @@ fn forgetting_the_active_template_leaves_it_active() {
     app.click("editor-forget0");
 
     assert!(listed_in_the_editor(&app).is_empty());
-    assert_eq!(app.state().settings.metadata_template, Some(harbour));
+    assert_eq!(
+        app.state().metadata_tools.active_template_file,
+        Some(harbour)
+    );
 }
