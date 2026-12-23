@@ -164,7 +164,6 @@ impl FolderListing {
         self.awaited.take_if(|awaited| awaited.token == token)
     }
 
-    #[cfg(test)]
     pub(crate) fn is_listing(&self) -> bool {
         self.awaited.is_some()
     }

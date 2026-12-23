@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use photorig_core::{Action, MetadataFields, Rating};
 use photorig_ingest::{Card, MetadataWriter};
@@ -522,6 +522,38 @@ fn ingest_leaves_the_user_where_they_went_when_photos_land_in_a_subfolder() {
     wait_until_idle(&mut app);
 
     assert_eq!(app.visible_names(), ["x.jpg"]);
+}
+
+#[test]
+fn a_folder_being_opened_is_not_left_for_the_subfolder_that_receives_photos() {
+    let shoot = Shoot::new();
+    let card = shoot.card("A", &[("a1.NEF", 1)]);
+    let elsewhere = photo_folder(&[("x.jpg", "NIKON D5", "2026:12:01 10:00:00")]);
+    let chosen = elsewhere.path().to_owned();
+    let gate = Gate::default();
+    let mut app = ready_to_ingest(&shoot, &[&card], &gate);
+    app.runtime.update(|state, _| {
+        state.settings.ingest.folder_template = "{date}".into();
+    });
+    start_ingest(&mut app);
+    let held = gate.clone();
+
+    // One update, so the photo lands before the listing of the chosen folder can arrive.
+    app.runtime.update(move |state, transaction| {
+        state.open_folder(&chosen, transaction);
+        held.release_everything();
+        let deadline = Instant::now() + LONGEST_HELD;
+        while !state.ingest.is_idle() {
+            assert!(Instant::now() < deadline, "the card did not finish");
+            std::thread::sleep(Duration::from_millis(2));
+            state.apply_ingest_messages(transaction);
+        }
+    });
+    app.settle();
+
+    assert_eq!(app.visible_names(), ["x.jpg"]);
+    let day_folder = shoot.destination().join("2026-12-01");
+    assert!(day_folder.join("a1.NEF").is_file());
 }
 
 #[test]
