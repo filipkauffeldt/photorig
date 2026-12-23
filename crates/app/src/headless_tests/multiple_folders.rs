@@ -221,6 +221,9 @@ fn every_folder_in_the_view_gets_the_selected_fill_and_its_own_count() {
     let (shoots, mut app) = three_shoots();
 
     app.click_folder(&shoots.aik, command());
+    app.wait_until("the count of every folder", |state| {
+        state.photo_count_of_every_folder() == Some(5)
+    });
 
     assert_eq!(
         app.fill_of_row(&shoots.aik),
