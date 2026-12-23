@@ -1,14 +1,11 @@
 # Agent rules
 
-Several agents work on this repo at once, each in its own worktree.
-
 ## Scope
-- Keep changes narrow: work in the crate that owns the change, plus its module in
-  `crates/cli/src/`.
-- Add dependencies to the crate's `Cargo.toml`, not to the workspace root.
+- Keep changes narrow: work in the crate that owns the behaviour, and list what you noticed
+  elsewhere in the PR instead of fixing it along the way.
+- Add dependencies to the crate's own `Cargo.toml`, not to the workspace root.
 - `crates/core` is shared. Avoid changing it. If you must, keep the change additive (new fields
   with defaults, new variants, new functions), and list it under "Core changes" in the PR.
-- Don't touch other crates. If you need something from one, stub it locally and say so in the PR.
 
 ## Building on a shared machine
 - Several agents build at once, each in its own worktree with its own `target/` (cargo's
@@ -88,6 +85,8 @@ Several agents work on this repo at once, each in its own worktree.
   return owned values. Minimal visibility: `pub(crate)` unless another crate needs it.
 - **Organize by concept,** one module per idea, private helpers next to the public function
   that uses them. Split by concept, not by line count.
+- **Keep the app decoupled.** `State` only composes parts, and a new field on it needs a reason.
+  Behaviour lives on the part that owns the data, and functions borrow only the parts they read.
 - **Performance where it matters:** borrow slices instead of copying in parsers, avoid
   per-file allocations in hot loops, but clear code first.
 - **Tests** are named as sentences about behavior (`skips_files_already_in_the_ledger`) and
@@ -109,3 +108,4 @@ Several agents work on this repo at once, each in its own worktree.
   - **Known gaps**.
   - **Core changes** (if any).
 - Screenshots: `gh pr edit <n> --attach '/abs/path.png#Alt text'`. Don't commit images.
+- Don't merge your own PR. Stop after opening it and report the PR URL.
