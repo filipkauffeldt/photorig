@@ -1,16 +1,14 @@
 # Agent rules
 
-Read `PLAN.md` first, then your work package section in it. Several agents work on this repo at
-once in separate worktrees; a coordinator agent reviews and merges every PR.
+Several agents work on this repo at once, each in its own worktree.
 
 ## Scope
-- Work only in your package's crate, plus your module in `crates/cli/src/<package>.rs`.
-- Add dependencies to your own crate's `Cargo.toml`, not to the workspace root.
-- `crates/core` is shared and coordinator-owned. Avoid changing it. If you must, keep the change
-  additive (new fields with defaults, new variants, new functions), and list it under
-  "Core changes" in the PR.
-- Don't touch other packages' crates. If you need something from one, stub it locally and say so
-  in the PR.
+- Keep changes narrow: work in the crate that owns the change, plus its module in
+  `crates/cli/src/`.
+- Add dependencies to the crate's `Cargo.toml`, not to the workspace root.
+- `crates/core` is shared. Avoid changing it. If you must, keep the change additive (new fields
+  with defaults, new variants, new functions), and list it under "Core changes" in the PR.
+- Don't touch other crates. If you need something from one, stub it locally and say so in the PR.
 
 ## Building on a shared machine
 - Several agents build at once, each in its own worktree with its own `target/` (cargo's
@@ -107,8 +105,7 @@ once in separate worktrees; a coordinator agent reviews and merges every PR.
 - PR title: plain description. PR body sections:
   - **Summary**: what it does.
   - **How to try it**: exact commands.
-  - **Measurements**: timings, memory, whatever the package asks for.
+  - **Measurements**: timings, memory, whatever the change warrants.
   - **Known gaps**.
   - **Core changes** (if any).
 - Screenshots: `gh pr edit <n> --attach '/abs/path.png#Alt text'`. Don't commit images.
-- Don't merge your own PR. Stop after opening it and report the PR URL.
