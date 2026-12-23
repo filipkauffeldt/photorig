@@ -11,10 +11,8 @@ use std::io::{BufRead, BufReader, ErrorKind, Read, Seek};
 use photorig_core::Orientation;
 
 use crate::decode::resize_to_optional_edge;
-use crate::tiff::{SliceSource, Tiff};
-use crate::{Error, Result, RgbaImage};
+use crate::{Error, RawInfo, Result, RgbaImage};
 
-const EXIF_ORIENTATION_TAG: u16 = 0x0112;
 const ENDS_EARLY: Error = Error::Corrupt("the file ends early");
 
 /// The picture of a TIFF, PNG or Photoshop file.
@@ -38,6 +36,25 @@ pub fn decode_picture(reader: impl Read + Seek, long_edge: Option<u32>) -> Resul
         Format::Photoshop => psd_file::decode(reader, long_edge),
     }?;
     into_picture(reduced, long_edge)
+}
+
+/// What a TIFF, PNG or Photoshop file says about its picture, read without decoding it.
+#[derive(Debug)]
+pub struct PictureHeader {
+    /// The width and height as stored, which a decoded [`Picture`] may be smaller than.
+    pub size: (u32, u32),
+    pub icc_profile: Option<Vec<u8>>,
+    /// The capture time, camera, orientation and shooting data of its EXIF.
+    pub exif: RawInfo,
+}
+
+pub fn read_picture_header(reader: impl Read + Seek) -> Result<PictureHeader> {
+    let mut reader = BufReader::new(reader);
+    match sniff_format(&mut reader)? {
+        Format::Tiff => tiff_file::read_header(reader),
+        Format::Png => png_file::read_header(reader),
+        Format::Photoshop => psd_file::read_header(reader),
+    }
 }
 
 enum Format {
@@ -177,19 +194,10 @@ fn eight_bits_of(sample: u16) -> u8 {
     ((u32::from(sample) * 255 + 32_895) >> 16) as u8
 }
 
-fn orientation_in_exif(exif: &[u8]) -> Orientation {
-    let mut source = SliceSource(exif);
-    let value = Tiff::open(&mut source, 0).and_then(|header| {
-        let first_ifd = header.tiff.read_ifd(&mut source, header.first_ifd_offset)?;
-        header
-            .tiff
-            .first_unsigned_value(&mut source, &first_ifd, EXIF_ORIENTATION_TAG)
-    });
-    // Damaged EXIF leaves the picture as stored.
-    match value {
-        Ok(Some(value)) => u16::try_from(value).map_or(Orientation::Normal, Orientation::from_exif),
-        _ => Orientation::Normal,
-    }
+// Damaged EXIF says nothing, and the picture is shown as stored.
+fn facts_in_exif(exif: Option<&[u8]>) -> RawInfo {
+    exif.and_then(|exif| RawInfo::from_bytes(exif).ok())
+        .unwrap_or_default()
 }
 
 fn into_picture(reduced: Reduced, long_edge: Option<u32>) -> Result<Picture> {

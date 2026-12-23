@@ -8,12 +8,12 @@ use photorig_core::Orientation;
 
 use super::reduce::{Reducer, Reduction};
 use super::{
-    Alpha, Color, ENDS_EARLY, PixelLayout, Reduced, eight_bits_of, fill, flatten_on_white,
-    unpack_packbits_row,
+    Alpha, Color, ENDS_EARLY, PictureHeader, PixelLayout, Reduced, eight_bits_of, fill,
+    flatten_on_white, unpack_packbits_row,
 };
 use crate::decode::MAX_DECODED_BYTES;
 use crate::tiff::{ByteOrder, Ifd, PagedSource, Tiff, none_if_damaged};
-use crate::{Error, Result};
+use crate::{Error, RawInfo, Result};
 
 // TIFF 6.0 §8 tags; the profile's is from ICC.1 Annex B.
 const IMAGE_WIDTH: u16 = 256;
@@ -66,6 +66,20 @@ const MAX_SAMPLES_PER_PIXEL: u32 = 56;
 // A row of the widest picture opened, with every channel at 16 bit, takes about half this.
 const MAX_STORED_ROW_BYTES: u64 = 64 << 20;
 
+pub(super) fn read_header(mut reader: impl Read + Seek) -> Result<PictureHeader> {
+    let exif = RawInfo::from_reader(&mut reader).unwrap_or_default();
+    let mut directory = Directory::first_of(&mut reader)?;
+    let size = (
+        directory.value_or(IMAGE_WIDTH, 0)?,
+        directory.value_or(IMAGE_LENGTH, 0)?,
+    );
+    Ok(PictureHeader {
+        size,
+        icc_profile: directory.icc_profile()?,
+        exif,
+    })
+}
+
 pub(super) fn decode(mut reader: impl Read + Seek, long_edge: Option<u32>) -> Result<Reduced> {
     let mut directory = Directory::first_of(&mut reader)?;
     let layout = read_layout(&mut directory)?;
@@ -73,8 +87,7 @@ pub(super) fn decode(mut reader: impl Read + Seek, long_edge: Option<u32>) -> Re
     let height = directory.value_or(IMAGE_LENGTH, 0)? as usize;
     let reduction = Reduction::to_fit(width, height, long_edge)?;
     let pieces = read_pieces(&mut directory, &layout, reduction)?;
-    let Directory { source, tiff, ifd } = &mut directory;
-    let icc_profile = tiff.read_bytes(source, ifd, ICC_PROFILE, MAX_PROFILE_BYTES)?;
+    let icc_profile = directory.icc_profile()?;
     let orientation = none_if_damaged(directory.value(ORIENTATION))?
         .flatten()
         .and_then(|value| u16::try_from(value).ok())
@@ -114,6 +127,11 @@ impl<'a, R: Read + Seek> Directory<'a, R> {
             tiff: header.tiff,
             ifd,
         })
+    }
+
+    fn icc_profile(&mut self) -> Result<Option<Vec<u8>>> {
+        self.tiff
+            .read_bytes(&mut self.source, &self.ifd, ICC_PROFILE, MAX_PROFILE_BYTES)
     }
 
     // Empty where the tag is absent.

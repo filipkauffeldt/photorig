@@ -5,7 +5,7 @@ use std::io::Cursor;
 use photorig_core::Orientation;
 use writers::{Compression, Pieces, PngFile, PsdFile, TiffFile};
 
-use super::{Picture, decode_picture, unpack_packbits_row};
+use super::{Picture, decode_picture, read_picture_header, unpack_packbits_row};
 use crate::{Error, Result};
 
 const WIDTH: u32 = 11;
@@ -450,7 +450,25 @@ fn returns_the_profile_and_orientation_the_file_carries() {
         assert_eq!(picture.icc_profile.as_ref(), Some(&profile), "{kind}");
         assert_eq!(picture.orientation, Orientation::Rotate90, "{kind}");
         assert_eq!(picture.pixels.width, WIDTH, "{kind}: as stored");
+        let header = read_picture_header(Cursor::new(&bytes)).unwrap();
+        assert_eq!(header.size, (WIDTH, HEIGHT), "{kind}");
+        assert_eq!(header.icc_profile.as_ref(), Some(&profile), "{kind}");
+        assert_eq!(header.exif.orientation, Orientation::Rotate90, "{kind}");
     }
+}
+
+#[test]
+fn reads_the_header_of_a_picture_it_cannot_decode() {
+    let cmyk = PsdFile {
+        mode: 4,
+        channels: 4,
+        ..PsdFile::rgb(WIDTH, HEIGHT)
+    }
+    .bytes();
+
+    let header = read_picture_header(Cursor::new(&cmyk)).unwrap();
+
+    assert_eq!(header.size, (WIDTH, HEIGHT));
 }
 
 #[test]

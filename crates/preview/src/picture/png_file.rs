@@ -1,10 +1,12 @@
 use std::borrow::Cow;
-use std::io::{BufRead, Seek};
+use std::io::{BufRead, Seek, SeekFrom};
 
 use png::{ColorType, Info, Transformations};
 
 use super::reduce::{Reducer, Reduction};
-use super::{Alpha, Color, PixelLayout, Reduced, flatten_on_white, orientation_in_exif};
+use super::{
+    Alpha, Color, PictureHeader, PixelLayout, Reduced, facts_in_exif, fill, flatten_on_white,
+};
 use crate::decode::reject_oversized_image;
 use crate::{Error, Result};
 
@@ -14,6 +16,53 @@ const HDR_TRANSFER_FUNCTIONS: [u8; 2] = [16, 18];
 const SRGB_PRIMARIES: [u8; 2] = [1, 2];
 // PNG stores gamma times 100000.
 const LINEAR_GAMMA: u32 = 100_000;
+
+// PNG §5: the signature, then chunks of a length, a type, the data and a 4-byte CRC.
+const SIGNATURE_BYTES: u64 = 8;
+const CRC_BYTES: i64 = 4;
+// An EXIF block is some kilobytes; this leaves room for a large embedded thumbnail.
+const MAX_EXIF_BYTES: u32 = 16 << 20;
+
+pub(super) fn read_header(mut reader: impl BufRead + Seek) -> Result<PictureHeader> {
+    let decoder = png::Decoder::new(&mut reader);
+    let png_reader = decoder.read_info().map_err(decode_failure)?;
+    let info = png_reader.info();
+    let size = info.size();
+    let icc_profile = info.icc_profile.clone().map(Cow::into_owned);
+    let exif_before_the_pixels = info.exif_metadata.clone().map(Cow::into_owned);
+    drop(png_reader);
+    let exif = match exif_before_the_pixels {
+        Some(exif) => Some(exif),
+        None => find_chunk(&mut reader, *b"eXIf")?,
+    };
+    Ok(PictureHeader {
+        size,
+        icc_profile,
+        exif: facts_in_exif(exif.as_deref()),
+    })
+}
+
+// The `png` crate reads every pixel to reach a chunk after them; this steps over them.
+fn find_chunk(reader: &mut (impl BufRead + Seek), wanted: [u8; 4]) -> Result<Option<Vec<u8>>> {
+    reader.seek(SeekFrom::Start(SIGNATURE_BYTES))?;
+    loop {
+        let mut length = [0; 4];
+        let mut kind = [0; 4];
+        // A file that ends early has no such chunk.
+        if reader.read_exact(&mut length).is_err() || reader.read_exact(&mut kind).is_err() {
+            return Ok(None);
+        }
+        let length = u32::from_be_bytes(length);
+        if kind == wanted && length <= MAX_EXIF_BYTES {
+            let mut data = vec![0; length as usize];
+            return Ok(fill(reader, &mut data).ok().map(|()| data));
+        }
+        if kind == *b"IEND" {
+            return Ok(None);
+        }
+        reader.seek_relative(i64::from(length) + CRC_BYTES)?;
+    }
+}
 
 pub(super) fn decode(reader: impl BufRead + Seek, long_edge: Option<u32>) -> Result<Reduced> {
     let mut decoder = png::Decoder::new(reader);
@@ -36,10 +85,7 @@ pub(super) fn decode(reader: impl BufRead + Seek, long_edge: Option<u32>) -> Res
         color: layout.color,
         samples,
         icc_profile: info.icc_profile.clone().map(Cow::into_owned),
-        orientation: info
-            .exif_metadata
-            .as_deref()
-            .map_or_else(Default::default, orientation_in_exif),
+        orientation: facts_in_exif(info.exif_metadata.as_deref()).orientation,
     })
 }
 

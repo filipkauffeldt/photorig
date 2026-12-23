@@ -15,7 +15,7 @@ pub use decode::{
 pub use error::{Error, Result};
 pub use orient::orient;
 pub use peaking::sharp_edges;
-pub use picture::{Picture, decode_picture};
+pub use picture::{Picture, PictureHeader, decode_picture, read_picture_header};
 pub use raw::{
     CameraColorSpace, CameraRating, FocusArea, FocusPoints, HevcPicture, MovieInfo, Preview,
     PreviewFormat, PreviewKind, RawFile, RawInfo, data_end, is_readable_raw, jpeg_embedded_preview,
