@@ -42,9 +42,15 @@ You can caption a run of photos without touching the mouse:
 
 ## Spelling
 
-PhotoRig marks misspelled words with a red line in Caption, Headline, Object name, Instructions, Alt text and Extended description, in the metadata panel and the template editor. `{variables}` and `=codes=` are left alone. Right-click a marked word for corrections, or to add it to the dictionary. Turn checking off under **Settings → General → Check spelling**.
+PhotoRig marks misspelled words with a red line in Caption, Headline, Object name, Instructions, Alt text and Extended description, in the metadata panel and the template editor. `{variables}`, `=codes=` and [Hot Codes](/docs/templates-and-codes#hot-codes) are left alone, and so are words found in the replacement texts of your loaded code lists, such as player names. Right-click a marked word for corrections, or to add it to the dictionary. Turn checking off under **Settings → General → Check spelling**.
 
-Windows and macOS use the system's spell checker. Linux uses the installed Hunspell dictionaries, so install a package such as `hunspell-en-us` if none is there. Words added on Linux are kept with PhotoRig's settings.
+Windows and macOS use the system's spell checker. Linux uses the installed Hunspell dictionaries, so install a package such as `hunspell-en-us` if none is there, then restart PhotoRig.
+
+To remove a word you added by mistake:
+
+- **Linux:** close PhotoRig and delete the word from `added_words` in `~/.config/photorig/settings.toml`.
+- **Windows:** open `%APPDATA%\Microsoft\Spelling`, then the folder for your language, and delete the word's line from `default.dic`.
+- **macOS:** type the word in TextEdit, Control-click it and choose **Unlearn Spelling**.
 
 ## Keywords
 
