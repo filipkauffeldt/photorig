@@ -230,7 +230,10 @@ impl State {
         let mut failures = Vec::new();
         for folder in folders {
             match self.try_open_folder(folder, transaction) {
-                Ok(()) => return failures,
+                Ok(()) => {
+                    self.folder_list.stop_waiting_for_its_drive();
+                    return failures;
+                }
                 Err(failure) => failures.push(failure),
             }
         }

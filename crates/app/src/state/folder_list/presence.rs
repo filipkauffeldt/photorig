@@ -180,6 +180,28 @@ impl State {
         if self.switch_to_the_view_waiting_for_its_drive(transaction) {
             return;
         }
+        // Following now would replace the listing of the folder being opened.
+        if self.folder_listing.awaits_a_wanted_view() {
+            return;
+        }
+        self.replace_the_gone_folders_of_the_shown_view(transaction);
+    }
+
+    pub(in crate::state) fn leave_the_shown_view_if_any_of_it_is_gone(
+        &mut self,
+        transaction: &mut Tx,
+    ) {
+        let missing: Vec<&PathBuf> = (self.folder_list.rows().iter())
+            .filter(|row| row.is_out_of_reach())
+            .map(|row| &row.path)
+            .collect();
+        let is_gone = |member: &PathBuf| missing.iter().any(|path| same_folder(path, member));
+        if self.folder.members.iter().any(is_gone) {
+            self.replace_the_gone_folders_of_the_shown_view(transaction);
+        }
+    }
+
+    fn replace_the_gone_folders_of_the_shown_view(&mut self, transaction: &mut Tx) {
         let Some(shown) = self.folder.viewed() else {
             return;
         };
@@ -190,11 +212,10 @@ impl State {
         }
         if self.folder_list.can_open(&shown) {
             self.show_view(&shown, transaction);
-            return;
-        }
-        if !self.fall_back_to_the_most_recent_available_view(transaction) {
+        } else if !self.fall_back_to_the_most_recent_available_view(transaction) {
             self.show_empty_library(transaction);
         }
+        self.folder_listing.mark_the_awaited_as_a_replacement();
     }
 
     fn switch_to_the_view_waiting_for_its_drive(&mut self, transaction: &mut Tx) -> bool {

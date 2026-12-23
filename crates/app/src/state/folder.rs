@@ -349,7 +349,8 @@ impl State {
             .collect();
         let touches_the_view = remaining.len() < self.folder.members.len();
         let successors = self.views_to_open_after_closing(closed);
-        self.folder_listing
+        let gave_up_a_listing = self
+            .folder_listing
             .stop_awaiting_listings_that_involve(closed);
         self.remember_view_of_the_open_folder();
         for folder in closed {
@@ -360,6 +361,9 @@ impl State {
         self.save_folder_history();
         self.refresh_recent_folders();
         if !touches_the_view {
+            if gave_up_a_listing {
+                self.leave_the_shown_view_if_any_of_it_is_gone(transaction);
+            }
             return;
         }
         match (self.folder.shows_all, remaining.is_empty()) {

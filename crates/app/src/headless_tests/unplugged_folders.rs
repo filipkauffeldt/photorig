@@ -5,7 +5,7 @@ use rune::Mods;
 
 use super::*;
 use crate::folder_identity::{FolderSet, ViewedFolders};
-use crate::state::canonical;
+use crate::state::{REACH_CHECKS, canonical};
 
 const UNPLUGGED: &str = "unplugged";
 
@@ -427,4 +427,114 @@ fn nothing_is_checked_with_no_folder_open_and_none_missing() {
     app.settle();
 
     assert_eq!(app.state().folder_list.folder_presence_checks(), 0);
+}
+
+impl Harness {
+    // One update, so no listing can arrive between choosing the folder and the check.
+    fn open_folder_and_notice_drive_changes(&mut self, folder: &Path) {
+        self.runtime.update(|state, transaction| {
+            state.open_folder(folder, transaction);
+            state.check_the_listed_folders(transaction);
+        });
+        self.wait_until_listed();
+    }
+
+    fn wait_until_listed(&mut self) {
+        self.settle();
+        self.wait_until_shown();
+    }
+}
+
+#[test]
+fn a_folder_being_opened_still_opens_when_the_shown_one_is_unplugged() {
+    let (drive, mut app) = the_shoots();
+    drive.unplug("aik");
+
+    app.open_folder_and_notice_drive_changes(&drive.folder("mjallby"));
+
+    assert_eq!(app.shown_folder(), Some(drive.folder("mjallby")));
+}
+
+#[test]
+fn a_folder_being_opened_still_opens_when_one_of_several_shown_is_unplugged() {
+    let (drive, mut app) = the_shoots();
+    app.click_row_of(&drive.folder("hammarby"), command());
+    app.wait_until_listed();
+    drive.unplug("hammarby");
+
+    app.open_folder_and_notice_drive_changes(&drive.folder("mjallby"));
+
+    assert_eq!(app.shown_folder(), Some(drive.folder("mjallby")));
+}
+
+#[test]
+fn a_folder_being_opened_that_is_unplugged_too_leaves_the_most_recent_available_one() {
+    let (drive, mut app) = the_shoots();
+    drive.unplug("aik");
+    drive.unplug("mjallby");
+
+    app.open_folder_and_notice_drive_changes(&drive.folder("mjallby"));
+
+    assert_eq!(app.shown_folder(), Some(drive.folder("hammarby")));
+}
+
+#[test]
+fn a_folder_that_fails_to_open_is_dimmed_without_checking_the_disk() {
+    let (drive, mut app) = the_shoots();
+    drive.unplug("aik");
+    drive.unplug("hammarby");
+    let chosen = drive.folder("hammarby");
+
+    app.runtime.update(|state, transaction| {
+        state.open_folder(&chosen, transaction);
+        let checks = REACH_CHECKS.get();
+        state.finish_listing_folders(transaction);
+        assert_eq!(REACH_CHECKS.get(), checks);
+        let rows = state.folder_list.rows();
+        assert!(
+            rows.iter()
+                .any(|row| row.path == chosen && row.is_out_of_reach())
+        );
+    });
+
+    let fallback = Some(drive.folder("mjallby"));
+    app.wait_until(
+        "the periodic check to leave the unplugged folder",
+        |state| state.folder.path == fallback,
+    );
+}
+
+#[test]
+fn closing_the_folder_being_opened_leaves_an_unplugged_shown_one() {
+    let (drive, mut app) = the_shoots();
+    drive.unplug("aik");
+    let chosen = drive.folder("mjallby");
+
+    app.runtime.update(|state, transaction| {
+        state.open_folder(&chosen, transaction);
+        state.check_the_listed_folders(transaction);
+        let checks = REACH_CHECKS.get();
+        state.close_folder(&chosen, transaction);
+        assert_eq!(REACH_CHECKS.get(), checks);
+    });
+    app.wait_until_listed();
+
+    assert_eq!(app.shown_folder(), Some(drive.folder("hammarby")));
+}
+
+#[test]
+fn plugging_the_drive_back_in_after_choosing_a_folder_in_the_dialog_does_not_switch() {
+    let (drive, app) = the_shoots();
+    drive.unplug("aik");
+    let mut app = app.quit_and_start_again();
+    app.wait_until_shown();
+    app.command_key('o');
+    app.answer_folder_dialog(Some(&drive.folder("mjallby")), false);
+    app.wait_until_listed();
+
+    drive.plug_in("aik");
+    app.notice_drive_changes();
+    app.wait_until_listed();
+
+    assert_eq!(app.shown_folder(), Some(drive.folder("mjallby")));
 }

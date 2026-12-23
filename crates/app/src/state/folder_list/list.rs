@@ -75,7 +75,14 @@ impl FolderRow {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static REACH_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub(crate) fn reach_of(folder: &Path) -> Reach {
+    #[cfg(test)]
+    REACH_CHECKS.set(REACH_CHECKS.get() + 1);
     match (folder.is_dir(), std::fs::read_dir(folder).is_ok()) {
         (false, _) => Reach::NotConnected,
         (true, true) => Reach::Readable,

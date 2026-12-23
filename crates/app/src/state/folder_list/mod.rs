@@ -9,6 +9,8 @@ mod readings;
 mod saved_views;
 mod switcher;
 
+#[cfg(test)]
+pub(crate) use list::REACH_CHECKS;
 use list::SidebarRowReveal;
 pub(crate) use list::{
     ALL_FOLDERS, ALL_FOLDERS_ROW, FOLDER_LIST, FolderClick, FolderRow, Reach, describe_folder,
