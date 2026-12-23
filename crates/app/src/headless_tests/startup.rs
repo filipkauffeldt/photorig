@@ -8,15 +8,9 @@ const TWO_PHOTOS: &[(&str, &str, &str)] = &[
 
 fn start_remembering(recent_folders: &[&std::path::Path]) -> Harness {
     let config = tempfile::tempdir().unwrap();
-    let mut settings = crate::settings::Settings::default();
-    for folder in recent_folders {
-        settings.remember_folder(folder.to_path_buf());
-    }
-    std::fs::write(
-        config.path().join("settings.toml"),
-        settings.to_toml().unwrap(),
-    )
-    .unwrap();
+    let last_remembered_first: Vec<_> = recent_folders.iter().rev().collect();
+    let history = format!("recent_folders = {last_remembered_first:?}\n");
+    std::fs::write(config.path().join("settings.toml"), history).unwrap();
     launch_with_config(Options::default(), config)
 }
 

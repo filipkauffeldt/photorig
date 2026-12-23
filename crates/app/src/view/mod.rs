@@ -60,7 +60,7 @@ use rune_theme_opencode::icons;
 
 use resize_handle::resize_handle;
 
-use crate::settings::{PanelEdge, Panels, Settings};
+use crate::panels::{PanelEdge, Panels};
 use crate::state::{Browsing, Overlay, Photos, State, ViewMode};
 use crate::theme::{colors, kit, size, type_};
 
@@ -73,7 +73,7 @@ pub(crate) fn window(state: &State, display_scale: f32) -> El {
         .fill(colors().base)
         .py(size::INSET)
         .pr(size::INSET);
-    let backdrop = match state.settings.panels.sidebar {
+    let backdrop = match state.window.panels.sidebar {
         true => backdrop.child(sidebar::sidebar(state)),
         false => backdrop.pl(size::INSET),
     };
@@ -86,7 +86,7 @@ pub(crate) fn window(state: &State, display_scale: f32) -> El {
         })
         .on_button(State::step_through_photos_by_mouse_button)
         .child(backdrop.child(sheet(state, display_scale, &mut popups)))
-        .children(sidebar_handle(&state.settings.panels))
+        .children(sidebar_handle(&state.window.panels))
         .children(overlay)
         .children(context_menu::photo_menu_layer(state))
         .children(context_menu::folder_menu_layer(
@@ -222,15 +222,15 @@ fn sheet_body(state: &State, display_scale: f32, popups: &mut Vec<El>) -> El {
         ViewMode::Compare { .. } => compare::compare_view(state, display_scale),
     };
     let body = row().w_full().grow(1.0).min_h(0.0).child(photos);
-    if !shows_the_metadata_panel(&state.browsing, &state.settings) {
+    if !shows_the_metadata_panel(&state.browsing, &state.window.panels) {
         return body;
     }
     body.child(resize_handle(PanelEdge::Metadata))
         .child(metadata::metadata_sidebar(state, popups))
 }
 
-fn shows_the_metadata_panel(browsing: &Browsing, settings: &Settings) -> bool {
-    settings.panels.metadata && browsing.focused_index().is_some()
+fn shows_the_metadata_panel(browsing: &Browsing, panels: &Panels) -> bool {
+    panels.metadata && browsing.focused_index().is_some()
 }
 
 pub(super) fn dialog_header(title: &'static str, close_key: &'static str) -> El {

@@ -353,10 +353,15 @@ const CURSOR_ON_D: &str = "cursor = \"d.jpg\"";
 
 impl Harness {
     fn saved_folder_state(&self) -> String {
-        self.state()
-            .folder_list
-            .wait_for_the_folder_views_to_be_written();
-        std::fs::read_to_string(self.config_file(SAVED_STATE_FILE)).unwrap_or_default()
+        (self.saved_state().folder_views_oldest_first.iter())
+            .map(|view| format!("[[folder]]\n{}", toml::to_string(view).unwrap()))
+            .collect()
+    }
+
+    fn forget_the_saved_folder_state(&self) {
+        self.state().wait_for_the_state_to_be_written();
+        let database = rusqlite::Connection::open(self.config_file("state.sqlite")).unwrap();
+        database.execute("DELETE FROM folder_views", []).unwrap();
     }
 
     fn quit(&mut self) {
@@ -366,9 +371,7 @@ impl Harness {
     fn wait_for_the_state_to_be_saved(&mut self) {
         self.runtime.frame(1.5);
         self.runtime.frame(1.5);
-        self.state()
-            .folder_list
-            .wait_for_the_folder_views_to_be_written();
+        self.state().wait_for_the_state_to_be_written();
     }
 
     fn restarted(self) -> Harness {
@@ -614,7 +617,7 @@ fn only_the_200_most_recently_used_folders_are_kept() {
     let folders: Vec<TempDir> = (0..205).map(|_| lettered_photo_folder("a")).collect();
     let mut app = open(&folders[0]);
     app.runtime.update(|state, _| {
-        state.settings.recent_folders = (folders.iter())
+        state.folder_list.history.recent_folders = (folders.iter())
             .map(|folder| canonical(folder.path()))
             .collect();
     });
@@ -662,13 +665,12 @@ fn nothing_is_written_while_the_folder_view_stays_as_it_was() {
     let folder = lettered_photo_folder("abcde");
     let mut app = open(&folder);
     app.wait_for_the_state_to_be_saved();
-    std::fs::remove_file(app.config_file(SAVED_STATE_FILE)).unwrap();
+    app.forget_the_saved_folder_state();
 
     app.wait_for_the_state_to_be_saved();
     app.wait_for_the_state_to_be_saved();
-    app.quit();
 
-    assert!(!app.config_file(SAVED_STATE_FILE).exists());
+    assert_eq!(app.saved_folder_state(), "");
 }
 
 #[test]
@@ -676,7 +678,7 @@ fn the_state_is_written_again_once_the_folder_view_changes() {
     let folder = lettered_photo_folder("abcde");
     let mut app = open(&folder);
     app.wait_for_the_state_to_be_saved();
-    std::fs::remove_file(app.config_file(SAVED_STATE_FILE)).unwrap();
+    app.forget_the_saved_folder_state();
 
     click_photo_named(&mut app, "d.jpg");
     app.wait_for_the_state_to_be_saved();
@@ -693,24 +695,9 @@ fn closing_has_the_latest_state_on_disk_before_it_returns() {
 
     app.quit();
 
-    let on_disk = std::fs::read_to_string(app.config_file(SAVED_STATE_FILE)).unwrap();
-    assert!(on_disk.contains(CURSOR_ON_D));
-}
-
-#[test]
-fn saving_leaves_no_partial_file_behind() {
-    let folder = lettered_photo_folder("abc");
-    let mut app = open(&folder);
-    click_photo_named(&mut app, "b.jpg");
-    app.quit();
-
-    let leftovers: Vec<_> = std::fs::read_dir(app.config.path())
-        .unwrap()
-        .filter_map(Result::ok)
-        .filter(|entry| entry.file_name().to_string_lossy().contains("folder-views"))
-        .map(|entry| entry.file_name().to_string_lossy().into_owned())
-        .collect();
-    assert_eq!(leftovers, [SAVED_STATE_FILE]);
+    let saved = crate::saved_state::saved_in(&app.config_file("state.sqlite"));
+    let cursor = &saved.folder_views_oldest_first[0].cursor;
+    assert_eq!(cursor.as_deref(), Some("d.jpg"));
 }
 
 #[test]
@@ -744,11 +731,9 @@ fn big_folder_with_the_cursor_in_the_middle() -> (TempDir, Harness) {
 fn a_big_folder_saves_only_the_photos_around_the_cursor() {
     let (_folder, app) = big_folder_with_the_cursor_in_the_middle();
 
-    let saved = crate::folder_views_file::load(&app.config_file(SAVED_STATE_FILE))
-        .unwrap()
-        .unwrap();
+    let saved = app.saved_state().folder_views_oldest_first;
 
-    let photos = &saved.folders[0].photos_around_the_cursor;
+    let photos = &saved[0].photos_around_the_cursor;
     assert_eq!(photos.len(), PHOTOS_SAVED_AROUND_THE_CURSOR);
     assert_eq!(photos[0], "p400.jpg");
     assert_eq!(photos[PHOTOS_SAVED_AROUND_THE_CURSOR - 1], "p600.jpg");

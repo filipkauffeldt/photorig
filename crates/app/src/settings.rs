@@ -1,24 +1,17 @@
 use std::collections::BTreeMap;
 use std::io::ErrorKind;
-use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
 use photorig_meta::{FieldName, FieldSelection};
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::folder_identity::{
-    FolderSet, ViewedFolders, plain_folder, resolved_without_duplicates, same_folder,
-    without_duplicates,
-};
 use crate::info_rows::HiddenInfoRows;
 use crate::metadata::CaptionStartRules;
 use crate::saved_filters::SavedFilter;
+use crate::saved_state::state_keys_in;
 use crate::send::SendOptions;
-use crate::theme::size;
 
-const VIEWS_KEPT_BEYOND_THE_LISTED_FOLDERS: usize = 8;
-pub(crate) const FEWEST_FOLDERS_FOR_ALL: usize = 2;
-const MOST_RECENT_TEMPLATES: usize = 8;
+const UPLOADS_TABLE: &str = "uploads";
 // PhotoRig 0.x rejects a whole settings file whose `copy_fields` names a field it does not know,
 // so that key holds only the fields it knows: the first of `FieldName::ALL`.
 const FIELDS_UNDER_THE_FIRST_COPY_KEY: usize = 23;
@@ -36,35 +29,15 @@ pub(crate) struct Settings {
     pub(crate) caption_start: CaptionStartRules,
     #[serde(flatten)]
     pub(crate) copy_fields: CopyFields,
-    #[serde(with = "crate::saved_path::list")]
-    pub(crate) recent_templates: Vec<PathBuf>,
-    #[serde(
-        skip_serializing_if = "Vec::is_empty",
-        with = "crate::saved_path::list"
-    )]
-    forgotten_templates: Vec<PathBuf>,
-    #[serde(with = "crate::saved_path::list")]
-    pub(crate) recent_folders: Vec<PathBuf>,
-    #[serde(with = "crate::saved_path::list")]
-    pub(crate) folders_by_recency: Vec<PathBuf>,
-    pub(crate) views_by_recency: Vec<ViewedFolders>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    views_hidden_from_the_switcher: Vec<ViewedFolders>,
-    #[serde(
-        rename = "last_opened_folder",
-        skip_serializing,
-        with = "crate::saved_path::option"
-    )]
-    retired_last_opened_folder: Option<PathBuf>,
     pub(crate) general: General,
-    pub(crate) panels: Panels,
     pub(crate) editor: ExternalEditor,
     pub(crate) ingest: IngestDefaults,
     pub(crate) uploads: UploadPreferences,
-    pub(crate) dialog_folders: DialogFolders,
     pub(crate) updates: UpdatePreferences,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) saved_filters: Vec<SavedFilter>,
+    #[serde(skip)]
+    pub(crate) state_once_kept_here: toml::Table,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -76,24 +49,7 @@ pub(crate) struct UpdatePreferences {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-pub(crate) struct DialogFolders {
-    #[serde(
-        skip_serializing_if = "Option::is_none",
-        with = "crate::saved_path::option"
-    )]
-    pub(crate) folders: Option<PathBuf>,
-    #[serde(
-        skip_serializing_if = "Option::is_none",
-        with = "crate::saved_path::option"
-    )]
-    pub(crate) setup_files: Option<PathBuf>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
 pub(crate) struct UploadPreferences {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) last_destination: Option<String>,
     pub(crate) options: BTreeMap<String, SendOptions>,
 }
 
@@ -203,29 +159,18 @@ pub(crate) fn load(path: &Path) -> Result<Settings, SettingsError> {
             });
         }
     };
-    let settings: Settings =
+    let mut settings: Settings =
         toml::from_str(&toml_text).map_err(|source| SettingsError::Invalid {
             path: path.to_owned(),
             message: source.to_string(),
         })?;
+    settings.state_once_kept_here = state_keys_in(&toml_text);
     Ok(settings
-        .with_one_recency_order()
-        .with_recent_folders_deduplicated()
-        .with_views_ranked_like_the_folders_when_none_were_kept()
         .with_one_active_template()
-        .with_send_size_limits_in_range()
-        .with_the_filmstrip_off_its_old_default())
+        .with_send_size_limits_in_range())
 }
 
 impl Settings {
-    fn with_the_filmstrip_off_its_old_default(mut self) -> Self {
-        if self.panels.filmstrip_height == size::STRIP_BEFORE_DENSER {
-            self.panels
-                .set_length(PanelEdge::Filmstrip, PanelEdge::Filmstrip.default_length());
-        }
-        self
-    }
-
     fn with_send_size_limits_in_range(mut self) -> Self {
         self.uploads.options = std::mem::take(&mut self.uploads.options)
             .into_iter()
@@ -242,223 +187,28 @@ impl Settings {
     }
 
     pub(crate) fn to_toml(&self) -> Result<String, toml::ser::Error> {
-        toml::to_string_pretty(self)
-    }
-
-    pub(crate) fn remember_template(&mut self, template: PathBuf) {
-        self.recent_templates.retain(|known| *known != template);
-        self.forgotten_templates.retain(|known| *known != template);
-        self.recent_templates.insert(0, template);
-        self.recent_templates.truncate(MOST_RECENT_TEMPLATES);
-    }
-
-    pub(crate) fn forget_template(&mut self, template: &Path) {
-        self.recent_templates.retain(|known| known != template);
-        if !self.has_forgotten_template(template) {
-            self.forgotten_templates.push(template.to_owned());
+        if self.state_once_kept_here.is_empty() {
+            return toml::to_string_pretty(self);
         }
+        let mut written = toml::Table::try_from(self)?;
+        put_back_beside_the_upload_settings(&mut written, &self.state_once_kept_here);
+        toml::to_string_pretty(&written)
     }
+}
 
-    pub(crate) fn has_forgotten_template(&self, template: &Path) -> bool {
-        self.forgotten_templates
-            .iter()
-            .any(|known| known == template)
-    }
-
-    pub(crate) fn remember_folder(&mut self, folder: PathBuf) {
-        let folder = plain_folder(&folder);
-        self.folders_by_recency = self.recency_with_folder_first(&folder);
-        if !lists(&self.recent_folders, &folder) {
-            self.recent_folders.insert(0, folder.clone());
-        }
-        self.remember_view(ViewedFolders::one(&folder));
-    }
-
-    pub(crate) fn remember_view(&mut self, viewed: ViewedFolders) {
-        self.views_hidden_from_the_switcher
-            .retain(|hidden| *hidden != viewed);
-        self.views_by_recency.retain(|known| *known != viewed);
-        self.views_by_recency.insert(0, viewed);
-        self.views_by_recency.truncate(self.room_for_views());
-    }
-
-    pub(crate) fn views_most_recently_opened_first(&self) -> Vec<ViewedFolders> {
-        let mut views: Vec<ViewedFolders> = (self.views_by_recency.iter())
-            .filter(|viewed| self.can_show(viewed))
-            .cloned()
-            .collect();
-        for folder in self.folders_most_recently_opened_first() {
-            let single = ViewedFolders::one(&folder);
-            if !views.contains(&single) {
-                views.push(single);
+fn put_back_beside_the_upload_settings(written: &mut toml::Table, state: &toml::Table) {
+    for (key, value) in state {
+        match (written.get_mut(key), value) {
+            (Some(toml::Value::Table(settings)), toml::Value::Table(state))
+                if key == UPLOADS_TABLE =>
+            {
+                settings.extend(state.clone());
             }
-        }
-        views
-    }
-
-    pub(crate) fn remove_from_the_switcher(&mut self, viewed: &ViewedFolders) {
-        match viewed.is_a_set_of_folders() {
-            true => self.views_by_recency.retain(|known| known != viewed),
-            false => self.hide_from_the_switcher(viewed),
-        }
-    }
-
-    fn hide_from_the_switcher(&mut self, viewed: &ViewedFolders) {
-        if !self.hides_from_the_switcher(viewed) {
-            self.views_hidden_from_the_switcher.push(viewed.clone());
-        }
-    }
-
-    pub(crate) fn hides_from_the_switcher(&self, viewed: &ViewedFolders) -> bool {
-        self.views_hidden_from_the_switcher.contains(viewed)
-    }
-
-    pub(crate) fn can_show(&self, viewed: &ViewedFolders) -> bool {
-        match viewed {
-            ViewedFolders::All => self.recent_folders.len() >= FEWEST_FOLDERS_FOR_ALL,
-            ViewedFolders::These(set) => {
-                !set.is_empty() && set.folders().iter().all(|folder| self.lists_folder(folder))
+            _ => {
+                written.insert(key.clone(), value.clone());
             }
         }
     }
-
-    fn room_for_views(&self) -> usize {
-        self.recent_folders.len() + VIEWS_KEPT_BEYOND_THE_LISTED_FOLDERS
-    }
-
-    fn insert_view_after(&mut self, earlier: &ViewedFolders, viewed: ViewedFolders) {
-        if self.views_by_recency.contains(&viewed) {
-            return;
-        }
-        let place = (self.views_by_recency.iter())
-            .position(|known| known == earlier)
-            .map_or(self.views_by_recency.len(), |position| position + 1);
-        self.views_by_recency.insert(place, viewed);
-    }
-
-    pub(crate) fn lists_folder(&self, folder: &Path) -> bool {
-        lists(&self.recent_folders, folder)
-    }
-
-    pub(crate) fn remember_subfolders(&mut self, parent: &Path, subfolders_by_name: &[PathBuf]) {
-        let unlisted: Vec<PathBuf> = (subfolders_by_name.iter())
-            .filter(|folder| !self.lists_folder(folder))
-            .cloned()
-            .collect();
-        self.folders_by_recency = self.recency_with_unlisted_following(parent, subfolders_by_name);
-        list_among_their_siblings(&mut self.recent_folders, parent, subfolders_by_name);
-        let mut earlier = ViewedFolders::one(parent);
-        for subfolder in unlisted {
-            let viewed = ViewedFolders::one(&plain_folder(&subfolder));
-            self.insert_view_after(&earlier, viewed.clone());
-            earlier = viewed;
-        }
-    }
-
-    pub(crate) fn forget_folder(&mut self, folder: &Path) {
-        self.recent_folders
-            .retain(|known| !same_folder(known, folder));
-        self.folders_by_recency
-            .retain(|known| !same_folder(known, folder));
-        self.views_by_recency
-            .retain(|known| !known.involves(folder));
-        self.views_hidden_from_the_switcher
-            .retain(|hidden| !hidden.involves(folder));
-    }
-
-    pub(crate) fn folders_most_recently_opened_first(&self) -> Vec<PathBuf> {
-        let ranked_then_unranked = self.folders_by_recency.iter().chain(&self.recent_folders);
-        without_duplicates(ranked_then_unranked.cloned())
-            .into_iter()
-            .filter(|folder| lists(&self.recent_folders, folder))
-            .collect()
-    }
-
-    pub(crate) fn view_to_reopen(&self) -> Option<ViewedFolders> {
-        self.views_most_recently_opened_first().into_iter().next()
-    }
-
-    fn recency_with_folder_first(&self, folder: &Path) -> Vec<PathBuf> {
-        let mut by_recency = self.folders_most_recently_opened_first();
-        by_recency.retain(|known| !same_folder(known, folder));
-        by_recency.insert(0, folder.to_owned());
-        by_recency
-    }
-
-    fn recency_with_unlisted_following(&self, parent: &Path, folders: &[PathBuf]) -> Vec<PathBuf> {
-        let mut by_recency = self.folders_most_recently_opened_first();
-        let after_the_parent =
-            position_of(&by_recency, parent).map_or(by_recency.len(), |position| position + 1);
-        let unlisted: Vec<PathBuf> = folders
-            .iter()
-            .filter(|folder| !self.lists_folder(folder))
-            .map(|folder| plain_folder(folder))
-            .collect();
-        by_recency.splice(after_the_parent..after_the_parent, unlisted);
-        by_recency
-    }
-
-    fn with_one_recency_order(mut self) -> Self {
-        if let Some(last_opened) = self.retired_last_opened_folder.take() {
-            self.folders_by_recency.insert(0, last_opened);
-        }
-        self
-    }
-
-    fn with_views_ranked_like_the_folders_when_none_were_kept(mut self) -> Self {
-        if self.views_by_recency.is_empty() {
-            self.views_by_recency = (self.folders_by_recency.iter())
-                .map(|folder| ViewedFolders::These(FolderSet::one(folder)))
-                .collect();
-        }
-        self
-    }
-
-    fn with_recent_folders_deduplicated(self) -> Self {
-        Self {
-            recent_folders: resolved_without_duplicates(self.recent_folders),
-            folders_by_recency: resolved_without_duplicates(self.folders_by_recency),
-            ..self
-        }
-    }
-}
-
-fn lists(folders: &[PathBuf], wanted: &Path) -> bool {
-    position_of(folders, wanted).is_some()
-}
-
-fn position_of(folders: &[PathBuf], wanted: &Path) -> Option<usize> {
-    folders
-        .iter()
-        .position(|folder| same_folder(folder, wanted))
-}
-
-fn list_among_their_siblings(listed: &mut Vec<PathBuf>, parent: &Path, subfolders: &[PathBuf]) {
-    let mut previous = None;
-    for subfolder in subfolders {
-        let position = position_of(listed, subfolder).unwrap_or_else(|| {
-            let free = match previous {
-                Some(previous) => previous + 1,
-                None => place_of_the_first_subfolder(listed, parent, subfolders),
-            };
-            listed.insert(free, plain_folder(subfolder));
-            free
-        });
-        previous = Some(position);
-    }
-}
-
-fn place_of_the_first_subfolder(
-    listed: &[PathBuf],
-    parent: &Path,
-    subfolders: &[PathBuf],
-) -> usize {
-    let before_a_listed_sibling = subfolders
-        .iter()
-        .find_map(|subfolder| position_of(listed, subfolder));
-    before_a_listed_sibling
-        .or_else(|| position_of(listed, parent).map(|position| position + 1))
-        .unwrap_or(listed.len())
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -762,95 +512,6 @@ impl<'de> Deserialize<'de> for ThumbnailsPerRow {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PanelEdge {
-    Sidebar,
-    Metadata,
-    Filmstrip,
-}
-
-impl PanelEdge {
-    pub(crate) fn default_length(self) -> f32 {
-        match self {
-            PanelEdge::Sidebar => size::SIDEBAR,
-            PanelEdge::Metadata => size::INSPECTOR,
-            PanelEdge::Filmstrip => size::STRIP,
-        }
-    }
-
-    pub(crate) fn lengths(self) -> RangeInclusive<f32> {
-        match self {
-            PanelEdge::Sidebar => size::SIDEBAR_LENGTHS,
-            PanelEdge::Metadata => size::INSPECTOR_LENGTHS,
-            PanelEdge::Filmstrip => size::STRIP_LENGTHS,
-        }
-    }
-
-    pub(crate) fn clamped(self, length: f32) -> f32 {
-        let lengths = self.lengths();
-        match length.is_finite() {
-            true => length.clamp(*lengths.start(), *lengths.end()),
-            false => self.default_length(),
-        }
-    }
-
-    pub(crate) fn length_after_dragging(self, start: f32, (dx, dy): (f32, f32)) -> f32 {
-        match self {
-            PanelEdge::Sidebar => start + dx,
-            PanelEdge::Metadata => start - dx,
-            PanelEdge::Filmstrip => start - dy,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub(crate) struct Panels {
-    pub(crate) sidebar: bool,
-    pub(crate) metadata: bool,
-    sidebar_width: f32,
-    metadata_width: f32,
-    filmstrip_height: f32,
-}
-
-impl Default for Panels {
-    fn default() -> Self {
-        Self {
-            sidebar: true,
-            metadata: true,
-            sidebar_width: PanelEdge::Sidebar.default_length(),
-            metadata_width: PanelEdge::Metadata.default_length(),
-            filmstrip_height: PanelEdge::Filmstrip.default_length(),
-        }
-    }
-}
-
-impl Panels {
-    pub(crate) fn toggle_both(&mut self) {
-        let show = !self.sidebar && !self.metadata;
-        self.sidebar = show;
-        self.metadata = show;
-    }
-
-    pub(crate) fn length_of(&self, edge: PanelEdge) -> f32 {
-        let stored = match edge {
-            PanelEdge::Sidebar => self.sidebar_width,
-            PanelEdge::Metadata => self.metadata_width,
-            PanelEdge::Filmstrip => self.filmstrip_height,
-        };
-        edge.clamped(stored)
-    }
-
-    pub(crate) fn set_length(&mut self, edge: PanelEdge, length: f32) {
-        let length = edge.clamped(length);
-        match edge {
-            PanelEdge::Sidebar => self.sidebar_width = length,
-            PanelEdge::Metadata => self.metadata_width = length,
-            PanelEdge::Filmstrip => self.filmstrip_height = length,
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct ExternalEditor {
@@ -998,8 +659,6 @@ mod tests {
         settings.ingest.backup = Some(PathBuf::from("/backup"));
         settings.metadata_template = Some(PathBuf::from("/templates/web.toml"));
         settings.code_replacement_files = vec![PathBuf::from("/codes.txt")];
-        settings.remember_template(PathBuf::from("/templates/web.toml"));
-        settings.remember_folder(PathBuf::from("/photos/derby"));
         let saved = settings.to_toml().unwrap();
 
         let reloaded = loaded_from(&saved);
@@ -1028,8 +687,6 @@ mod tests {
         settings.ingest.backup = Some(awkward(b"\xff\xfe"));
         settings.metadata_template = Some(awkward(b"template\xc3.toml"));
         settings.code_replacement_files = vec![awkward(b"codes\x80.txt"), PathBuf::from("/plain")];
-        settings.remember_folder(awkward(b"derby\xe9"));
-        settings.dialog_folders.folders = Some(awkward(b"last\xe9"));
         settings.uploads.options.insert(
             "agency".into(),
             SendOptions {
@@ -1264,10 +921,8 @@ mod tests {
         settings.general.multiple_folders = MultipleFolders::GroupedByFolder;
         settings.general.file_name_truncation = NameTruncation::Start;
         settings.general.folder_name_truncation = NameTruncation::Middle;
-        settings.panels.sidebar = false;
         settings.editor.command = "/usr/bin/darktable".into();
         settings.editor.send = PairFile::Jpeg;
-        settings.remember_folder("/photos/match day".into());
         settings.code_replacement_files = vec!["/codes.txt".into()];
         settings.metadata_template = Some("/template.toml".into());
         settings.ingest.destination = Some("/photos".into());
@@ -1300,7 +955,6 @@ mod tests {
 
         assert_eq!(settings.general.thumbnails_per_row.count(), 6.0);
         assert!(!settings.general.reverse_sort);
-        assert_eq!(settings.panels, Panels::default());
         assert_eq!(settings.editor.arguments, "{files}");
     }
 
@@ -1429,337 +1083,6 @@ mod tests {
     }
 
     #[test]
-    fn remembers_each_folder_once_newest_first() {
-        let mut settings = Settings::default();
-
-        for folder in ["/a", "/b", "/a"] {
-            settings.remember_folder(folder.into());
-        }
-
-        assert_eq!(
-            settings.recent_folders,
-            [PathBuf::from("/b"), PathBuf::from("/a")]
-        );
-    }
-
-    #[test]
-    fn reopens_the_folder_remembered_last_even_when_it_was_already_listed() {
-        let mut settings = Settings::default();
-
-        for folder in ["/a", "/b", "/a"] {
-            settings.remember_folder(folder.into());
-        }
-
-        assert_eq!(
-            settings.view_to_reopen(),
-            Some(ViewedFolders::one(Path::new("/a")))
-        );
-    }
-
-    #[test]
-    fn forgetting_the_folder_remembered_last_falls_back_to_the_newest_listed_one() {
-        let mut settings = Settings::default();
-        for folder in ["/a", "/b", "/c", "/a"] {
-            settings.remember_folder(folder.into());
-        }
-
-        settings.forget_folder(Path::new("/a"));
-
-        assert_eq!(
-            settings.view_to_reopen(),
-            Some(ViewedFolders::one(Path::new("/c")))
-        );
-    }
-
-    #[test]
-    fn ranks_folders_by_when_they_were_opened_and_keeps_the_listed_order() {
-        let mut settings = Settings::default();
-
-        for folder in ["/a", "/b", "/c", "/a"] {
-            settings.remember_folder(folder.into());
-        }
-
-        assert_eq!(
-            settings.folders_most_recently_opened_first(),
-            ["/a", "/c", "/b"].map(PathBuf::from)
-        );
-        assert_eq!(
-            settings.recent_folders,
-            ["/c", "/b", "/a"].map(PathBuf::from)
-        );
-    }
-
-    #[test]
-    fn no_folder_drops_off_however_many_are_opened() {
-        let mut settings = Settings::default();
-
-        for number in 0..30 {
-            settings.remember_folder(format!("/{number}").into());
-        }
-
-        assert_eq!(settings.recent_folders.len(), 30);
-        assert_eq!(settings.folders_most_recently_opened_first().len(), 30);
-        assert!(settings.lists_folder(Path::new("/0")));
-        assert_eq!(
-            settings.view_to_reopen(),
-            Some(ViewedFolders::one(Path::new("/29")))
-        );
-    }
-
-    fn remembering_subfolders(opened: &[&str], parent: &str, subfolders: &[&str]) -> Settings {
-        let mut settings = Settings::default();
-        for folder in opened {
-            settings.remember_folder(folder.into());
-        }
-        let subfolders: Vec<PathBuf> = subfolders.iter().map(PathBuf::from).collect();
-        settings.remember_subfolders(Path::new(parent), &subfolders);
-        settings
-    }
-
-    #[test]
-    fn subfolders_are_listed_after_their_folder_and_rank_just_below_it() {
-        let settings = remembering_subfolders(&["/old", "/p"], "/p", &["/p/a", "/p/b"]);
-
-        let expected = ["/p", "/p/a", "/p/b", "/old"].map(PathBuf::from);
-        assert_eq!(settings.recent_folders, expected);
-        assert_eq!(settings.folders_most_recently_opened_first(), expected);
-        assert_eq!(
-            settings.view_to_reopen(),
-            Some(ViewedFolders::one(Path::new("/p")))
-        );
-    }
-
-    #[test]
-    fn a_listed_subfolder_stays_put_and_its_new_siblings_are_listed_around_it() {
-        let settings = remembering_subfolders(&["/p", "/p/b"], "/p", &["/p/a", "/p/b", "/p/c"]);
-
-        assert_eq!(
-            settings.recent_folders,
-            ["/p/a", "/p/b", "/p/c", "/p"].map(PathBuf::from)
-        );
-        assert_eq!(
-            settings.view_to_reopen(),
-            Some(ViewedFolders::one(Path::new("/p/b")))
-        );
-    }
-
-    #[test]
-    fn a_large_tree_is_listed_whole_and_later_folders_join_it() {
-        let subfolders: Vec<String> = (0..40).map(|number| format!("/p/{number:02}")).collect();
-        let subfolders: Vec<&str> = subfolders.iter().map(String::as_str).collect();
-        let mut settings = remembering_subfolders(&["/old", "/p"], "/p", &subfolders);
-
-        settings.remember_folder("/new".into());
-
-        assert_eq!(settings.recent_folders.len(), subfolders.len() + 3);
-        assert!(settings.lists_folder(Path::new("/old")));
-        assert!(settings.lists_folder(Path::new("/p/39")));
-    }
-
-    #[test]
-    fn a_saved_last_opened_folder_ranks_first() {
-        let folder = tempfile::tempdir().unwrap();
-        let a = folder.path().join("a");
-        let b = folder.path().join("b");
-        std::fs::create_dir_all(&a).unwrap();
-        std::fs::create_dir_all(&b).unwrap();
-        let path = folder.path().join("settings.toml");
-        std::fs::write(
-            &path,
-            format!("recent_folders = [{b:?}, {a:?}]\nlast_opened_folder = {a:?}\n"),
-        )
-        .unwrap();
-
-        let settings = load(&path).unwrap();
-
-        assert_eq!(
-            settings.folders_most_recently_opened_first(),
-            [a, b].map(|folder| crate::state::canonical(&folder))
-        );
-        assert!(!settings.to_toml().unwrap().contains("last_opened_folder"));
-    }
-
-    #[test]
-    fn a_folder_removed_from_the_switcher_stays_hidden_until_it_is_viewed_again() {
-        let mut settings = Settings::default();
-        settings.remember_folder("/a".into());
-        settings.remember_folder("/b".into());
-        let first = ViewedFolders::one(Path::new("/a"));
-
-        settings.remove_from_the_switcher(&first);
-        let hidden_before_viewing = settings.hides_from_the_switcher(&first);
-        settings.remember_folder("/a".into());
-
-        assert!(hidden_before_viewing);
-        assert!(!settings.hides_from_the_switcher(&first));
-        assert!(settings.lists_folder(Path::new("/a")));
-    }
-
-    #[test]
-    fn all_removed_from_the_switcher_stays_hidden_until_it_is_viewed_again() {
-        let mut settings = Settings::default();
-        settings.remember_folder("/a".into());
-        settings.remember_folder("/b".into());
-        settings.remember_view(ViewedFolders::All);
-
-        settings.remove_from_the_switcher(&ViewedFolders::All);
-        let hidden_before_viewing = settings.hides_from_the_switcher(&ViewedFolders::All);
-        settings.remember_view(ViewedFolders::All);
-
-        assert!(hidden_before_viewing);
-        assert!(!settings.hides_from_the_switcher(&ViewedFolders::All));
-    }
-
-    #[test]
-    fn a_set_removed_from_the_switcher_leaves_the_history_but_not_the_folders() {
-        let mut settings = Settings::default();
-        settings.remember_folder("/a".into());
-        settings.remember_folder("/b".into());
-        let both = ViewedFolders::These(FolderSet::of(["/a", "/b"].map(PathBuf::from)));
-        settings.remember_view(both.clone());
-
-        settings.remove_from_the_switcher(&both);
-
-        assert!(!settings.views_most_recently_opened_first().contains(&both));
-        assert!(!settings.hides_from_the_switcher(&both));
-        assert_eq!(settings.recent_folders.len(), 2);
-    }
-
-    #[test]
-    fn remembering_a_folder_by_another_spelling_keeps_it_once() {
-        let mut settings = Settings::default();
-
-        for folder in [r"C:\x", r"\\?\C:\x", r"c:\x\"] {
-            settings.remember_folder(folder.into());
-        }
-
-        assert_eq!(settings.recent_folders, [PathBuf::from(r"C:\x")]);
-    }
-
-    #[test]
-    fn forgetting_a_folder_matches_any_spelling_of_it() {
-        let mut settings = Settings::default();
-        settings.remember_folder(r"C:\x".into());
-        settings.remember_folder(r"C:\y".into());
-
-        settings.forget_folder(Path::new(r"\\?\c:\X\"));
-
-        assert_eq!(settings.recent_folders, [PathBuf::from(r"C:\y")]);
-    }
-
-    #[test]
-    fn loading_settings_collapses_a_recent_list_with_duplicate_spellings() {
-        let folder = tempfile::tempdir().unwrap();
-        let path = folder.path().join("settings.toml");
-        std::fs::write(
-            &path,
-            "recent_folders = ['\\\\?\\C:\\x', 'C:\\x', 'c:\\x\\', 'D:\\y']\n",
-        )
-        .unwrap();
-
-        let settings = load(&path).unwrap();
-
-        assert_eq!(
-            settings.recent_folders,
-            [PathBuf::from(r"C:\x"), PathBuf::from(r"D:\y")]
-        );
-    }
-
-    #[test]
-    fn panel_sizes_round_trip_and_wild_values_are_pulled_into_range() {
-        let mut panels = Panels::default();
-        panels.set_length(PanelEdge::Sidebar, 300.0);
-        panels.set_length(PanelEdge::Metadata, 5000.0);
-        panels.set_length(PanelEdge::Filmstrip, -3.0);
-
-        let read_back: Panels = toml::from_str(&toml::to_string(&panels).unwrap()).unwrap();
-
-        assert_eq!(read_back.length_of(PanelEdge::Sidebar), 300.0);
-        assert_eq!(
-            read_back.length_of(PanelEdge::Metadata),
-            *PanelEdge::Metadata.lengths().end()
-        );
-        assert_eq!(
-            read_back.length_of(PanelEdge::Filmstrip),
-            *PanelEdge::Filmstrip.lengths().start()
-        );
-        let hand_edited: Panels =
-            toml::from_str("sidebar_width = 1.0\nmetadata_width = nan\n").unwrap();
-        assert_eq!(
-            hand_edited.length_of(PanelEdge::Sidebar),
-            *PanelEdge::Sidebar.lengths().start()
-        );
-        assert_eq!(
-            hand_edited.length_of(PanelEdge::Metadata),
-            PanelEdge::Metadata.default_length()
-        );
-    }
-
-    fn panels_after_loading(toml_text: &str) -> Panels {
-        let folder = tempfile::tempdir().unwrap();
-        let file = folder.path().join("settings.toml");
-        std::fs::write(&file, toml_text).unwrap();
-        load(&file).unwrap().panels
-    }
-
-    #[test]
-    fn a_filmstrip_left_at_the_old_default_moves_to_the_new_default_on_loading() {
-        let panels = panels_after_loading("[panels]\nfilmstrip_height = 122.0\n");
-
-        assert_eq!(
-            panels.length_of(PanelEdge::Filmstrip),
-            PanelEdge::Filmstrip.default_length()
-        );
-    }
-
-    #[test]
-    fn a_filmstrip_height_inside_the_new_range_loads_unchanged() {
-        for height in [49.0, 100.0, 150.0, 320.0] {
-            let panels = panels_after_loading(&format!("[panels]\nfilmstrip_height = {height}\n"));
-
-            assert_eq!(panels.length_of(PanelEdge::Filmstrip), height);
-        }
-    }
-
-    #[test]
-    fn a_filmstrip_height_outside_the_new_range_is_clamped_on_loading() {
-        let too_small = panels_after_loading("[panels]\nfilmstrip_height = 10.0\n");
-        let too_large = panels_after_loading("[panels]\nfilmstrip_height = 900.0\n");
-
-        assert_eq!(
-            too_small.length_of(PanelEdge::Filmstrip),
-            *PanelEdge::Filmstrip.lengths().start()
-        );
-        assert_eq!(
-            too_large.length_of(PanelEdge::Filmstrip),
-            *PanelEdge::Filmstrip.lengths().end()
-        );
-    }
-
-    #[test]
-    fn settings_without_a_filmstrip_height_start_at_the_new_default() {
-        let panels = panels_after_loading("[panels]\nsidebar = false\n");
-
-        assert_eq!(panels.length_of(PanelEdge::Filmstrip), size::STRIP);
-    }
-
-    #[test]
-    fn dragging_grows_a_sidebar_to_the_right_and_the_others_toward_the_pointer() {
-        assert_eq!(
-            PanelEdge::Sidebar.length_after_dragging(200.0, (30.0, 5.0)),
-            230.0
-        );
-        assert_eq!(
-            PanelEdge::Metadata.length_after_dragging(300.0, (30.0, 5.0)),
-            270.0
-        );
-        assert_eq!(
-            PanelEdge::Filmstrip.length_after_dragging(120.0, (30.0, -40.0)),
-            160.0
-        );
-    }
-
-    #[test]
     fn the_copy_fields_start_as_every_field_toggle_in_order_and_round_trip() {
         let mut fields = CopyFields::default();
         assert!(
@@ -1792,34 +1115,5 @@ mod tests {
         );
         let had_everything: Settings = toml::from_str(first_key).unwrap();
         assert_eq!(had_everything.copy_fields, CopyFields::all());
-    }
-
-    #[test]
-    fn remembers_each_template_once_newest_first_up_to_eight() {
-        let mut settings = Settings::default();
-
-        for number in 0..10 {
-            settings.remember_template(format!("/t/{number}.toml").into());
-        }
-        settings.remember_template("/t/5.toml".into());
-
-        assert_eq!(settings.recent_templates.len(), 8);
-        assert_eq!(settings.recent_templates[0], PathBuf::from("/t/5.toml"));
-        assert_eq!(settings.recent_templates[1], PathBuf::from("/t/9.toml"));
-    }
-
-    #[test]
-    fn a_forgotten_template_leaves_the_recent_ones_until_it_is_remembered_again() {
-        let mut settings = Settings::default();
-        settings.remember_template("/t/a.toml".into());
-        settings.remember_template("/t/b.toml".into());
-
-        settings.forget_template(Path::new("/t/a.toml"));
-        let read_back: Settings = toml::from_str(&settings.to_toml().unwrap()).unwrap();
-
-        assert_eq!(read_back.recent_templates, [PathBuf::from("/t/b.toml")]);
-        assert!(read_back.has_forgotten_template(Path::new("/t/a.toml")));
-        settings.remember_template("/t/a.toml".into());
-        assert!(!settings.has_forgotten_template(Path::new("/t/a.toml")));
     }
 }

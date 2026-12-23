@@ -234,7 +234,8 @@ fn with_the_box_ticked_every_subfolder_with_photos_is_listed_under_the_chosen_fo
     assert_eq!(app.state().folder.path, Some(tree.path(PARENT)));
     assert_eq!(app.visible_names(), ["a.jpg"]);
     assert!(app.shows("folder-guide1") && app.shows("folder-guide3"));
-    assert!(app.saved_settings().contains("selects"));
+    let saved = app.saved_state().folder_history.recent_folders;
+    assert!(saved.iter().any(|folder| folder.ends_with("selects")));
     assert_eq!(app.toast_message(), None);
 }
 
@@ -543,7 +544,8 @@ fn removing_the_folder_mid_scan_stops_the_scan_and_adds_nothing() {
     assert_eq!(next_end(&ends), ScanEnd::StoppedEarly);
     app.wait_a_moment();
     assert_eq!(app.listed(), rows(&[]));
-    assert!(!app.saved_settings().contains("Export"));
+    let saved = app.saved_state().folder_history.recent_folders;
+    assert!(!saved.iter().any(|folder| folder.ends_with("Export")));
 }
 
 #[test]

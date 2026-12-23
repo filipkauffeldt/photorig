@@ -1,7 +1,7 @@
 use photorig_core::{ColorLabel, Rating};
 
 use super::*;
-use crate::settings::PanelEdge;
+use crate::panels::PanelEdge;
 use crate::strip_geometry::StripMetrics;
 use crate::theme::size;
 
@@ -186,7 +186,8 @@ fn dragging_the_top_edge_resizes_the_strip_between_the_new_limits_and_remembers_
 
     drag(&mut app, 1_000.0);
     drag(&mut app, -21.0);
-    assert!(app.saved_settings().contains("filmstrip_height = 70"));
+    let saved_height = app.saved_state().panels.length_of(PanelEdge::Filmstrip);
+    assert_eq!(saved_height, 70.0);
 }
 
 #[test]

@@ -5,11 +5,11 @@ use rune::Tx;
 
 use super::{Folder, State};
 use crate::error::{AppError, describe};
+use crate::folder_history::FolderHistory;
 use crate::folder_identity::{ViewedFolders, same_folder};
 use crate::inbox::Inbox;
 use crate::latest_request_worker::LatestRequestWorker;
 use crate::library::{self, Item};
-use crate::settings::Settings;
 
 #[derive(Clone)]
 pub(super) enum ListingTarget {
@@ -37,16 +37,16 @@ pub(super) struct RecencyToKeep {
 }
 
 impl RecencyToKeep {
-    pub(super) fn of(settings: &Settings) -> Self {
+    pub(super) fn of(history: &FolderHistory) -> Self {
         Self {
-            folders: settings.folders_by_recency.clone(),
-            views: settings.views_by_recency.clone(),
+            folders: history.folders_by_recency.clone(),
+            views: history.views_by_recency.clone(),
         }
     }
 
-    fn restore(self, settings: &mut Settings) {
-        settings.folders_by_recency = self.folders;
-        settings.views_by_recency = self.views;
+    fn restore(self, history: &mut FolderHistory) {
+        history.folders_by_recency = self.folders;
+        history.views_by_recency = self.views;
     }
 }
 
@@ -202,8 +202,8 @@ impl State {
 
     pub(super) fn restore_the_recency_nobody_listed_for(&mut self) {
         if let Some(recency) = self.folder_listing.take_the_recency_to_keep() {
-            recency.restore(&mut self.settings);
-            self.save_settings();
+            recency.restore(&mut self.folder_list.history);
+            self.save_folder_history();
         }
     }
 
@@ -242,7 +242,7 @@ impl State {
             Ok(listed) => self.show_listed(listed, awaited.recency, transaction),
             Err(error) => {
                 failures.push(error);
-                self.save_settings();
+                self.save_folder_history();
                 self.refresh_recent_folders();
             }
         }
@@ -258,8 +258,8 @@ impl State {
         let ListedFolder { items, folder } = listed;
         self.show_photos(&items, folder, transaction);
         if let Some(recency) = recency {
-            recency.restore(&mut self.settings);
-            self.save_settings();
+            recency.restore(&mut self.folder_list.history);
+            self.save_folder_history();
         }
     }
 }
@@ -336,7 +336,7 @@ mod tests {
         assert_eq!(shown_folder(&state), Some(canonical_of(wanted.path())));
         assert_eq!(names_shown(&state), ["wanted.jpg"]);
         assert_eq!(state.folder.files_not_shown.total(), 1);
-        assert!(!state.settings.lists_folder(skipped.path()));
+        assert!(!state.folder_list.history.lists_folder(skipped.path()));
     }
 
     #[test]
@@ -350,7 +350,7 @@ mod tests {
         state.finish_listing_folders(&mut Tx::default());
 
         assert_eq!(shown_folder(&state), Some(canonical_of(first.path())));
-        assert!(!state.settings.lists_folder(second.path()));
+        assert!(!state.folder_list.history.lists_folder(second.path()));
     }
 
     #[test]

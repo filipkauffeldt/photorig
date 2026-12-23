@@ -168,7 +168,8 @@ impl State {
         self.commit_open_field();
         self.metadata.wait_for_saves();
         self.remember_and_save_the_folder_views();
-        self.folder_list.wait_for_the_folder_views_to_be_written();
+        self.wait_for_the_state_to_be_written();
+        self.apply_state_write_failures();
         self.wait_for_the_settings_to_be_written();
         self.apply_settings_write_failures();
     }

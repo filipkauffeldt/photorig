@@ -12,6 +12,7 @@ pub(crate) struct UploadsUi {
     panel_open: bool,
     presets: PresetFile,
     closed_trust_review: Option<ClosedTrustReview>,
+    pub(crate) last_destination: Option<String>,
 }
 
 impl UploadsUi {
@@ -20,6 +21,7 @@ impl UploadsUi {
             panel_open: false,
             presets: PresetFile::default(),
             closed_trust_review: None,
+            last_destination: None,
         }
     }
 }

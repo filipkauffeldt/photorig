@@ -1,8 +1,24 @@
 use std::path::{Path, PathBuf};
 
 use rune::{FileDialogOptions, Tx};
+use serde::{Deserialize, Serialize};
 
 use super::State;
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct DialogFolders {
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        with = "crate::saved_path::option"
+    )]
+    pub(crate) folders: Option<PathBuf>,
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        with = "crate::saved_path::option"
+    )]
+    pub(crate) setup_files: Option<PathBuf>,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DialogPlace {
@@ -67,7 +83,7 @@ impl State {
     }
 
     pub(crate) fn remembered_dialog_folder(&self, place: DialogPlace) -> Option<PathBuf> {
-        let folders = &self.settings.dialog_folders;
+        let folders = &self.dialog_folders;
         let remembered = match place {
             DialogPlace::Folders => &folders.folders,
             DialogPlace::SetupFiles => &folders.setup_files,
@@ -82,7 +98,7 @@ impl State {
         else {
             return;
         };
-        let folders = &mut self.settings.dialog_folders;
+        let folders = &mut self.dialog_folders;
         let remembered = match place {
             DialogPlace::Folders => &mut folders.folders,
             DialogPlace::SetupFiles => &mut folders.setup_files,
@@ -91,7 +107,7 @@ impl State {
             return;
         }
         *remembered = Some(browsed.to_owned());
-        self.save_settings();
+        self.save_dialog_folders();
     }
 }
 

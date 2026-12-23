@@ -2,10 +2,12 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use photorig_core::file_replacement;
+pub(crate) use photorig_core::file_replacement::set_aside_as_bad;
 use photorig_transfer::PresetFile;
 
 use crate::error::AppError;
 use crate::keymap_file::starter_keymap_toml;
+use crate::saved_state::OldSettingsState;
 use crate::settings::{self, Settings, SettingsError};
 
 const SETTINGS_FILE: &str = "settings.toml";
@@ -19,6 +21,7 @@ const CRASH_LOGS_FOLDER: &str = "crashes";
 const UPLOAD_QUEUE_FILE: &str = "upload-queue.toml";
 const UPLOAD_MARKS_FILE: &str = "upload-marks.txt";
 const FOLDER_VIEWS_FILE: &str = "folder-views.toml";
+const STATE_DATABASE_FILE: &str = "state.sqlite";
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ConfigFiles {
@@ -34,6 +37,7 @@ pub(crate) struct ConfigFiles {
     pub(crate) upload_queue: Option<PathBuf>,
     pub(crate) upload_marks: Option<PathBuf>,
     pub(crate) folder_views: Option<PathBuf>,
+    pub(crate) state_database: Option<PathBuf>,
     pub(crate) writable: bool,
 }
 
@@ -52,6 +56,7 @@ impl ConfigFiles {
             upload_queue: Some(directory.join(UPLOAD_QUEUE_FILE)),
             upload_marks: Some(directory.join(UPLOAD_MARKS_FILE)),
             folder_views: Some(directory.join(FOLDER_VIEWS_FILE)),
+            state_database: Some(directory.join(STATE_DATABASE_FILE)),
             writable,
         }
     }
@@ -61,6 +66,18 @@ impl ConfigFiles {
             Some(path) => settings::load(path),
             None => Ok(Settings::default()),
         }
+    }
+
+    pub(crate) fn old_state_in(
+        &self,
+        settings: &Settings,
+    ) -> Result<OldSettingsState, SettingsError> {
+        OldSettingsState::from_keys(settings.state_once_kept_here.clone()).map_err(|source| {
+            SettingsError::Invalid {
+                path: self.settings.clone().unwrap_or_default(),
+                message: source.to_string(),
+            }
+        })
     }
 
     pub(crate) fn writable_settings_path(&self) -> Option<PathBuf> {
@@ -182,34 +199,6 @@ pub(crate) fn replace_file(path: &Path, contents: &str) -> std::io::Result<()> {
         std::fs::create_dir_all(directory)?;
     }
     file_replacement::replace_file(path, contents.as_bytes())
-}
-
-pub(crate) fn set_aside_as_bad(path: &Path) -> std::io::Result<PathBuf> {
-    let mut number = 0u64;
-    loop {
-        let bad = bad_path(path, number);
-        match std::fs::symlink_metadata(&bad) {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                std::fs::rename(path, &bad)?;
-                return Ok(bad);
-            }
-            Err(error) => return Err(error),
-            Ok(_) => number += 1,
-        }
-    }
-}
-
-fn bad_path(path: &Path, number: u64) -> PathBuf {
-    match number {
-        0 => with_suffix(path, ".bad"),
-        number => with_suffix(path, &format!(".bad.{number}")),
-    }
-}
-
-fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
-    let mut name = path.as_os_str().to_owned();
-    name.push(suffix);
-    name.into()
 }
 
 #[cfg(all(test, unix))]

@@ -165,7 +165,7 @@ fn a_new_template_is_saved_as_photo_mechanic_xmp_by_default() {
     );
     assert_eq!(template.entries.len(), 2);
     assert_eq!(
-        app.state().settings.recent_templates.first(),
+        app.state().metadata_tools.recent_templates.recent.first(),
         Some(&written)
     );
     assert!(app.shows_text("cup") && !app.shows_text("Untitled"));

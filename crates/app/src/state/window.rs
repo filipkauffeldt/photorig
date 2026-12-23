@@ -1,5 +1,6 @@
 use rune::WindowPlacement;
 
+use crate::panels::Panels;
 use crate::theme::size;
 
 const SIDE_PANELS_WIDTH: f32 = size::SIDEBAR + size::INSPECTOR + 2.0 * size::INSET;
@@ -12,6 +13,7 @@ pub(crate) struct WindowLayout {
     window_size: [f32; 2],
     full_screen: bool,
     display_scale: f32,
+    pub(crate) panels: Panels,
 }
 
 impl WindowLayout {
@@ -22,6 +24,7 @@ impl WindowLayout {
             window_size: [window_width, INITIAL_WINDOW_HEIGHT],
             full_screen: false,
             display_scale: 1.0,
+            panels: Panels::default(),
         }
     }
 

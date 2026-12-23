@@ -237,7 +237,8 @@ impl State {
         };
         let options = dialog.options.to_options();
         self.close_every_dialog();
-        self.settings.uploads.last_destination = Some(preset_name.clone());
+        self.uploads_ui.last_destination = Some(preset_name.clone());
+        self.save_last_destination();
         self.settings
             .uploads
             .options

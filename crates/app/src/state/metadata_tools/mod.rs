@@ -14,11 +14,13 @@ pub(crate) use template_picker::{TemplateChoice, TemplatePickerPurpose, Template
 use photorig_meta::MetadataTemplate;
 
 use crate::metadata::CodeTables;
+use crate::recent_templates::RecentTemplates;
 
 pub(crate) struct MetadataTools {
     codes: CodeTables,
     copied_metadata: Option<CopiedMetadata>,
     template_choices: Vec<TemplateChoice>,
+    pub(crate) recent_templates: RecentTemplates,
     template_picker_purpose: TemplatePickerPurpose,
     unsaved_template_edit: Option<Box<TemplateEditor>>,
     previews_the_template: bool,
@@ -32,6 +34,7 @@ impl MetadataTools {
             codes: CodeTables::default(),
             copied_metadata: None,
             template_choices: Vec::new(),
+            recent_templates: RecentTemplates::default(),
             template_picker_purpose: TemplatePickerPurpose::default(),
             unsaved_template_edit: None,
             previews_the_template: false,

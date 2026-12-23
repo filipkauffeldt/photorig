@@ -18,7 +18,8 @@ use crate::info_rows::HiddenInfoRows;
 use crate::metadata::{
     ALWAYS_SHOWN, EditedPhotos, Field, FoldedGroup, Shared, field_text, shared, shown_value,
 };
-use crate::settings::{NameKind, NameTruncation, PanelEdge};
+use crate::panels::PanelEdge;
+use crate::settings::{NameKind, NameTruncation};
 use crate::sidebar_layout::SidebarLayout;
 use crate::state::{Browsing, Histograms, Inspector, Photos, State, selected_photos};
 use crate::theme::space;
@@ -65,7 +66,7 @@ impl<'a> InspectorParts<'a> {
             browsing: &state.browsing,
             metadata: &state.metadata,
             inspector: &state.inspector,
-            sidebar_layout: &state.sidebar_layout.current,
+            sidebar_layout: &state.sidebar_layout,
             histograms: &state.histograms,
             hidden_info_rows: &state.settings.general.hidden_info_rows,
             voice_memos: &state.voice_memos,
@@ -78,7 +79,7 @@ pub(super) fn metadata_sidebar(state: &State, popups: &mut Vec<El>) -> El {
     let parts = InspectorParts::of(state);
     col()
         .key("inspector")
-        .w(state.settings.panels.length_of(PanelEdge::Metadata))
+        .w(state.window.panels.length_of(PanelEdge::Metadata))
         .h_full()
         .child(overlay_scrolled(scrolling_panel(&parts, popups)))
         .child(actions::action_bar(

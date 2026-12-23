@@ -77,7 +77,7 @@ fn portrait_photos_get_narrow_frames_whose_marks_stay_inside() {
     let mut app = synthetic(20);
     app.runtime.update(|state, _| {
         state.resize_panel(
-            crate::settings::PanelEdge::Filmstrip,
+            crate::panels::PanelEdge::Filmstrip,
             crate::theme::size::STRIP_BEFORE_DENSER,
         );
     });

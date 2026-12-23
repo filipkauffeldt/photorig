@@ -1,5 +1,4 @@
 use super::*;
-use crate::settings::Settings;
 use crate::state::canonical;
 use crate::theme::size;
 
@@ -18,16 +17,14 @@ fn listing(folders: &[TempDir], window: (f32, f32)) -> Harness {
 
 fn listing_with_last_opened(folders: &[TempDir], last: &TempDir, window: (f32, f32)) -> Harness {
     let config = tempfile::tempdir().unwrap();
-    let mut settings = Settings::default();
-    settings.recent_folders = (folders.iter())
+    let recent_folders: Vec<_> = (folders.iter())
         .map(|folder| canonical(folder.path()))
         .collect();
-    settings.folders_by_recency = vec![canonical(last.path())];
-    std::fs::write(
-        config.path().join("settings.toml"),
-        settings.to_toml().unwrap(),
-    )
-    .unwrap();
+    let history = format!(
+        "recent_folders = {recent_folders:?}\nfolders_by_recency = [{:?}]\n",
+        canonical(last.path())
+    );
+    std::fs::write(config.path().join("settings.toml"), history).unwrap();
     let mut app = launch_in_a_window(Options::default(), config, window);
     app.wait_for_the_capture_facts();
     app

@@ -54,7 +54,7 @@ fn choices(app: &Harness) -> Choices {
         searching: state.browsing.search().is_open(),
         view: format!("{:?}", state.browsing.view_mode()),
         auto_advance: state.settings.general.auto_advance,
-        metadata_panel: state.settings.panels.metadata,
+        metadata_panel: state.window.panels.metadata,
         thumbnails: state.settings.general.thumbnails_per_row.size_fraction(),
     }
 }
@@ -181,7 +181,7 @@ fn nothing_moves_when_the_first_folder_is_opened() {
 }
 
 fn panels(app: &Harness) -> (bool, bool) {
-    let shown = &app.state().settings.panels;
+    let shown = &app.state().window.panels;
     (shown.sidebar, shown.metadata)
 }
 
@@ -212,5 +212,5 @@ fn tab_brings_the_sidebar_back_without_photos_and_leaves_a_hidden_metadata_panel
     app.press(rune::Key::Tab);
 
     assert_eq!(panels(&app), (true, false));
-    assert!(app.saved_settings().contains("metadata = false"));
+    assert!(!app.saved_state().panels.metadata);
 }

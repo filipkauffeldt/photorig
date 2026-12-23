@@ -224,9 +224,9 @@ fn count_each_folder_sent(folders: &Receiver<PathBuf>, post: &Post<CountReport>,
 impl FolderList {
     pub(in crate::state) fn rows_of_listed_folders(
         &mut self,
-        listed: &[PathBuf],
         counts_inline: bool,
     ) -> Vec<FolderRow> {
+        let listed = &self.history.recent_folders;
         self.counts.stop_tracking_unlisted(listed);
         (listed.iter())
             .map(|listed| self.counts.row_of(listed, counts_inline))

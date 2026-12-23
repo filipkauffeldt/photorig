@@ -157,7 +157,8 @@ impl State {
         transaction: &mut Tx,
     ) -> bool {
         let shown = self.folder.viewed();
-        let stand_in = (self.settings.views_most_recently_opened_first().into_iter())
+        let history = &self.folder_list.history;
+        let stand_in = (history.views_most_recently_opened_first().into_iter())
             .filter(|viewed| Some(viewed) != shown.as_ref())
             .find(|viewed| self.folder_list.can_open(viewed));
         let Some(stand_in) = stand_in else {
@@ -209,7 +210,7 @@ impl State {
         viewed: &ViewedFolders,
         transaction: &mut Tx,
     ) {
-        let recency = RecencyToKeep::of(&self.settings);
+        let recency = RecencyToKeep::of(&self.folder_list.history);
         self.folder_listing
             .keep_the_recency_of_the_next_listing(recency);
         self.show_view(viewed, transaction);

@@ -15,6 +15,7 @@ photorig-core.workspace = true
 photorig-ingest.workspace = true
 photorig-meta.workspace = true
 photorig-preview.workspace = true
+photorig-state = { path = "../state" }
 photorig-transfer.workspace = true
 photorig-update.workspace = true
 rune = { workspace = true, features = ["native-file-dialog"] }
@@ -45,6 +46,7 @@ winresource = "0.1"
 photorig-transfer = { workspace = true, features = ["in-memory-keychain"] }
 rand = "0.10"
 rcgen = "0.14"
+rusqlite = { version = "0.43", features = ["bundled"] }
 russh = { version = "0.65", default-features = false, features = ["ring"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 tempfile = "3"

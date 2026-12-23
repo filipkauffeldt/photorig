@@ -4,15 +4,14 @@ use rune::{TextEdit, Tx};
 
 use super::{State, ViewMode};
 use crate::info_rows::InfoRow;
+use crate::panels::PanelEdge;
 use crate::settings::{
-    MultipleFolders, NameKind, NameTruncation, PairFile, PanelEdge, Settings, SortOrder,
-    SwitcherLimit,
+    MultipleFolders, NameKind, NameTruncation, PairFile, Settings, SortOrder, SwitcherLimit,
 };
-use crate::strip_geometry::StripMetrics;
 
 impl State {
     pub(crate) fn resize_panel(&mut self, edge: PanelEdge, length: f32) {
-        self.settings.panels.set_length(edge, length);
+        self.window.panels.set_length(edge, length);
     }
 
     pub(crate) fn reset_panel(&mut self, edge: PanelEdge) {
@@ -20,30 +19,30 @@ impl State {
     }
 
     pub(crate) fn keep_panel_sizes(&mut self) {
-        self.save_settings();
+        self.save_panels();
     }
 
     pub(crate) fn toggle_both_panels(&mut self, transaction: &mut Tx) {
-        self.settings.panels.toggle_both();
+        self.window.panels.toggle_both();
         self.apply_panel_change(transaction);
     }
 
     pub(crate) fn toggle_sidebar(&mut self, transaction: &mut Tx) {
-        self.settings.panels.sidebar = !self.settings.panels.sidebar;
+        self.window.panels.sidebar = !self.window.panels.sidebar;
         self.apply_panel_change(transaction);
     }
 
     pub(crate) fn toggle_metadata_panel(&mut self, transaction: &mut Tx) {
-        self.settings.panels.metadata = !self.settings.panels.metadata;
+        self.window.panels.metadata = !self.window.panels.metadata;
         self.open_summarized_selection();
         self.apply_panel_change(transaction);
     }
 
     pub(crate) fn show_metadata_panel(&mut self) {
-        if !self.settings.panels.metadata {
-            self.settings.panels.metadata = true;
+        if !self.window.panels.metadata {
+            self.window.panels.metadata = true;
             self.open_summarized_selection();
-            self.save_settings();
+            self.save_panels();
         }
     }
 
@@ -238,16 +237,12 @@ impl State {
     }
 
     fn apply_panel_change(&mut self, transaction: &mut Tx) {
-        self.save_settings();
+        self.save_panels();
         self.reveal_cursor_in_grid(transaction);
     }
 }
 
 impl Settings {
-    pub(crate) fn filmstrip_metrics(&self) -> StripMetrics {
-        StripMetrics::for_length(self.panels.length_of(PanelEdge::Filmstrip))
-    }
-
     pub(crate) fn shows_info_row(&self, row: InfoRow) -> bool {
         self.general.hidden_info_rows.shows(row)
     }

@@ -62,6 +62,7 @@ mod refresh;
 mod rejecting;
 mod rename;
 mod saved_filters;
+mod saved_state;
 mod saving_edits;
 mod saving_metadata;
 mod scaling;
@@ -499,6 +500,11 @@ impl Harness {
 
     fn wait_for_the_settings_to_be_written(&self) {
         self.state().wait_for_the_settings_to_be_written();
+    }
+
+    fn saved_state(&self) -> crate::saved_state::SavedState {
+        self.state().wait_for_the_state_to_be_written();
+        crate::saved_state::saved_in(&self.config_file("state.sqlite"))
     }
 
     fn saved_settings(&self) -> String {

@@ -659,7 +659,8 @@ fn closing_one_folder_of_the_view_keeps_the_rest_in_view() {
     );
     assert!(
         !app.state()
-            .settings
+            .folder_list
+            .history
             .lists_folder(&canonical(shoots.aik.path()))
     );
 }

@@ -1106,9 +1106,9 @@ fn the_job_list_opens_inside_the_sidebar_and_toggles_from_the_uploads_row() {
     let mut app = synthetic(5);
     let grid_width_before = app.runtime.find("sidebar").map(|_| {
         app.state()
-            .settings
+            .window
             .panels
-            .length_of(crate::settings::PanelEdge::Sidebar)
+            .length_of(crate::panels::PanelEdge::Sidebar)
     });
 
     app.click("nav-uploads");
@@ -1120,9 +1120,9 @@ fn the_job_list_opens_inside_the_sidebar_and_toggles_from_the_uploads_row() {
     assert_eq!(
         Some(
             app.state()
-                .settings
+                .window
                 .panels
-                .length_of(crate::settings::PanelEdge::Sidebar)
+                .length_of(crate::panels::PanelEdge::Sidebar)
         ),
         grid_width_before
     );
@@ -1297,7 +1297,7 @@ fn the_marked_default_wins_over_the_last_used_destination() {
             default_marked(ftp_preset("wire", "127.0.0.1", Some(1), false, false)),
             ftp_preset("agency", "127.0.0.1", Some(1), false, false),
         ]);
-        state.settings.uploads.last_destination = Some("agency".into());
+        state.uploads_ui.last_destination = Some("agency".into());
     });
 
     app.command_key('u');
@@ -1314,7 +1314,7 @@ fn without_a_marked_default_ctrl_u_uses_the_last_used_destination() {
             ftp_preset("wire", "127.0.0.1", Some(1), false, false),
             ftp_preset("agency", "127.0.0.1", Some(1), false, false),
         ]);
-        state.settings.uploads.last_destination = Some("agency".into());
+        state.uploads_ui.last_destination = Some("agency".into());
     });
 
     app.command_key('u');
