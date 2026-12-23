@@ -69,6 +69,7 @@ fn delete_the_photo(app: &mut Harness, folder: &TempDir) {
     let request = app.runtime.take_trash_requests().remove(0);
     std::fs::remove_file(folder.path().join("a.jpg")).unwrap();
     app.runtime.complete_trash(request.id, Ok(()));
+    app.runtime.state.metadata.wait_for_saves();
     app.settle();
 }
 
@@ -239,6 +240,8 @@ fn an_unsaved_edit_follows_its_photo_when_it_is_renamed() {
         state.apply_rename();
     });
     app.wait_for_the_file_operation();
+    app.runtime.state.metadata.wait_for_saves();
+    app.settle();
     let renamed = folder.path().join("final.jpg");
     repair(&renamed, &original);
     assert!(app.shows_text("Metadata not saved: final.jpg"));
