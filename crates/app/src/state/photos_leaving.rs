@@ -19,6 +19,7 @@ impl State {
         if self.browsing.view_mode() == ViewMode::Grid {
             self.reveal_cursor_in_grid(transaction);
         }
+        self.open_again_what_is_awaited(transaction);
         self.show_current_photo_in_inspector();
     }
 }

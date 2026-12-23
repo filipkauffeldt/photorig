@@ -7,6 +7,7 @@ use crate::IngestError;
 
 pub(crate) const STATUS_DELETE_PENDING: u32 = 0xC000_0056;
 const LONGEST_WAIT_FOR_A_DELETE_PENDING_NAME: Duration = Duration::from_secs(30);
+const LONGEST_WAIT_FOR_A_DENIED_NAME: Duration = Duration::from_millis(100);
 const SHORTEST_PAUSE: Duration = Duration::from_millis(1);
 const LONGEST_PAUSE: Duration = Duration::from_millis(100);
 const PAUSE_FRACTION_OF_WAIT_SO_FAR: u32 = 4;
@@ -33,6 +34,7 @@ impl ProbeFailure {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FailureClass {
     DeletePending,
+    AccessDenied,
     Real,
 }
 
@@ -43,9 +45,10 @@ pub(crate) enum NextStep {
     ReportFailure,
 }
 
-pub(crate) fn classify_failure(nt_status: Option<u32>) -> FailureClass {
-    match nt_status {
-        Some(STATUS_DELETE_PENDING) => FailureClass::DeletePending,
+pub(crate) fn classify_failure(failure: &ProbeFailure) -> FailureClass {
+    match (failure.nt_status, failure.source.kind()) {
+        (Some(STATUS_DELETE_PENDING), _) => FailureClass::DeletePending,
+        (_, io::ErrorKind::PermissionDenied) => FailureClass::AccessDenied,
         _ => FailureClass::Real,
     }
 }
@@ -53,6 +56,13 @@ pub(crate) fn classify_failure(nt_status: Option<u32>) -> FailureClass {
 pub(crate) fn next_step_after_failure(class: FailureClass, waited_so_far: Duration) -> NextStep {
     match class {
         FailureClass::Real => NextStep::ReportFailure,
+        // Windows can deny a name being deleted without saying delete-pending: bugs.python.org/issue46785
+        FailureClass::AccessDenied if waited_so_far >= LONGEST_WAIT_FOR_A_DENIED_NAME => {
+            NextStep::ReportFailure
+        }
+        FailureClass::AccessDenied => {
+            NextStep::PauseThenInspectAgain(pause_after_waiting(waited_so_far))
+        }
         FailureClass::DeletePending if waited_so_far >= LONGEST_WAIT_FOR_A_DELETE_PENDING_NAME => {
             NextStep::GiveUpOnDeletePending
         }
@@ -84,7 +94,7 @@ fn inspect_name_pausing_with<T>(
             Ok(inspected) => return Ok(inspected),
             Err(failure) => failure,
         };
-        match next_step_after_failure(classify_failure(failure.nt_status), waited_so_far) {
+        match next_step_after_failure(classify_failure(&failure), waited_so_far) {
             NextStep::PauseThenInspectAgain(duration) => {
                 waited_so_far += duration;
                 pause(duration);
@@ -128,15 +138,22 @@ mod tests {
 
     #[test]
     fn only_the_delete_pending_status_marks_a_name_as_being_deleted() {
+        let unstated_denial = ProbeFailure::without_status(io::ErrorKind::PermissionDenied.into());
+        let other_failure = ProbeFailure::without_status(io::ErrorKind::InvalidInput.into());
+
         assert_eq!(
-            classify_failure(Some(STATUS_DELETE_PENDING)),
+            classify_failure(&delete_pending()),
             FailureClass::DeletePending
         );
         assert_eq!(
-            classify_failure(Some(STATUS_ACCESS_DENIED)),
-            FailureClass::Real
+            classify_failure(&access_denied()),
+            FailureClass::AccessDenied
         );
-        assert_eq!(classify_failure(None), FailureClass::Real);
+        assert_eq!(
+            classify_failure(&unstated_denial),
+            FailureClass::AccessDenied
+        );
+        assert_eq!(classify_failure(&other_failure), FailureClass::Real);
     }
 
     #[test]
@@ -220,28 +237,59 @@ mod tests {
     }
 
     #[test]
-    fn access_denied_that_is_not_a_pending_delete_is_reported_at_once_as_the_real_error() {
-        for nt_status in [Some(STATUS_ACCESS_DENIED), None] {
-            let pauses = Cell::new(0);
+    fn a_denial_that_clears_is_a_free_name() {
+        let attempts = Cell::new(0);
 
-            let inspected = inspect_name_pausing_with(
-                Path::new("day/shot.NEF"),
-                || {
-                    Err::<StemState, _>(ProbeFailure {
-                        source: io::Error::from(io::ErrorKind::PermissionDenied),
-                        nt_status,
-                    })
-                },
-                |_| pauses.set(pauses.get() + 1),
-            );
+        let inspected = inspect_name_pausing_with(
+            Path::new("day/shot.NEF"),
+            || {
+                attempts.set(attempts.get() + 1);
+                match attempts.get() {
+                    1 => Err(access_denied()),
+                    _ => Ok(StemState::Vacant),
+                }
+            },
+            |_| {},
+        );
 
-            let Err(IngestError::WriteDestination { path, source }) = inspected else {
-                panic!("expected the real access error, got {inspected:?}");
-            };
-            assert_eq!(path, Path::new("day/shot.NEF"));
-            assert_eq!(source.kind(), io::ErrorKind::PermissionDenied);
-            assert_eq!(pauses.get(), 0);
-        }
+        assert_eq!(inspected.unwrap(), StemState::Vacant);
+    }
+
+    #[test]
+    fn a_denial_that_stays_is_reported_with_its_own_error_after_a_short_wait() {
+        let waited = Cell::new(Duration::ZERO);
+
+        let inspected = inspect_name_pausing_with(
+            Path::new("day/shot.NEF"),
+            || Err::<StemState, _>(access_denied()),
+            |duration| waited.set(waited.get() + duration),
+        );
+
+        let Err(IngestError::WriteDestination { path, source }) = inspected else {
+            panic!("expected the real access error, got {inspected:?}");
+        };
+        assert_eq!(path, Path::new("day/shot.NEF"));
+        assert_eq!(source.kind(), io::ErrorKind::PermissionDenied);
+        assert!(waited.get() >= LONGEST_WAIT_FOR_A_DENIED_NAME);
+        assert!(waited.get() < LONGEST_WAIT_FOR_A_DENIED_NAME * 2);
+    }
+
+    #[test]
+    fn a_failure_that_is_no_denial_is_reported_at_once() {
+        let pauses = Cell::new(0);
+
+        let inspected = inspect_name_pausing_with(
+            Path::new("day/shot.NEF"),
+            || {
+                Err::<StemState, _>(ProbeFailure::without_status(
+                    io::ErrorKind::InvalidInput.into(),
+                ))
+            },
+            |_| pauses.set(pauses.get() + 1),
+        );
+
+        assert!(inspected.is_err());
+        assert_eq!(pauses.get(), 0);
     }
 
     #[test]

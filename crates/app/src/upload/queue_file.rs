@@ -4,12 +4,12 @@ use photorig_transfer::{Credential, IfExists, KeyPassphrase, Protocol, ResolvedD
 use serde::{Deserialize, Serialize};
 
 use crate::config_files;
+pub(crate) use crate::config_files::set_aside_as_bad;
 use crate::send::SavedPlannedFile;
 
 pub(crate) const KEPT_SENT_RECORDS: usize = 10_000;
 
 const FORMAT_VERSION: u32 = 1;
-const BAD_EXTENSION: &str = "toml.bad";
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum QueueFileError {
@@ -233,12 +233,6 @@ pub(crate) fn save(path: &Path, file: &QueueFile) -> Result<(), QueueFileError> 
         path: path.to_owned(),
         source,
     })
-}
-
-pub(crate) fn set_aside_as_bad(path: &Path) -> std::io::Result<PathBuf> {
-    let bad = path.with_extension(BAD_EXTENSION);
-    std::fs::rename(path, &bad)?;
-    Ok(bad)
 }
 
 #[cfg(test)]
@@ -484,5 +478,18 @@ mod tests {
         assert_eq!(bad, folder.path().join("upload-queue.toml.bad"));
         assert!(!path.exists());
         assert_eq!(std::fs::read_to_string(bad).unwrap(), "garbage");
+    }
+
+    #[test]
+    fn a_later_broken_file_does_not_overwrite_the_one_kept_before() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("upload-queue.toml");
+        std::fs::write(&path, "first").unwrap();
+        let first = set_aside_as_bad(&path).unwrap();
+        std::fs::write(&path, "second").unwrap();
+
+        set_aside_as_bad(&path).unwrap();
+
+        assert_eq!(std::fs::read_to_string(first).unwrap(), "first");
     }
 }

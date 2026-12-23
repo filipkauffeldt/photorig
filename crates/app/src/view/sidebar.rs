@@ -311,16 +311,15 @@ fn recent_folder_row(parts: &FolderListParts, position: usize, folder: &FolderRo
 }
 
 fn shown_count_of(parts: &FolderListParts, position: usize, folder: &FolderRow) -> El {
-    let Some(count) = photo_count_of_row(parts.folder, folder, parts.photos) else {
+    if folder.is_out_of_reach() {
         return el();
-    };
-    match (
-        folder.is_out_of_reach(),
-        parts.folder_list.is_scanning_subfolders_of(&folder.path),
-    ) {
-        (true, _) => el(),
-        (false, true) => count_hidden_behind_scan_dots(position, count),
-        (false, false) => photo_count(count).key(format!("folder{position}-count")),
+    }
+    let count = photo_count_of_row(parts.folder, folder, parts.photos);
+    match parts.folder_list.is_scanning_subfolders_of(&folder.path) {
+        true => scan_dots_where_the_count_goes(position, count),
+        false => count.map_or_else(el, |count| {
+            photo_count(count).key(format!("folder{position}-count"))
+        }),
     }
 }
 
@@ -390,17 +389,22 @@ fn tree_guide(depth: usize, rows_spanned: usize) -> El {
     .corners([0.0, 0.0, 0.0, size::TREE_RADIUS])
 }
 
-fn count_hidden_behind_scan_dots(position: usize, count: usize) -> El {
-    let hidden_count_keeping_the_width = photo_count(count)
-        .key(format!("folder{position}-count"))
-        .opacity(0.0);
+fn scan_dots_where_the_count_goes(position: usize, count: Option<usize>) -> El {
     let dots = row()
         .key(format!("folder{position}-scanning"))
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .justify_end()
         .center_y()
         .child(text("…").font(type_::MONO).color(colors().dim));
-    row().child(hidden_count_keeping_the_width).child(dots)
+    let Some(count) = count else {
+        return dots;
+    };
+    let hidden_count_keeping_the_width = photo_count(count)
+        .key(format!("folder{position}-count"))
+        .opacity(0.0);
+    let dots_over_it = dots.pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
+    row()
+        .child(hidden_count_keeping_the_width)
+        .child(dots_over_it)
 }
 
 fn count_and_close_button(

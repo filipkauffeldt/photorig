@@ -102,6 +102,7 @@ fn discarding_shows_what_is_on_disk_in_the_grid_the_inspector_filters_and_search
     app.command_key('i');
     app.type_text(" late");
     app.press(Key::Escape);
+    app.runtime.state.metadata.wait_for_saves();
     app.click("filter-star-0");
     app.command_key('f');
     app.type_text("late");
@@ -117,6 +118,7 @@ fn discarding_shows_what_is_on_disk_in_the_grid_the_inspector_filters_and_search
     assert_eq!(app.visible_names(), ["b.jpg"]);
     app.click("filter-clear");
     app.click_at(app.position("c0"));
+    app.wait_for_the_current_fields();
     let caption = app.state().current_fields().unwrap().description.clone();
     assert_eq!(caption.as_deref(), Some(CAPTION_ON_DISK));
     assert!(app.shows_text(CAPTION_ON_DISK));
@@ -133,6 +135,9 @@ fn a_file_that_cannot_be_read_either_shows_as_unreadable_metadata_does() {
     rate_three(&mut app);
 
     discard(&mut app);
+    app.wait_until("the unreadable photo to be reported", |state| {
+        state.notices.toast().is_some()
+    });
 
     assert!(app.state().metadata.unsaved().is_empty());
     assert_eq!(shown_rating(&app, "a.NEF"), Rating::default());
@@ -272,6 +277,7 @@ fn what_was_typed_before_the_question_is_discarded_and_not_saved_again() {
     app.settle();
     repair(&jpeg, &original);
     confirm_and_wait_for_the_photos(&mut app);
+    app.wait_for_the_current_fields();
 
     assert_eq!(app.state().focused_field(), None);
     assert!(app.shows_text(CAPTION_ON_DISK));

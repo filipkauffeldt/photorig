@@ -4,7 +4,7 @@ use std::path::Path;
 use photorig_core::ImageId;
 use rune::Tx;
 
-use super::{BatchJobHandle, BatchJobId, HoldingWork, JobProgress, State};
+use super::{BatchJobHandle, BatchJobId, JobProgress, State};
 use crate::library;
 use crate::metadata::{OpenWanted, OpeningSeveral};
 
@@ -42,10 +42,6 @@ impl State {
             return;
         }
         let unopened = self.unopened_among(&targets);
-        if self.would_lose_opens_to_a_discard(&unopened) {
-            self.refuse_while_photos_are_held();
-            return;
-        }
         let total = unopened.len();
         let waiting = self.photo_ids_of(&unopened);
         let Some(opening) = self.open_without_blocking_beyond_a_few(&unopened) else {
@@ -99,8 +95,11 @@ impl State {
         let Some(batch) = self.background_opens.batch.take() else {
             return;
         };
-        let targets = self.photos.indices_of(batch.targets.into_iter());
-        (batch.apply)(self, targets, transaction);
+        let mut targets = self.photos.indices_of(batch.targets.into_iter());
+        targets.retain(|&index| !self.photos.placeholders().is_withdrawn(index));
+        if !targets.is_empty() {
+            (batch.apply)(self, targets, transaction);
+        }
         batch.job.finish();
     }
 
@@ -120,11 +119,32 @@ impl State {
         self.background_opens = BackgroundOpens::default();
     }
 
-    // Reading the discarded photos again drops the opens on their way, and a batch counting on
-    // them would wait for ever.
-    fn would_lose_opens_to_a_discard(&self, unopened: &[usize]) -> bool {
-        self.holds.work() == Some(HoldingWork::Discard)
-            && unopened.len() > MOST_OPENED_ON_THE_UI_THREAD
+    // Forgetting what was read of any photo drops every open on its way.
+    pub(super) fn open_again_what_is_awaited(&mut self, transaction: &mut Tx) {
+        self.open_summarized_selection();
+        self.restart_the_batch_waiting_for_opens(transaction);
+    }
+
+    fn restart_the_batch_waiting_for_opens(&mut self, transaction: &mut Tx) {
+        let Some(mut batch) = self.background_opens.batch.take() else {
+            return;
+        };
+        let targets = self.photos.indices_of(batch.targets.iter().copied());
+        let unopened = self.unopened_among(&targets);
+        let done = batch.total - batch.waiting.len();
+        batch.waiting = self.photo_ids_of(&unopened).into_iter().collect();
+        batch.total = done + batch.waiting.len();
+        batch.job.resize(batch.total);
+        match self.open_without_blocking_beyond_a_few(&unopened) {
+            Some(opening) => {
+                batch._opening = opening;
+                self.background_opens.batch = Some(batch);
+            }
+            None => {
+                self.background_opens.batch = Some(batch);
+                self.apply_the_batch_whose_photos_are_open(transaction);
+            }
+        }
     }
 
     pub(super) fn refuse_while_a_batch_waits_for_opens(&mut self) -> bool {

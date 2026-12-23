@@ -9,6 +9,7 @@ use chrono::{DateTime, Utc};
 use photorig_core::file_replacement::replace_file;
 use photorig_core::path::display_path;
 
+pub(crate) use crate::config_files::set_aside_as_bad;
 use crate::contained_panic::contain_a_panic;
 
 pub(crate) const KEPT_UPLOAD_MARKS: usize = 100_000;
@@ -18,7 +19,6 @@ const FIRST_VERSION_HEADER: &str = "cull upload marks 1";
 const SENT: &str = "sent";
 const FAILED: &str = "failed";
 const CLEARED: &str = "cleared";
-const BAD_EXTENSION: &str = "bad";
 const STALE_LINES_ALLOWED: usize = 10_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,12 +106,6 @@ pub(crate) fn load(path: &Path) -> Result<Option<ReplayedMarks>, MarksFileError>
         path: path.to_owned(),
     })?;
     Ok(Some(replayed))
-}
-
-pub(crate) fn set_aside_as_bad(path: &Path) -> std::io::Result<PathBuf> {
-    let bad = with_added_extension(path, BAD_EXTENSION);
-    std::fs::rename(path, &bad)?;
-    Ok(bad)
 }
 
 pub(crate) fn replay(text: &str) -> Option<ReplayedMarks> {
@@ -403,13 +397,6 @@ fn rewrite_the_whole_file(
         }));
     }
     replace_file(path, text.as_bytes())
-}
-
-fn with_added_extension(path: &Path, extension: &str) -> PathBuf {
-    let mut name = path.as_os_str().to_owned();
-    name.push(".");
-    name.push(extension);
-    PathBuf::from(name)
 }
 
 #[cfg(test)]

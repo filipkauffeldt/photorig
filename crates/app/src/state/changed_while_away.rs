@@ -1,4 +1,3 @@
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
@@ -9,6 +8,7 @@ use super::folder_list::KnownReadings;
 use super::refresh::MarksAfterReread;
 use super::refresh::{RescannedPhoto, inspect};
 use super::{BatchJobHandle, Photos, State};
+use crate::contained_panic::contain_a_panic;
 use crate::error::AppError;
 use crate::inbox::Inbox;
 use crate::library::Item;
@@ -129,12 +129,12 @@ impl AwayCheck {
             .spawn(move || {
                 saves_flushed.wait();
                 // Whatever happens, the answer releases the photos.
-                let changed = catch_unwind(AssertUnwindSafe(|| {
+                let changed = contain_a_panic(|| {
                     gate.wait_while_held();
                     photorig_meta::listing_each_folder_once(|| {
                         find_changes(photos, &unsaved, || false)
                     })
-                }));
+                });
                 post.send(ChangesFound {
                     read_for: ReadFor::Discard(job),
                     changed: changed.ok().flatten().unwrap_or_default(),
@@ -253,6 +253,7 @@ impl State {
         if let Some(place) = place {
             self.keep_place_in_grid(place, transaction);
         }
+        self.open_again_what_is_awaited(transaction);
         self.show_current_photo_in_inspector();
     }
 }

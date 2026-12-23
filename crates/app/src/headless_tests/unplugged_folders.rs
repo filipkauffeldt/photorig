@@ -406,14 +406,15 @@ fn a_plain_drive_unplugged_while_its_folder_is_open_is_noticed_without_a_refresh
     let aik = drive.folder("aik");
     let checks_before = app.state().folder_list.folder_presence_checks();
     let refreshes_before = app.state().refresh_turns();
+    let hammarby = Some(drive.folder("hammarby"));
 
     drive.unplug("aik");
-    app.wait_until("aik dims", |state| {
+    app.wait_until("aik dims and gives way to hammarby", |state| {
         (state.folder_list.rows().iter()).any(|row| row.path == aik && row.is_out_of_reach())
+            && state.folder.path == hammarby
     });
     app.wait_until_shown();
 
-    assert_eq!(app.shown_folder(), Some(drive.folder("hammarby")));
     assert!(app.state().folder_list.folder_presence_checks() > checks_before);
     assert_eq!(app.state().refresh_turns(), refreshes_before);
 }
