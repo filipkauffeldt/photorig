@@ -194,7 +194,9 @@ impl Uploads {
                 follow_rename(&renames, &mut copy.source);
             }
         }
-        self.saved_queue.note_a_change();
+        if !self.recipes.is_empty() {
+            self.saved_queue.note_a_change();
+        }
     }
 
     fn jobs_of(&self, photos: &HashSet<PathBuf>) -> Vec<JobId> {
