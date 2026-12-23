@@ -5,12 +5,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, TransactionBehavior, params};
 
-#[allow(dead_code)]
 mod pairing;
 
+pub(crate) use pairing::{PlacedShot, ShotPlace};
+
 use pairing::{
-    PlacedShot, add_pairing_tables, files_recorded_at, forget_joined_files, join_files_under,
-    joined_files_at, record_placed_shot,
+    add_pairing_tables, files_recorded_at, forget_joined_files, join_files_under, joined_files_at,
+    record_placed_shot,
 };
 
 use crate::IngestError;
@@ -96,6 +97,10 @@ impl FileKey {
         }
     }
 
+    pub(crate) fn relative_path(&self) -> &Path {
+        Path::new(&self.relative_path)
+    }
+
     pub(crate) fn fingerprint(&self) -> String {
         format!(
             "{}\0{}\0{}\0{}",
@@ -127,7 +132,7 @@ pub(crate) struct WrittenFile {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum NameUse<'a> {
+pub(crate) enum NameUse<'a> {
     // With the shot whose other half may come to stand beside it.
     TakesItOver(Option<&'a PlacedShot>),
     JoinsAPartner,
@@ -231,18 +236,7 @@ impl Ledger {
         )
     }
 
-    /// Records files written beside the other half of their picture, which stays as it was.
-    #[allow(dead_code)]
-    pub(crate) fn record_joined(
-        &self,
-        shot_keys: &[FileKey],
-        destination_stem: &str,
-        files: &[WrittenFile],
-    ) -> Result<(), IngestError> {
-        self.record_under(NameUse::JoinsAPartner, shot_keys, destination_stem, files)
-    }
-
-    fn record_under(
+    pub(crate) fn record_under(
         &self,
         name_use: NameUse,
         shot_keys: &[FileKey],
@@ -540,7 +534,6 @@ fn nanos_since_epoch(time: SystemTime) -> i64 {
 
 #[cfg(test)]
 mod tests {
-    use super::pairing::ShotPlace;
     use super::*;
 
     fn numbered(name: &str) -> ShotToEnlist {
@@ -590,7 +583,12 @@ mod tests {
             backup_size: None,
         };
         ledger
-            .record_joined(&[key(name)], destination_stem, &[file])
+            .record_under(
+                NameUse::JoinsAPartner,
+                &[key(name)],
+                destination_stem,
+                &[file],
+            )
             .unwrap();
     }
 

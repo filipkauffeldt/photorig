@@ -14,8 +14,8 @@ mod filters;
 mod first_file;
 mod folder_watch;
 mod free_space;
-#[cfg_attr(not(test), expect(dead_code))]
 mod identity;
+mod join;
 mod ledger;
 mod left_on_card;
 mod listing;

@@ -16,7 +16,10 @@ use crate::destination::{
     OutputFile, SIDECAR_EXTENSION, Target, WritePhases, file_path, inspect_stem,
     publish_missing_files,
 };
-use crate::ledger::{FileKey, Ledger, WrittenFile};
+use crate::join::{
+    LoneHalf, joined_record, leaves_room, lone_half, places_a_partner_stands_at, wait_for_turn,
+};
+use crate::ledger::{FileKey, Ledger, NameUse, PlacedShot, ShotPlace, WrittenFile};
 use crate::listing::{FileKind, Shot, SourceFile};
 use crate::naming::{Layout, NameCodes, NameValues, NamedFile};
 use crate::presence::{BACKUP, DESTINATION, FileWork, ShotCheck};
@@ -171,9 +174,21 @@ pub(crate) fn copy_shot(
 ) -> Result<CopiedShot, IngestError> {
     let shot = read_shot_facts(context, card, pending, bytes_per_file);
     let name = destination_name(context, card, pending, &shot.facts);
+    let lone = lone_half(&pending.shot, shot.facts.info.as_ref());
+    let destination = &context.settings.roots[DESTINATION];
+    let _turn = lone.as_ref().map(|lone| wait_for_turn(destination, lone));
     let written = retry_while_name_is_taken(|| {
+        if let Some(lone) = &lone
+            && let Some(written) = write_beside_the_partner(&shot, lone, read)?
+        {
+            return Ok(written);
+        }
         let claim = claim_name_for_shot(&shot, &name)?;
-        write_claimed_name(&shot, &name.folder, claim, read)
+        let placed = lone
+            .as_ref()
+            .and_then(|lone| placed_shot(&shot, lone, &name.folder, &claim.stem));
+        let name_use = NameUse::TakesItOver(placed.as_ref());
+        write_claimed_name(&shot, &name.folder, claim, read, name_use)
     })?;
     Ok(CopiedShot {
         record: written.record,
@@ -206,7 +221,13 @@ pub(crate) fn copy_files_beside_a_streamed_picture(
         key: picture.claim_key,
         prepared,
     };
-    let written = write_claimed_name(&shot, &picture.folder, claim, picture.read)?;
+    let written = write_claimed_name(
+        &shot,
+        &picture.folder,
+        claim,
+        picture.read,
+        NameUse::TakesItOver(None),
+    )?;
     let mut measures = picture.measures;
     measures.timing.metadata = written.measures.timing.metadata;
     Ok(CopiedShot {
@@ -268,6 +289,59 @@ fn read_shot_facts<'a>(
             context.settings.preview_long_edge,
         ),
     }
+}
+
+// `None` where no other half of the picture is waiting for this one.
+fn write_beside_the_partner(
+    shot: &ShotInMemory,
+    lone: &LoneHalf,
+    read: Duration,
+) -> Result<Option<WrittenShot>, IngestError> {
+    let context = shot.context;
+    for partner in places_a_partner_stands_at(context, shot.pending, lone)? {
+        let ShotPlace { folder, stem } = &partner.place;
+        let mut prepared = prepare_outputs(shot, folder, stem)?;
+        let targets = targets_of(shot, &prepared.outputs);
+        if !leaves_room(context, shot.pending, lone, &partner, &targets)? {
+            continue;
+        }
+        drop(targets);
+        // The partner's sidecar describes the picture already.
+        keep_existing_generated_sidecars(&mut prepared.outputs);
+        context
+            .reserved_stems
+            .join(&partner.stem_key, &shot.pending.keys);
+        let claim = Claim {
+            stem: stem.clone(),
+            key: partner.stem_key.clone(),
+            prepared,
+        };
+        let written = write_claimed_name(shot, folder, claim, read, NameUse::JoinsAPartner)?;
+        return Ok(Some(WrittenShot {
+            record: written
+                .record
+                .map(|record| joined_record(record, lone, &partner)),
+            ..written
+        }));
+    }
+    Ok(None)
+}
+
+fn placed_shot(
+    shot: &ShotInMemory,
+    lone: &LoneHalf,
+    folder: &Path,
+    stem: &str,
+) -> Option<PlacedShot> {
+    let reaches_destination = shot.pending.work.iter().all(|work| work.to_destination);
+    reaches_destination.then(|| PlacedShot {
+        card_stem: lone.identity.card_stem.clone(),
+        captured: lone.identity.captured,
+        place: ShotPlace {
+            folder: folder.to_owned(),
+            stem: stem.to_owned(),
+        },
+    })
 }
 
 fn claim_name_for_shot<'a>(
@@ -569,6 +643,7 @@ fn write_claimed_name(
     folder: &Path,
     claim: Claim<PreparedOutputs>,
     read: Duration,
+    name_use: NameUse,
 ) -> Result<WrittenShot, IngestError> {
     let targets = targets_of(shot, &claim.prepared.outputs);
     let written = publish_missing_files(
@@ -578,7 +653,7 @@ fn write_claimed_name(
         shot.context.settings.verification,
     )
     .and_then(|phases: WritePhases| {
-        record_written_files(shot, &claim.key, &claim.prepared.outputs).map(|()| phases)
+        record_written_files(shot, &claim.key, &claim.prepared.outputs, name_use).map(|()| phases)
     });
     if written.is_err() {
         shot.context.reserved_stems.release(&claim.key);
@@ -613,6 +688,7 @@ fn record_written_files(
     shot: &ShotInMemory,
     claim_key: &str,
     outputs: &[PlannedOutput],
+    name_use: NameUse,
 ) -> Result<(), IngestError> {
     let has_backup = shot.context.settings.roots.len() > BACKUP;
     let card_files = outputs
@@ -633,7 +709,7 @@ fn record_written_files(
         .collect();
     shot.context
         .ledger
-        .record_written(&shot.pending.keys, claim_key, &written)
+        .record_under(name_use, &shot.pending.keys, claim_key, &written)
 }
 
 pub(crate) fn file_name_of(path: &Path) -> String {

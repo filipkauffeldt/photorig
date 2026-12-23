@@ -13,7 +13,7 @@ pub(crate) const RAW_EXTENSIONS: &[&str] = &[
     "arw", "cr2", "cr3", "dng", "nef", "nrw", "orf", "pef", "raf", "rw2", "srw",
 ];
 const JPEG_EXTENSIONS: &[&str] = &["jpg", "jpeg"];
-const VOICE_MEMO_EXTENSIONS: &[&str] = &["wav"];
+pub(crate) const VOICE_MEMO_EXTENSIONS: &[&str] = &["wav"];
 const CARD_SIDECAR_EXTENSIONS: &[&str] = &["xmp"];
 // A TIFF, PNG or Photoshop file larger than this is copied in chunks. A PSB can be many gigabytes.
 const LARGEST_PICTURE_READ_WHOLE: u64 = 256 << 20;
