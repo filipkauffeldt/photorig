@@ -525,6 +525,40 @@ fn uploads_held_for_a_rename_that_panics_are_still_sent() {
     );
 }
 
+fn saved_as_moving(app: &Harness) -> Vec<bool> {
+    let saved = queue_file::load(&app.config_file("upload-queue.toml")).unwrap();
+    (saved.unwrap().jobs.iter()).map(|job| job.moving).collect()
+}
+
+#[test]
+fn the_saved_queue_says_its_photos_are_moving_only_while_they_are() {
+    let folder = marked_folder();
+    let server_root = tempfile::tempdir().unwrap();
+    let greeting = Arc::new(Mutex::new(()));
+    let behavior = ServerBehavior {
+        greeting_gate: Some(greeting.clone()),
+        ..ServerBehavior::default()
+    };
+    let server = ScriptedFtpServer::spawn(server_root.path(), behavior);
+    let mut app = open(&folder);
+    keychain::store_password(ACCOUNT, PASSWORD).unwrap();
+    let _held_greeting = greeting.lock().unwrap();
+    send_every_photo(&mut app, server.address, SendOptions::default());
+    hold_the_file_operation(&mut app);
+    app.command_key('a');
+    rename_the_selection(&mut app, "{seqn}");
+
+    // No waiting: it is on disk before the first file moves.
+    assert_eq!(saved_as_moving(&app), [true, true]);
+
+    app.runtime
+        .update(|state, _| state.file_operations.release_workers_into_a_panic());
+    app.wait_until("the rename ends", |state| state.batch_jobs.is_idle());
+    app.runtime
+        .update(|state, _| state.uploads.save_the_queue_and_wait());
+    assert_eq!(saved_as_moving(&app), [false, false]);
+}
+
 #[test]
 fn quitting_during_a_rename_waits_until_the_waiting_uploads_know_where_their_photos_are() {
     let folder = marked_folder();

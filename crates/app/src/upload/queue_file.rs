@@ -98,6 +98,9 @@ pub(crate) struct SavedJob {
     // A file from before this was kept may hold a half-sent job.
     #[serde(default = "taken_to_have_sent_bytes")]
     pub(crate) has_sent_bytes: bool,
+    // Set while its files are renamed or moved, when the paths above cannot be trusted.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) moving: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -273,6 +276,7 @@ mod tests {
             failure: (phase == SavedPhase::Failed).then(|| "login refused".to_owned()),
             attempts: 3,
             has_sent_bytes: false,
+            moving: false,
         }
     }
 

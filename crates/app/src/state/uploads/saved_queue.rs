@@ -15,11 +15,14 @@ use crate::upload::queue_writer::{QueueToWrite, QueueWriter};
 use crate::upload::work::NoticeSink;
 
 const SOURCE_MISSING: &str = "source file missing";
+const CLOSED_WHILE_MOVING: &str =
+    "PhotoRig closed while this photo was being renamed or moved. Send it again.";
 
 pub(crate) struct SavedQueue {
     queue_file: Option<PathBuf>,
     queue_writer: QueueWriter,
     unsaved_changes: bool,
+    photos_are_moving: bool,
     sent: VecDeque<SentRecord>,
 }
 
@@ -29,6 +32,7 @@ impl SavedQueue {
             queue_file: None,
             queue_writer: QueueWriter::new(),
             unsaved_changes: false,
+            photos_are_moving: false,
             sent: VecDeque::new(),
         }
     }
@@ -39,6 +43,12 @@ impl SavedQueue {
 
     pub(super) fn note_a_change(&mut self) {
         self.unsaved_changes = true;
+    }
+
+    pub(super) fn note_that_nothing_is_moving(&mut self) {
+        if std::mem::take(&mut self.photos_are_moving) {
+            self.note_a_change();
+        }
     }
 
     pub(super) fn remember_sent(&mut self, record: SentRecord) {
@@ -110,6 +120,16 @@ impl Uploads {
         self.saved_queue.wait_until_written();
     }
 
+    // To be called before any file moves: after a crash the saved paths may name other photos.
+    pub(crate) fn save_that_held_photos_are_moving(&mut self) {
+        if !self.holds_saved_uploads() {
+            return;
+        }
+        self.saved_queue.photos_are_moving = true;
+        self.saved_queue.note_a_change();
+        self.save_the_queue_and_wait();
+    }
+
     pub(crate) fn record_sent(&mut self, job: JobId) {
         let Some(recipe) = (self.recipes.get(&job)).filter(|_| !self.has_lost_its_file(job)) else {
             return;
@@ -140,6 +160,7 @@ impl Uploads {
             failure: view.failure.clone().filter(|_| phase == SavedPhase::Failed),
             attempts: recipe.send_history.attempts,
             has_sent_bytes: recipe.send_history.has_sent_bytes,
+            moving: self.saved_queue.photos_are_moving && self.preparations.holds(&upload.photo),
         })
     }
 
@@ -169,6 +190,12 @@ impl Uploads {
             copy_folder: saved.copy_folder,
         };
         let job_id = self.queue.reserve_job_id();
+        // Where its file is now is not known, and its old path may hold another photo.
+        if saved.moving {
+            let reason = Some(CLOSED_WHILE_MOVING.to_owned());
+            self.show_in_the_list(job_id, &upload, UploadPhase::Unsendable, reason);
+            return;
+        }
         let send_history = SendHistory {
             attempts: saved.attempts,
             has_sent_bytes: saved.has_sent_bytes,
@@ -277,6 +304,28 @@ mod tests {
         let saved = queue_file::load(&queue_path).unwrap().unwrap();
         assert_eq!(saved.jobs.len(), 1);
         assert_eq!(saved.jobs[0].phase, SavedPhase::Queued);
+    }
+
+    #[test]
+    fn a_job_saved_while_its_photo_was_moved_comes_back_asking_to_be_sent_again() {
+        let folder = tempfile::tempdir().unwrap();
+        let queue_path = folder.path().join("queue.toml");
+        let mut before = Uploads::new();
+        before.saved_queue.keep_the_queue_in(queue_path.clone());
+        before.enqueue(queued_send_of("/photos/1.NEF", "agency"));
+        before.hold(&[PathBuf::from("/photos/1.NEF")]);
+        before.save_that_held_photos_are_moving();
+        let saved = queue_file::load(&queue_path).unwrap().unwrap();
+
+        let mut after = Uploads::new();
+        after.restore(saved, &no_codes());
+
+        let [job] = after.jobs() else {
+            panic!("one job, not {}", after.jobs().len());
+        };
+        assert_eq!(job.phase, UploadPhase::Unsendable);
+        assert_eq!(job.failure.as_deref(), Some(CLOSED_WHILE_MOVING));
+        assert_eq!(after.marks.mark_of(Path::new("/photos/1.NEF")), None);
     }
 
     #[test]

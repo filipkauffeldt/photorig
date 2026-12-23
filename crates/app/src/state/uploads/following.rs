@@ -24,6 +24,7 @@ impl Uploads {
     }
 
     pub(crate) fn release(&mut self, moves: &[MovedFile], deleted: &[PathBuf], check: SaveCheck) {
+        self.saved_queue.note_that_nothing_is_moving();
         self.give_up_on_uploads_without_their_file(moves, deleted);
         self.follow_the_moves(moves);
         self.release_in_the_queue();

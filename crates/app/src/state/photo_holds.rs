@@ -76,6 +76,9 @@ impl State {
         if matches!(work, HoldingWork::FileOperation | HoldingWork::Delete) {
             self.uploads.hold(&files);
         }
+        if matches!(work, HoldingWork::FileOperation) {
+            self.uploads.save_that_held_photos_are_moving();
+        }
         self.holds.held = Some(PhotoHold { work, job, files });
     }
 
