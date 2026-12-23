@@ -476,6 +476,21 @@ fn a_picture_loses_the_bars_around_the_frames_shape_and_stands_as_they_do() {
 }
 
 #[test]
+fn a_picture_stored_upright_beside_frames_on_their_side_is_cut_and_not_turned() {
+    let upright = jpeg_of(48, 64, |row| if row < 32 { GREY } else { BLACK });
+    let portrait = track(b"vide", [0, 1, -1, 0], (1920, 1080));
+    let boxes = nikon_pictures(&[(b"NCVW", upright.clone())]);
+    let info = read(&movie_of(&[portrait, boxes]));
+
+    let shown = info.upright_picture(&upright, None).unwrap();
+
+    assert_eq!((shown.width, shown.height), (36, 64));
+    assert_eq!(info.upright_size(&info.pictures[0]), (36, 64));
+    let red_at = |row: u32| shown.pixels[(row * shown.width * 4) as usize];
+    assert!(red_at(0) > 100 && red_at(63) < 30);
+}
+
+#[test]
 fn a_picture_within_a_hundredth_of_the_frames_shape_is_not_cut() {
     let whole = grey_jpeg(161, 90);
     let landscape = track(b"vide", [1, 0, 0, 1], (1920, 1080));
