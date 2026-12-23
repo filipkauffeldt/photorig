@@ -1,10 +1,12 @@
-use rune::Key;
+use rune::{Key, Tx};
 
+use super::metadata::{captioned_folder, saved};
 use super::spelling::{marks_every_word, type_into};
 use super::*;
 use crate::metadata::Field;
 
 const CAPTION: &str = "{seqn} wrnog goal";
+const BESIDE_THE_MENU: f32 = 120.0;
 
 fn drawing_menus() -> Harness {
     let mut app = synthetic(2);
@@ -124,5 +126,106 @@ fn a_menu_in_the_template_editor_closes_alone_and_leaves_the_typed_text() {
         app.type_text(" goal");
         let draft = app.runtime.state.template_draft_mut().unwrap();
         assert_eq!(draft.row(field).input.text, "wrnog goal", "{field:?}");
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum LeftBy {
+    ClickingAnotherPhoto,
+    ClickingAnotherField,
+    TheWindowLosingFocus,
+    ClosingTheWindow,
+    TheAppMovingToAnotherPhoto,
+    RefreshingTheFolder,
+}
+
+fn leave_the_menu(app: &mut Harness, way: LeftBy) {
+    match way {
+        // The first click only closes the menu.
+        LeftBy::ClickingAnotherPhoto => (0..2).for_each(|_| app.click("c2")),
+        LeftBy::ClickingAnotherField => {
+            let (x, y) = app.position("field-headline");
+            // Right of the middle, where the drawn menu does not cover the box.
+            (0..2).for_each(|_| app.click_at((x + BESIDE_THE_MENU, y)));
+        }
+        LeftBy::TheWindowLosingFocus => {
+            app.runtime.window_focus(false);
+            app.settle();
+            app.runtime.window_focus(true);
+            app.settle();
+            assert!(!is_open(app));
+            app.click("c2");
+        }
+        LeftBy::ClosingTheWindow => app.runtime.update(|state, _| {
+            state.ask_before_closing();
+        }),
+        LeftBy::TheAppMovingToAnotherPhoto => {
+            app.runtime
+                .update(|state, _| state.move_cursor(2, &mut Tx::default()));
+            app.settle();
+            app.press(Key::Escape);
+        }
+        LeftBy::RefreshingTheFolder => app.runtime.update(|state, _| state.refresh_folder()),
+    }
+}
+
+#[test]
+fn text_typed_before_the_menu_opened_is_saved_to_its_photo_however_the_menu_is_left() {
+    use LeftBy::*;
+    for way in [
+        ClickingAnotherPhoto,
+        ClickingAnotherField,
+        TheWindowLosingFocus,
+        ClosingTheWindow,
+        TheAppMovingToAnotherPhoto,
+        RefreshingTheFolder,
+    ] {
+        for field in [Field::Description, Field::Keywords] {
+            let folder = captioned_folder(&[("a.jpg", "kept")]);
+            let mut app = open(&folder);
+            app.runtime.set_in_window_popup_menus(true);
+            app.command_key('i');
+            app.click(&format!("field-{}", field.as_key()));
+            app.command_key('a');
+            app.type_text("typed");
+            app.press(Key::ContextMenu);
+            assert!(is_open(&app));
+
+            leave_the_menu(&mut app, way);
+
+            let fields = saved(&mut app, &folder, "b.jpg").fields;
+            match field {
+                Field::Keywords => assert_eq!(fields.keywords, ["typed"], "{way:?}"),
+                _ => assert_eq!(fields.description.as_deref(), Some("typed"), "{way:?}"),
+            }
+            let other = saved(&mut app, &folder, "a.jpg").fields;
+            assert_eq!(other.description.as_deref(), Some("kept"), "{way:?}");
+            assert!(other.keywords.is_empty(), "{way:?}");
+        }
+    }
+}
+
+#[test]
+fn a_keyword_typed_in_the_template_editor_is_added_once_the_box_is_left() {
+    for way in [LeftBy::ClickingAnotherField, LeftBy::TheWindowLosingFocus] {
+        let mut app = drawing_menus();
+        app.command_key('t');
+        app.click("template-new");
+        type_into(&mut app, "value-keywords", "typed");
+        app.press(Key::ContextMenu);
+
+        match way {
+            LeftBy::TheWindowLosingFocus => {
+                app.runtime.window_focus(false);
+                app.settle();
+                app.runtime.window_focus(true);
+                app.settle();
+                app.click("value-headline");
+            }
+            _ => (0..2).for_each(|_| app.click("value-headline")),
+        }
+
+        let draft = app.runtime.state.template_draft_mut().unwrap();
+        assert_eq!(draft.row(Field::Keywords).items, ["typed"], "{way:?}");
     }
 }

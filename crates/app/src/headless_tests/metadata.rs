@@ -28,7 +28,7 @@ pub(super) fn captioned_folder(captions: &[(&str, &str)]) -> TempDir {
     folder
 }
 
-fn saved(app: &mut Harness, folder: &TempDir, name: &str) -> PhotoMetadata {
+pub(super) fn saved(app: &mut Harness, folder: &TempDir, name: &str) -> PhotoMetadata {
     app.runtime.state.metadata.wait_for_saves();
     read_photo_metadata(&folder.path().join(name)).unwrap()
 }
