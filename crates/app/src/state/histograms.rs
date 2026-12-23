@@ -50,6 +50,9 @@ impl Histograms {
 
     pub(super) fn forget(&mut self, photo: ImageId) {
         self.kept.remove(&photo);
+        if self.awaited.is_some_and(|awaited| awaited.photo == photo) {
+            self.awaited = None;
+        }
     }
 
     pub(super) fn forget_all(&mut self) {
@@ -171,6 +174,26 @@ mod tests {
         Box::new(Histogram::of_rgba_luminance(
             &[level, level, level, 255].repeat(pixel_count),
         ))
+    }
+
+    #[test]
+    fn a_forgotten_photo_can_be_asked_for_its_histogram_again() {
+        let photo = ImageId(1);
+        let wanted = AwaitedHistogram {
+            photo,
+            fineness: Fineness {
+                kind: PictureKind::File,
+                pixel_count: READ_FROM_THE_FILE,
+            },
+        };
+        let mut histograms = Histograms {
+            awaited: Some(wanted),
+            ..Histograms::default()
+        };
+
+        histograms.forget(photo);
+
+        assert!(histograms.would_be_finer(&wanted));
     }
 
     #[test]
