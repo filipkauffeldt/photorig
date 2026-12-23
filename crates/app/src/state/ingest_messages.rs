@@ -80,6 +80,9 @@ impl State {
                 history,
                 survey,
             } => self.record_survey_for(card, history, survey),
+            IngestMessage::LeftOnCardCounted { card, left } => {
+                self.ingest.available.record_left_on_card(card, left)
+            }
             IngestMessage::FreeSpaceMeasured { folder, available } => {
                 self.ingest.record_free_space(folder, available)
             }

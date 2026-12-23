@@ -237,7 +237,7 @@ fn inspect_entry(card_root: &Path, entry: &fs::DirEntry) -> io::Result<Entry> {
     }))
 }
 
-fn is_hidden(file_name: &str) -> bool {
+pub(crate) fn is_hidden(file_name: &str) -> bool {
     file_name.starts_with('.')
 }
 
@@ -250,7 +250,7 @@ fn is_locked(metadata: &fs::Metadata) -> bool {
     metadata.permissions().readonly()
 }
 
-fn kind_of(path: &Path) -> FileKind {
+pub(crate) fn kind_of(path: &Path) -> FileKind {
     let extension = path
         .extension()
         .unwrap_or_default()

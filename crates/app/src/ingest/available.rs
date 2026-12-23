@@ -1,5 +1,5 @@
 use photorig_core::CardId;
-use photorig_ingest::{Card, CardSurvey, CopySelection, FirstFile, IngestFilters};
+use photorig_ingest::{Card, CardSurvey, CopySelection, FirstFile, IngestFilters, MediaLeftOnCard};
 
 use super::media::Media;
 
@@ -15,6 +15,7 @@ pub(crate) struct AvailableCard {
     pub(crate) media: Media,
     pub(crate) origin: CardOrigin,
     pub(crate) survey: Option<CardSurvey>,
+    pub(crate) left_on_card: Option<MediaLeftOnCard>,
     pub(crate) checked: bool,
     pub(crate) watch: bool,
 }
@@ -57,6 +58,7 @@ impl AvailableCards {
             media,
             origin,
             survey: None,
+            left_on_card: None,
             checked: true,
             watch: false,
         });
@@ -76,6 +78,12 @@ impl AvailableCards {
     pub(crate) fn record_survey(&mut self, id: CardId, survey: CardSurvey) {
         if let Some(known) = self.find_mut(id) {
             known.survey = Some(survey);
+        }
+    }
+
+    pub(crate) fn record_left_on_card(&mut self, id: CardId, left: MediaLeftOnCard) {
+        if let Some(known) = self.find_mut(id) {
+            known.left_on_card = Some(left);
         }
     }
 

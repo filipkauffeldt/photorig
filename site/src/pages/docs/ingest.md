@@ -23,6 +23,8 @@ A card with a `DCIM` folder, or with clips in one of the folders below, is read 
 
 Everything else stays on the card, including Sony's proxy clips, thumbnails and the XML file beside each clip.
 
+If photos or videos lie in other folders of such a card, the card's row in the Ingest dialog says how many stay behind. Hover over the line to see which folders. To copy them, add their folder as a source.
+
 ## Ingest options
 
 Default ingest settings are remembered between sessions and can also be edited in **Settings → Ingest**.

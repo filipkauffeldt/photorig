@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use photorig_core::{CardId, IngestEvent};
-use photorig_ingest::{Card, CardSurvey, FolderEvent, IngestHistory};
+use photorig_ingest::{Card, CardSurvey, FolderEvent, IngestHistory, MediaLeftOnCard};
 
 use super::eject::EjectError;
 use super::media::Media;
@@ -31,6 +31,10 @@ pub(crate) enum IngestMessage {
         card: CardId,
         history: Option<IngestHistory>,
         survey: CardSurvey,
+    },
+    LeftOnCardCounted {
+        card: CardId,
+        left: MediaLeftOnCard,
     },
     FreeSpaceMeasured {
         folder: PathBuf,
