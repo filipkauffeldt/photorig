@@ -9,6 +9,7 @@ use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::SystemTime;
 
+use photorig_core::PICTURE_EXTENSIONS;
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 use xxhash_rust::xxh3::Xxh3Default;
 
@@ -95,7 +96,8 @@ pub(crate) fn inspect_stem(
     Ok(state)
 }
 
-// Occupied where a raw, or a file that goes with a photo, already has the stem.
+// Occupied where a raw, a TIFF, PNG or Photoshop file, or a file that goes with a photo, already
+// has the stem.
 pub(crate) fn inspect_related_files(
     roots: &[PathBuf],
     folder: &Path,
@@ -227,6 +229,7 @@ pub(crate) fn stem_is_taken_among(
         RAW_EXTENSIONS
             .iter()
             .chain(COMPANION_EXTENSIONS)
+            .chain(&PICTURE_EXTENSIONS)
             .any(|related_extension| is_present(related_extension))
     };
     is_present(extension) || (is_photo && has_related_file())
@@ -367,7 +370,8 @@ fn on_each_in_parallel<T: Sync, R: Default + std::ops::AddAssign<R> + Send>(
 }
 
 fn has_related_file(directory: &Path, stem: &str) -> Result<bool, IngestError> {
-    for extension in RAW_EXTENSIONS.iter().chain(COMPANION_EXTENSIONS) {
+    let related = RAW_EXTENSIONS.iter().chain(COMPANION_EXTENSIONS);
+    for extension in related.chain(&PICTURE_EXTENSIONS) {
         for spelling in [extension.to_string(), extension.to_ascii_uppercase()] {
             if exists(&file_path(directory, stem, &spelling))? {
                 return Ok(true);

@@ -1418,7 +1418,7 @@ mod tests {
 
     #[test]
     fn two_photos_of_one_name_leave_each_other_their_sidecars() {
-        for [first, second] in [["a.JPG", "a.HIF"], ["a.NEF", "a.tif"]] {
+        for [first, second] in [["a.JPG", "a.HIF"], ["a.NEF", "a.tif"], ["a.tif", "a.psd"]] {
             let first_files = [first.to_owned(), "a.xmp".to_owned()];
             let second_files = [second.to_owned(), format!("{second}.xmp")];
             for (leaving, staying) in [(&first_files, &second_files), (&second_files, &first_files)]

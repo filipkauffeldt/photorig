@@ -37,17 +37,23 @@ const UPPERCASE_SIDECAR_EXTENSION: &str = "XMP";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum SidecarRank {
     CameraStill,
-    DecodedPicture,
+    Tiff,
+    Psd,
+    Psb,
+    Png,
     Heif,
     Video,
 }
 
 fn sidecar_rank(path: &Path) -> SidecarRank {
-    match () {
-        () if is_video_path(path) => SidecarRank::Video,
-        () if is_heif_path(path) => SidecarRank::Heif,
-        () if is_picture_path(path) => SidecarRank::DecodedPicture,
-        () => SidecarRank::CameraStill,
+    match extension_of(path).as_str() {
+        "tif" | "tiff" => SidecarRank::Tiff,
+        "psd" => SidecarRank::Psd,
+        "psb" => SidecarRank::Psb,
+        "png" => SidecarRank::Png,
+        _ if is_video_path(path) => SidecarRank::Video,
+        _ if is_heif_path(path) => SidecarRank::Heif,
+        _ => SidecarRank::CameraStill,
     }
 }
 
@@ -296,25 +302,33 @@ mod tests {
     }
 
     #[test]
-    fn a_tiff_png_or_photoshop_file_yields_name_xmp_to_a_raw_or_jpeg_of_its_name() {
-        let cases: &[(&[&str], &str)] = &[
-            (&[], "a.xmp"),
-            (&["a.heic", "a.MOV", "a.tif", "b.NEF"], "a.xmp"),
-            (&["a.NEF", "a.xmp"], "a.psb.xmp"),
-            (&["A.jpg"], "a.psb.xmp"),
+    fn a_tiff_png_or_photoshop_file_shares_name_xmp_with_no_other_photo_of_its_name() {
+        let cases: &[(&str, &[&str], &str)] = &[
+            ("a.tif", &[], "a.xmp"),
+            (
+                "a.tif",
+                &["a.psd", "a.png", "a.heic", "a.MOV", "b.NEF"],
+                "a.xmp",
+            ),
+            ("a.psb", &["a.NEF", "a.xmp"], "a.psb.xmp"),
+            ("a.psb", &["A.jpg"], "a.psb.xmp"),
+            ("a.psd", &["a.tif"], "a.psd.xmp"),
+            ("a.psd", &["a.psb", "a.png"], "a.xmp"),
+            ("a.psb", &["a.PSD"], "a.psb.xmp"),
+            ("a.png", &["a.psb"], "a.png.xmp"),
+            ("a.png", &["a.tiff"], "a.png.xmp"),
         ];
 
-        for (beside, expected) in cases {
+        for (name, beside, expected) in cases {
             let folder = tempfile::tempdir().unwrap();
-            for name in *beside {
-                std::fs::write(folder.path().join(name), "").unwrap();
+            for other in *beside {
+                std::fs::write(folder.path().join(other), "").unwrap();
             }
-            let picture = folder.path().join("a.psb");
 
             assert_eq!(
-                sidecar_path_for(&picture),
+                sidecar_path_for(&folder.path().join(name)),
                 folder.path().join(expected),
-                "{beside:?}"
+                "{name} beside {beside:?}"
             );
         }
     }

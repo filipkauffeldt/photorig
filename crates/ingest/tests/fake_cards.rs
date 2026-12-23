@@ -913,7 +913,7 @@ fn a_large_photoshop_file_lands_with_its_sidecar_and_voice_memo() {
     write_file(&card.join("DCIM/100ND5/EDIT.xmp"), b"<xmp/>");
     write_file(&card.join("DCIM/100ND5/EDIT.WAV"), b"memo");
     let folder = root.path().join("destination/2026-12-01");
-    write_file(&folder.join("EDIT.NEF"), b"another photo's raw");
+    write_file(&folder.join("EDIT.tif"), b"another photo");
 
     let run = ingest(plan_filing_by_date(root.path()), vec![open(&card)]);
 
