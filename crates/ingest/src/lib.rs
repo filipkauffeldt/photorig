@@ -1,3 +1,4 @@
+mod camera_folders;
 mod capture;
 mod card;
 mod card_job;

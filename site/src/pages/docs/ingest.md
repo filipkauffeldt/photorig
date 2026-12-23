@@ -8,6 +8,21 @@ Open the Ingest dialog with <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <
 
 When you select multiple cards, PhotoRig copies them in parallel with one worker per card. Photos appear in the library as soon as they finish copying, so you can begin tagging, rating, and captioning while ingest is still running.
 
+## What is taken from a card
+
+A card with a `DCIM` folder, or with clips in one of the folders below, is read from those folders. Any other folder you add is read whole.
+
+| Folder | What is taken |
+| --- | --- |
+| `DCIM` | Every file |
+| `PRIVATE/M4ROOT/CLIP`, `M4ROOT/CLIP` | Videos (Sony XAVC S) |
+| `PRIVATE/XDROOT/Clip`, `XDROOT/Clip` | Videos (Sony XAVC) |
+| `PRIVATE/AVCHD/BDMV/STREAM` | Videos (AVCHD) |
+| `XFVC/REEL_*`, `CRM/REEL_*` | Videos (Canon XF-HEVC S, XF-AVC S and RAW) |
+| `CONTENTS/CLIPS*` | Videos (Canon XF) |
+
+Everything else stays on the card, including Sony's proxy clips, thumbnails and the XML file beside each clip.
+
 ## Ingest options
 
 Default ingest settings are remembered between sessions and can also be edited in **Settings → Ingest**.

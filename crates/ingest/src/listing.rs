@@ -7,6 +7,7 @@ use std::time::SystemTime;
 use photorig_core::{HEIF_EXTENSIONS, PICTURE_EXTENSIONS, VIDEO_EXTENSIONS};
 
 use crate::IngestError;
+use crate::camera_folders::{Takes, folders_to_walk};
 
 pub(crate) const RAW_EXTENSIONS: &[&str] = &[
     "arw", "cr2", "cr3", "dng", "nef", "nrw", "orf", "pef", "raf", "rw2", "srw",
@@ -166,37 +167,34 @@ impl Vanished {
     }
 }
 
-pub(crate) fn folder_to_walk(card_root: &Path) -> PathBuf {
-    let camera_folder = card_root.join("DCIM");
-    if camera_folder.is_dir() {
-        camera_folder
-    } else {
-        card_root.to_owned()
-    }
-}
-
 pub(crate) fn list_files(
     card_root: &Path,
     vanished: Vanished,
 ) -> Result<Vec<SourceFile>, IngestError> {
-    let start = folder_to_walk(card_root);
+    let starts = folders_to_walk(card_root).map_err(|source| IngestError::ListCard {
+        path: card_root.to_owned(),
+        source,
+    })?;
     let mut files = Vec::new();
-    let mut unvisited_folders = vec![start.clone()];
-    while let Some(folder) = unvisited_folders.pop() {
+    let mut unvisited_folders: Vec<(PathBuf, Takes)> = starts
+        .into_iter()
+        .map(|start| (start.path, start.takes))
+        .collect();
+    while let Some((folder, takes)) = unvisited_folders.pop() {
         let listing_failure = |source: io::Error| IngestError::ListCard {
             path: folder.clone(),
             source,
         };
         let entries = match fs::read_dir(&folder) {
-            Err(failure) if folder != start && vanished.leaves_out(&failure) => continue,
+            Err(failure) if folder != card_root && vanished.leaves_out(&failure) => continue,
             entries => entries.map_err(listing_failure)?,
         };
         for entry in entries {
             let entry = entry.map_err(listing_failure)?;
             match inspect_entry(card_root, &entry) {
-                Ok(Entry::Folder) => unvisited_folders.push(entry.path()),
-                Ok(Entry::File(file)) => files.push(file),
-                Ok(Entry::LeftOut) => {}
+                Ok(Entry::Folder) => unvisited_folders.push((entry.path(), takes)),
+                Ok(Entry::File(file)) if takes_file(takes, &file) => files.push(file),
+                Ok(Entry::File(_) | Entry::LeftOut) => {}
                 Err(failure) if vanished.leaves_out(&failure) => {}
                 Err(failure) => return Err(listing_failure(failure)),
             }
@@ -204,6 +202,10 @@ pub(crate) fn list_files(
     }
     files.sort_by(|first, second| first.relative_path.cmp(&second.relative_path));
     Ok(files)
+}
+
+fn takes_file(takes: Takes, file: &SourceFile) -> bool {
+    takes == Takes::EveryFile || file.kind == FileKind::Video
 }
 
 enum Entry {
@@ -426,6 +428,91 @@ mod tests {
                 "DCIM/100ND5/DSC_0003.MOV",
                 "DCIM/100ND5/DSC_0004.WAV",
                 "DCIM/NC_FLLST.DAT",
+            ]
+        );
+    }
+
+    #[test]
+    fn clips_are_listed_from_the_folders_cameras_record_them_in() {
+        let cards: [(&[&str], &[&str]); 5] = [
+            (
+                &[
+                    "DCIM/100MSDCF/DSC00001.ARW",
+                    "PRIVATE/M4ROOT/CLIP/C0001.MP4",
+                    "PRIVATE/M4ROOT/CLIP/C0001M01.XML",
+                    "PRIVATE/M4ROOT/SUB/C0001S03.MP4",
+                    "PRIVATE/M4ROOT/THMBNL/C0001T01.JPG",
+                    "PRIVATE/M4ROOT/MEDIAPRO.XML",
+                    "PRIVATE/AVCHD/BDMV/STREAM/00000.MTS",
+                    "PRIVATE/AVCHD/BDMV/CLIPINF/00000.CPI",
+                ],
+                &[
+                    "DCIM/100MSDCF/DSC00001.ARW",
+                    "PRIVATE/AVCHD/BDMV/STREAM/00000.MTS",
+                    "PRIVATE/M4ROOT/CLIP/C0001.MP4",
+                ],
+            ),
+            (
+                &[
+                    "DCIM/100CANON/IMG_0001.CR3",
+                    "XFVC/REEL_0001/A001C001.MP4",
+                    "CRM/REEL_0001/A001C002.CRM",
+                    "CONTENTS/CLIPS001/AA0001/AA000101.MXF",
+                    "CONTENTS/CLIPS001/AA0001/AA000101.XML",
+                    "MISC/AUTPRINT.MRK",
+                ],
+                &[
+                    "CONTENTS/CLIPS001/AA0001/AA000101.MXF",
+                    "CRM/REEL_0001/A001C002.CRM",
+                    "DCIM/100CANON/IMG_0001.CR3",
+                    "XFVC/REEL_0001/A001C001.MP4",
+                ],
+            ),
+            (
+                &[
+                    "M4ROOT/CLIP/C0001.MP4",
+                    "M4ROOT/THMBNL/C0001T01.JPG",
+                    "XDROOT/Clip/A001C001.MXF",
+                    "XDROOT/Sub/A001C001S03.MXF",
+                    "PRIVATE/XDROOT/Clip/A002C001.MXF",
+                ],
+                &[
+                    "M4ROOT/CLIP/C0001.MP4",
+                    "PRIVATE/XDROOT/Clip/A002C001.MXF",
+                    "XDROOT/Clip/A001C001.MXF",
+                ],
+            ),
+            (
+                &["CONTENTS/notes.mov", "CRM/customers.pdf", "holiday.jpg"],
+                &["CONTENTS/notes.mov", "CRM/customers.pdf", "holiday.jpg"],
+            ),
+            (
+                &[
+                    "PRIVATE/M4ROOT/CLIP/C0001.MP4",
+                    "PRIVATE/M4ROOT/CLIP/C0001.JPG",
+                ],
+                &["PRIVATE/M4ROOT/CLIP/C0001.MP4"],
+            ),
+        ];
+
+        for (on_card, expected) in cards {
+            assert_eq!(listed(on_card), expected, "{on_card:?}");
+        }
+    }
+
+    #[test]
+    fn a_clip_is_no_part_of_the_photo_of_its_name_in_another_folder() {
+        let shots = listed(&[
+            "DCIM/100MSDCF/C0001.ARW",
+            "DCIM/100MSDCF/C0001.WAV",
+            "PRIVATE/M4ROOT/CLIP/C0001.MP4",
+        ]);
+
+        assert_eq!(
+            shots,
+            [
+                "DCIM/100MSDCF/C0001.ARW + DCIM/100MSDCF/C0001.WAV",
+                "PRIVATE/M4ROOT/CLIP/C0001.MP4",
             ]
         );
     }

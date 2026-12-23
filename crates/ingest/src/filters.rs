@@ -2,7 +2,8 @@ use std::fs;
 use std::path::Path;
 
 use crate::IngestError;
-use crate::listing::{FileKind, Shot, folder_to_walk, list_shots_in_filename_order};
+use crate::camera_folders::folders_to_walk;
+use crate::listing::{FileKind, Shot, list_shots_in_filename_order};
 use crate::rating::passes_rated_only;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -110,7 +111,11 @@ pub(crate) fn reject_unreadable_locks(
     if filters.lock == LockFilter::All {
         return Ok(());
     }
-    let probed = folder_to_walk(card_root);
+    let mut folders = folders_to_walk(card_root).map_err(|source| IngestError::ListCard {
+        path: card_root.to_owned(),
+        source,
+    })?;
+    let probed = folders.swap_remove(0).path;
     match folder_allows_writes(&probed) {
         None | Some(true) => Ok(()),
         Some(false) => Err(IngestError::LocksUnreadable(probed)),

@@ -1012,6 +1012,31 @@ fn nothing_in_dcim_is_left_behind() {
 }
 
 #[test]
+fn clips_outside_dcim_are_new_on_a_card_ingested_before_and_clash_free_across_cards() {
+    let temp = tempfile::tempdir().unwrap();
+    let clip = "PRIVATE/M4ROOT/CLIP/C0001.MP4";
+    let first = temp.path().join("first");
+    let second = temp.path().join("second");
+    write_file(&first.join("DCIM/100MSDCF/DSC00001.ARW"), b"raw");
+    ingest(plan_in(temp.path()), vec![open(&first)]);
+    write_file(&first.join(clip), b"first clip");
+    write_file(&second.join(clip), b"second clip, longer");
+
+    let run = ingest(plan_in(temp.path()), vec![open(&first), open(&second)]);
+
+    assert_eq!(run.totals(), (2, 1, 0));
+    let copied = files_below(&temp.path().join("destination"));
+    assert_eq!(
+        sorted_contents(&copied),
+        [
+            b"first clip".to_vec(),
+            b"raw".to_vec(),
+            b"second clip, longer".to_vec()
+        ]
+    );
+}
+
+#[test]
 fn a_video_reaches_every_destination_lands_as_a_record_and_counts_once() {
     let root = TempDir::new().unwrap();
     let card = make_card(root.path(), "A", "_DSC", 2, 1000);
