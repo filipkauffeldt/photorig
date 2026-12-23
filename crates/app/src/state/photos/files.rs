@@ -139,7 +139,7 @@ pub(in crate::state) fn renames_by_origin(moves: &[MovedFile]) -> HashMap<&Path,
         .collect()
 }
 
-fn follow_rename(renames: &HashMap<&Path, &Path>, path: &mut PathBuf) -> bool {
+pub(in crate::state) fn follow_rename(renames: &HashMap<&Path, &Path>, path: &mut PathBuf) -> bool {
     let Some(&renamed) = renames.get(path.as_path()) else {
         return false;
     };
@@ -147,7 +147,10 @@ fn follow_rename(renames: &HashMap<&Path, &Path>, path: &mut PathBuf) -> bool {
     true
 }
 
-fn follow_rename_of_optional(renames: &HashMap<&Path, &Path>, path: &mut Option<PathBuf>) -> bool {
+pub(in crate::state) fn follow_rename_of_optional(
+    renames: &HashMap<&Path, &Path>,
+    path: &mut Option<PathBuf>,
+) -> bool {
     path.as_mut()
         .is_some_and(|path| follow_rename(renames, path))
 }

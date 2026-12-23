@@ -1,3 +1,4 @@
+mod following;
 mod marks;
 mod preparing;
 mod saved_destinations;
@@ -35,6 +36,8 @@ pub(crate) enum UploadPhase {
     Skipped,
     Failed,
     Canceled,
+    // Its file is gone, or cannot be told from another photo's: it is never tried again.
+    Unsendable,
 }
 
 impl UploadPhase {
@@ -45,7 +48,7 @@ impl UploadPhase {
     pub(crate) fn is_finished(self) -> bool {
         matches!(
             self,
-            Self::Succeeded | Self::Skipped | Self::Failed | Self::Canceled
+            Self::Succeeded | Self::Skipped | Self::Failed | Self::Canceled | Self::Unsendable
         )
     }
 }
@@ -138,6 +141,8 @@ pub(crate) struct Uploads {
     recipes: HashMap<JobId, Recipe>,
     temporary_files: HashMap<JobId, PathBuf>,
     handed_to_the_queue: HashSet<JobId>,
+    held_in_the_queue: HashSet<JobId>,
+    without_a_file: HashMap<JobId, &'static str>,
     saved_destinations: SavedDestinations,
     pending_copies: HashMap<JobId, PendingCopy>,
     pub(crate) marks: UploadMarks,
@@ -161,6 +166,8 @@ impl Uploads {
             recipes: HashMap::new(),
             temporary_files: HashMap::new(),
             handed_to_the_queue: HashSet::new(),
+            held_in_the_queue: HashSet::new(),
+            without_a_file: HashMap::new(),
             saved_destinations: SavedDestinations::default(),
             pending_copies: HashMap::new(),
             marks: UploadMarks::default(),
@@ -305,10 +312,14 @@ impl Uploads {
     }
 
     pub(crate) fn take_notices(&mut self) -> Vec<WorkNotice> {
-        match self.incoming.lock() {
+        let pending = match self.incoming.lock() {
             Ok(mut pending) => std::mem::take(&mut *pending),
             Err(_) => Vec::new(),
-        }
+        };
+        let (canceled, current): (Vec<_>, Vec<_>) =
+            (pending.into_iter()).partition(WorkNotice::is_from_canceled_work);
+        canceled.into_iter().for_each(WorkNotice::discard);
+        current
     }
 
     pub(crate) fn remember_failed_upload(&mut self, file_name: String, reason: String) {
@@ -386,7 +397,7 @@ impl Uploads {
     }
 
     pub(crate) fn save_the_copy_of_a_sent_file(&mut self, job: JobId) {
-        if self.handed_to_the_queue.contains(&job) {
+        if self.handed_to_the_queue.contains(&job) || self.held_in_the_queue.contains(&job) {
             return;
         }
         let Some(copy) = self.pending_copies.remove(&job) else {
@@ -423,6 +434,9 @@ impl Uploads {
         let Some(view) = self.jobs.iter_mut().find(|view| view.job == job) else {
             return false;
         };
+        if view.phase == UploadPhase::Unsendable {
+            return false;
+        }
         let phase_before = view.phase;
         match event {
             UploadEvent::Queued { .. } => view.phase = UploadPhase::Queued,
@@ -456,6 +470,7 @@ impl Uploads {
         if history_grew || saved_phase_of(phase) != saved_phase_of(phase_before) {
             self.saved_queue.note_a_change();
         }
+        self.end_an_upload_without_its_file(job);
         true
     }
 }

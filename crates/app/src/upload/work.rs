@@ -79,6 +79,7 @@ pub(crate) enum WorkNotice {
         placeholder: JobId,
         photo: Box<PhotoToPlan>,
         reason: String,
+        cancel: CancelFlag,
     },
     PrepareFailed {
         photo: PathBuf,
@@ -86,6 +87,7 @@ pub(crate) enum WorkNotice {
         reason: String,
         target: UploadTarget,
         job: JobId,
+        cancel: CancelFlag,
     },
     ConnectionTested {
         preset: String,
@@ -109,6 +111,24 @@ pub(crate) enum WorkNotice {
     QueueNotSaved(QueueFileError),
 }
 
+impl WorkNotice {
+    pub(crate) fn is_from_canceled_work(&self) -> bool {
+        let cancel = match self {
+            Self::Planned(planned) => &planned.cancel,
+            Self::Prepared(prepared) => &prepared.cancel,
+            Self::PlanFailed { cancel, .. } | Self::PrepareFailed { cancel, .. } => cancel,
+            _ => return false,
+        };
+        cancel.is_cancelled()
+    }
+
+    pub(crate) fn discard(self) {
+        if let Self::Prepared(prepared) = self {
+            prepared.discard_temporary_file();
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct UploadTarget {
     pub(crate) destination: ResolvedDestination,
@@ -126,6 +146,7 @@ pub(crate) struct PreparedUpload {
     pub(crate) is_temporary: bool,
     pub(crate) copy_folder: Option<PathBuf>,
     pub(crate) job: JobId,
+    pub(crate) cancel: CancelFlag,
 }
 
 impl PreparedUpload {
@@ -157,6 +178,13 @@ pub(crate) struct PhotoToPlan {
     pub(crate) include_sidecar: bool,
     pub(crate) codes: Arc<CodeReplacementSet>,
     pub(crate) target: UploadTarget,
+    pub(crate) sent_as: Option<Box<ImageRecord>>,
+}
+
+impl PhotoToPlan {
+    pub(crate) fn sent_as(&self) -> &ImageRecord {
+        self.sent_as.as_deref().unwrap_or(&self.record)
+    }
 }
 
 pub(crate) struct PlannedPhoto {
@@ -165,6 +193,7 @@ pub(crate) struct PlannedPhoto {
     pub(crate) files: Vec<PlannedFile>,
     pub(crate) target: UploadTarget,
     pub(crate) copy_folder: Option<PathBuf>,
+    pub(crate) cancel: CancelFlag,
 }
 
 #[derive(Clone)]
@@ -201,8 +230,8 @@ impl PrepareWork {
             return None;
         }
         Some(match self {
-            Self::PlanPhoto(plan) => plan_failed(plan.placeholder, plan.photo, reason),
-            Self::PrepareFile(file) => preparation_failed(file.request, reason),
+            Self::PlanPhoto(plan) => plan_failed(plan.placeholder, plan.photo, reason, plan.cancel),
+            Self::PrepareFile(file) => preparation_failed(file.request, reason, file.cancel),
         })
     }
 }
@@ -349,7 +378,7 @@ fn plan_photo(plan: PlanPhoto) -> WorkNotice {
         photo,
         placeholder,
         check,
-        ..
+        cancel,
     } = plan;
     let read =
         check
@@ -360,10 +389,11 @@ fn plan_photo(plan: PlanPhoto) -> WorkNotice {
             });
     let fields = match read {
         Ok(fields) => fields,
-        Err(reason) => return plan_failed(placeholder, photo, reason),
+        Err(reason) => return plan_failed(placeholder, photo, reason, cancel),
     };
     let request = SendRequest {
         record: &photo.record,
+        sent_as: photo.sent_as(),
         fields: &fields,
         orientation: photo.orientation,
         crop: photo.crop,
@@ -373,21 +403,28 @@ fn plan_photo(plan: PlanPhoto) -> WorkNotice {
         codes: &photo.codes,
     };
     let files = plan_files(&request);
-    let copy_folder = copy_folder_for(&photo.options, &photo.record.path);
+    let copy_folder = copy_folder_for(&photo.options, &photo.sent_as().path);
     WorkNotice::Planned(Box::new(PlannedPhoto {
         placeholder,
         photo: photo.record.path,
         files,
         target: photo.target,
         copy_folder,
+        cancel,
     }))
 }
 
-fn plan_failed(placeholder: JobId, photo: PhotoToPlan, reason: String) -> WorkNotice {
+fn plan_failed(
+    placeholder: JobId,
+    photo: PhotoToPlan,
+    reason: String,
+    cancel: CancelFlag,
+) -> WorkNotice {
     WorkNotice::PlanFailed {
         placeholder,
         photo: Box::new(photo),
         reason,
+        cancel,
     }
 }
 
@@ -413,18 +450,20 @@ fn prepare_one_file(file: PrepareFile) -> Option<WorkNotice> {
             is_temporary: prepared.is_temporary,
             copy_folder: request.copy_folder,
             job: request.job,
+            cancel,
         }))),
-        Err(failure) => Some(preparation_failed(request, failure)),
+        Err(failure) => Some(preparation_failed(request, failure, cancel)),
     }
 }
 
-fn preparation_failed(request: PrepareUpload, reason: String) -> WorkNotice {
+fn preparation_failed(request: PrepareUpload, reason: String, cancel: CancelFlag) -> WorkNotice {
     WorkNotice::PrepareFailed {
         photo: request.photo,
         file_name: request.planned.remote_file_name,
         reason,
         target: request.target,
         job: request.job,
+        cancel,
     }
 }
 
@@ -784,6 +823,7 @@ mod tests {
                 include_sidecar: false,
                 codes: Arc::new(CodeReplacementSet::empty(None)),
                 target: a_target(),
+                sent_as: None,
             },
             placeholder: JobId(1),
             cancel: cancel.clone(),

@@ -438,6 +438,7 @@ fn a_photo_that_cannot_be_prepared_says_upload_failed_with_the_reason_behind_the
                     log_folder: None,
                 },
                 job,
+                cancel: Default::default(),
             });
     });
     app.wait_until("the notice", |state| state.notices.toast().is_some());

@@ -1,6 +1,7 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -9,11 +10,14 @@ pub(crate) struct ServerBehavior {
     pub(crate) refuse_login: bool,
     pub(crate) expected_password: Option<String>,
     pub(crate) read_delay: Duration,
+    // A connection is accepted at once and greeted only once this can be locked.
+    pub(crate) greeting_gate: Option<Arc<Mutex<()>>>,
 }
 
 pub(crate) struct ScriptedFtpServer {
     pub(crate) address: SocketAddr,
     pub(crate) passwords_offered: Arc<Mutex<Vec<String>>>,
+    pub(crate) connections: Arc<AtomicUsize>,
 }
 
 impl ScriptedFtpServer {
@@ -27,12 +31,15 @@ impl ScriptedFtpServer {
         let server = Self {
             address,
             passwords_offered: Arc::default(),
+            connections: Arc::default(),
         };
         let passwords_offered = server.passwords_offered.clone();
+        let connections = server.connections.clone();
         let root = root.to_path_buf();
         std::thread::spawn(move || {
             for control in listener.incoming() {
                 let Ok(control) = control else { break };
+                connections.fetch_add(1, Ordering::SeqCst);
                 let connection = Connection {
                     root: root.clone(),
                     behavior: behavior.clone(),
@@ -53,6 +60,9 @@ struct Connection {
 
 impl Connection {
     fn serve(&self, mut control: TcpStream) {
+        if let Some(gate) = &self.behavior.greeting_gate {
+            drop(gate.lock());
+        }
         let _ = control.write_all(b"220 scripted FTP server\r\n");
         let reader = BufReader::new(control.try_clone().unwrap());
         let mut data_listener: Option<TcpListener> = None;

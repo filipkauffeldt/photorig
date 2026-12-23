@@ -84,6 +84,7 @@ impl State {
                 placeholder,
                 photo,
                 reason,
+                ..
             } => {
                 if !self
                     .uploads
@@ -103,6 +104,7 @@ impl State {
                 reason,
                 target,
                 job,
+                ..
             } => {
                 if !self.uploads.preparations.is_waiting_to_be_prepared(job) {
                     return;
@@ -139,7 +141,9 @@ impl State {
     }
 
     fn apply_queue_event(&mut self, event: &UploadEvent) {
-        self.uploads.apply(event);
+        if !self.uploads.apply(event) {
+            return;
+        }
         self.log_the_result_of(event);
         let (job, outcome) = match event {
             UploadEvent::Succeeded { job, .. } => {
@@ -159,7 +163,7 @@ impl State {
             } => {
                 if trust_problem.is_some() {
                     self.review_the_destination_of(*job);
-                } else {
+                } else if !self.uploads.has_lost_its_file(*job) {
                     self.report_upload_failure(file_name, reason);
                 }
                 (*job, Some(KeptMark::Failed))
@@ -338,6 +342,7 @@ impl State {
             include_sidecar: send.include_sidecar,
             codes: send.codes.clone(),
             target: send.target.clone(),
+            sent_as: None,
         };
         match self.uploads.plan_photo(to_plan, send.check.clone()) {
             Ok(()) => self.uploads.marks.mark_sending(photo),
@@ -377,6 +382,7 @@ impl State {
             files,
             target,
             copy_folder,
+            ..
         } = planned;
         let uploads = files
             .into_iter()
@@ -756,7 +762,7 @@ impl Uploads {
     }
 
     fn clear_sending_mark_of(&mut self, job: JobId) {
-        if let Some(photo) = self.photo_of(job) {
+        if let Some(photo) = self.photo_of(job).filter(|_| !self.has_lost_its_file(job)) {
             self.marks.clear_sending_mark(&photo);
         }
     }

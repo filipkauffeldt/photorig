@@ -15,6 +15,8 @@ use crate::metadata::expansion_context;
 
 pub(crate) struct SendRequest<'a> {
     pub(crate) record: &'a ImageRecord,
+    // The names the photo had when Send was pressed: it may have been renamed since.
+    pub(crate) sent_as: &'a ImageRecord,
     pub(crate) fields: &'a MetadataFields,
     pub(crate) orientation: Orientation,
     pub(crate) crop: Option<Crop>,
@@ -203,7 +205,7 @@ fn template_use(request: &SendRequest) -> Option<TemplateUse> {
         path,
         expansion: ExpansionContext {
             sequence: Some(u64::from(request.sequence)),
-            ..expansion_context(request.record, request.fields)
+            ..expansion_context(request.sent_as, request.fields)
         },
         codes: request.codes.clone(),
     })
@@ -216,7 +218,7 @@ fn remote_name(request: &SendRequest, source: &Path, output_extension: &str) -> 
             &sequenced_context(request),
             request.codes,
         )),
-        None => stem_of(source),
+        None => stem_of(name_at_send(request, source)),
     };
     name_with_extension(&base, &extension_of(source), output_extension)
 }
@@ -228,8 +230,23 @@ fn without_path_separators(name: &str) -> String {
 fn sequenced_context(request: &SendRequest) -> ExpansionContext {
     ExpansionContext {
         sequence: Some(u64::from(request.sequence)),
-        ..expansion_context(request.record, request.fields)
+        ..expansion_context(request.sent_as, request.fields)
     }
+}
+
+fn name_at_send<'a>(request: &SendRequest<'a>, source: &'a Path) -> &'a Path {
+    let (now, sent_as) = (request.record, request.sent_as);
+    let companions = [
+        (now.companion.as_deref(), sent_as.companion.as_deref()),
+        (now.voice_memo.as_deref(), sent_as.voice_memo.as_deref()),
+    ];
+    if source == now.path {
+        return &sent_as.path;
+    }
+    (companions.into_iter())
+        .find(|(file, _)| *file == Some(source))
+        .and_then(|(_, at_send)| at_send)
+        .unwrap_or(source)
 }
 
 fn stem_of(path: &Path) -> String {
@@ -292,6 +309,7 @@ mod tests {
         let codes = Arc::new(CodeReplacementSet::empty(None));
         let request = SendRequest {
             record: &scenario.record,
+            sent_as: &scenario.record,
             fields: &fields,
             orientation: Orientation::Normal,
             crop: None,
@@ -343,6 +361,7 @@ mod tests {
         let codes = Arc::new(CodeReplacementSet::empty(None));
         let request = SendRequest {
             record: &scenario.record,
+            sent_as: &scenario.record,
             fields: &fields,
             orientation: Orientation::Normal,
             crop: None,
@@ -409,6 +428,7 @@ mod tests {
         let codes = Arc::new(CodeReplacementSet::empty(None));
         let request = SendRequest {
             record: &scenario.record,
+            sent_as: &scenario.record,
             fields: &fields,
             orientation: Orientation::Normal,
             crop: None,

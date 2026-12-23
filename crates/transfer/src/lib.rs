@@ -17,6 +17,7 @@ mod secret;
 mod server_wait;
 mod sftp;
 mod sign_in;
+mod source_hold;
 mod transport;
 
 pub use destination::{Credential, KeyPassphrase, ResolvedDestination};
@@ -30,4 +31,5 @@ pub use preset::{
 };
 pub use queue::{QueueOptions, UploadQueue};
 pub use secret::Secret;
+pub use source_hold::SourceNow;
 pub use transport::{test_connection, test_connection_with_known_hosts};

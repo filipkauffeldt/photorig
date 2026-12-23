@@ -7,6 +7,7 @@ use super::capture_time_shift::SHIFT_RUNNING_NOTICE;
 use super::photos::renames_by_origin;
 use super::{BatchJobId, State};
 use crate::file_ops::MovedFile;
+use crate::metadata::SaveCheck;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum HoldingWork {
@@ -72,6 +73,12 @@ impl State {
         );
         self.postpone_reading_the_folder_again();
         self.metadata.hold_saves(files.clone());
+        if matches!(work, HoldingWork::FileOperation | HoldingWork::Delete) {
+            self.uploads.hold(&files);
+        }
+        if matches!(work, HoldingWork::FileOperation) {
+            self.uploads.save_that_held_photos_are_moving();
+        }
         self.holds.held = Some(PhotoHold { work, job, files });
     }
 
@@ -88,9 +95,20 @@ impl State {
     pub(super) fn release_photos(&mut self, moves: &[MovedFile], deleted: Vec<PathBuf>) {
         let held_files = (self.holds.held.take()).map_or_else(Vec::new, |hold| hold.files);
         let renamed = moves.iter().map(|one| (one.from.clone(), one.to.clone()));
-        self.metadata.release_saves(renamed.collect(), deleted);
+        self.metadata
+            .release_saves(renamed.collect(), deleted.clone());
         self.uploads.marks.carry_marks_along(moves);
+        self.release_the_uploads(moves, &deleted);
         self.adopt_moved_paths(&held_files, moves);
+    }
+
+    fn release_the_uploads(&mut self, moves: &[MovedFile], deleted: &[PathBuf]) {
+        let check = match self.uploads.preparations.has_parked_work() {
+            true => self.metadata.retry_unsaved_then_check(),
+            false => SaveCheck::not_needed(),
+        };
+        self.uploads.release(moves, deleted, check);
+        self.uploads.save_the_queue_if_changed();
     }
 
     fn adopt_moved_paths(&mut self, held_files: &[PathBuf], moves: &[MovedFile]) {
@@ -119,14 +137,17 @@ impl State {
         }
     }
 
-    // Quitting now would lose the edits that wait for the operation, so it is cancelled and the
-    // window closes once they are written. Asking a second time does not wait.
-    pub(super) fn close_once_held_edits_are_written(&mut self) -> bool {
+    // Quitting now would lose the edits that wait for the operation, and leave the saved uploads at
+    // their old paths, so it is cancelled and the window closes once both are written. Asking a
+    // second time does not wait.
+    pub(super) fn close_once_held_work_is_written(&mut self) -> bool {
         let Some(job) = self.holds.held.as_ref().map(|hold| hold.job) else {
             return false;
         };
         self.metadata.wait_for_saves();
-        if self.holds.window_is_waiting_to_close || !self.metadata.unsaved().holds_changes() {
+        let nothing_would_be_lost =
+            !self.metadata.unsaved().holds_changes() && !self.uploads.holds_saved_uploads();
+        if self.holds.window_is_waiting_to_close || nothing_would_be_lost {
             return false;
         }
         self.batch_jobs.cancel(job);

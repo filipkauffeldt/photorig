@@ -140,6 +140,8 @@ pub enum TransferError {
     Canceled,
     #[error("the work stopped unexpectedly")]
     StoppedUnexpectedly,
+    #[error("the file to send was deleted")]
+    SourceDeleted,
 }
 
 impl TransferError {
