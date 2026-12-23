@@ -141,12 +141,15 @@ fn the_sidebar_opens_ingest_and_settings_with_no_folder_open() {
     let mut app = launch(Options::default());
 
     app.click("nav-ingest");
-    assert!(matches!(app.state().overlay, crate::state::Overlay::Ingest));
+    assert!(matches!(
+        app.state().overlay.top,
+        crate::state::Overlay::Ingest
+    ));
     app.press(Key::Escape);
     app.click("nav-settings");
 
     assert!(matches!(
-        app.state().overlay,
+        app.state().overlay.top,
         crate::state::Overlay::Settings(_)
     ));
 }

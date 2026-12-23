@@ -70,7 +70,7 @@ fn initial_state(options: &Options, items: &Arc<[Item]>) -> State {
     let loader = Arc::new(Loader::new(items.clone(), is_headless_run));
     let mut state = State::new(items, loader, load_keys(&config), WINDOW.0);
     if let Some(file) = &config.sidebar_layout {
-        state.use_sidebar_layout_file(file.clone());
+        state.sidebar_layout.use_file(file.clone());
     }
     state.ingest.use_ledger(config.ingest_ledger.clone());
     state
@@ -227,7 +227,7 @@ fn state_is_built_by_init() -> State {
 
 fn render(state: &State, context: &mut Cx<State>) -> El {
     context.help_look(theme::help_look());
-    if matches!(state.overlay, Overlay::Settings(_)) {
+    if matches!(state.overlay.top, Overlay::Settings(_)) {
         context.press_on_return();
     }
     view::window(state, context.env().scale)

@@ -29,7 +29,7 @@ pub(super) fn sheet_footer(state: &State) -> El {
             &state.browsing,
             state.folder.members.len(),
         ))
-        .children(footer_notice(&state.files_not_shown))
+        .children(footer_notice(&state.folder.files_not_shown))
         .children(
             [
                 auto_advance_toggle(general.auto_advance),

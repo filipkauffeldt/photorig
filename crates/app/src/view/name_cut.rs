@@ -1,10 +1,9 @@
 use rune::El;
 
-use crate::settings::{NameKind, NameTruncation};
-use crate::state::State;
+use crate::settings::{NameKind, NameTruncation, Settings};
 
-pub(super) fn cut_name(name: El, names: NameKind, state: &State) -> El {
-    cut_to(name, state.settings.general.truncation_of(names))
+pub(super) fn cut_name(name: El, names: NameKind, settings: &Settings) -> El {
+    cut_to(name, settings.general.truncation_of(names))
 }
 
 pub(super) fn cut_to(name: El, truncation: NameTruncation) -> El {

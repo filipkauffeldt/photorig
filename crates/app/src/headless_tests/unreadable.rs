@@ -173,7 +173,7 @@ fn refreshing_retries_an_unreadable_photo_when_the_file_is_unchanged() {
 
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
     app.press(Key::Function(5));
-    app.wait_until("the refresh", |state| !state.is_refreshing_folder());
+    app.wait_until("the refresh", |state| !state.refresh.is_running());
 
     assert!(!app.state().loader.is_unreadable(0));
     app.wait_until("the retried thumbnail", |state| {

@@ -16,7 +16,7 @@ use crate::settings::{NameTruncation, Sorting};
 use crate::state::{
     Browsing, Crumb, Filter, Folder, FolderList, Photos, Refresh, State, ViewMode,
     folders_above_the_open_folder, header_folds_its_filters, header_shortens_its_sort,
-    is_refreshing_folder, library_is_empty, refresh_turn_is_playing, refresh_turns,
+    library_is_empty,
 };
 use crate::theme::{self, colors, kit, size, space, type_};
 
@@ -51,8 +51,8 @@ pub(super) fn sheet_header(state: &State) -> El {
     let panels = &state.settings.panels;
     let header_width = state.window.header_width();
     let filters = match header_folds_its_filters(header_width, panels.sidebar) {
-        true => filter_button(state.browsing.filter(), &state.overlay),
-        false => mark_filters(&state.photos, state.browsing.filter(), &state.overlay),
+        true => filter_button(state.browsing.filter(), &state.overlay.top),
+        false => mark_filters(&state.photos, state.browsing.filter(), &state.overlay.top),
     };
     let sort = match header_shortens_its_sort(header_width, panels.sidebar) {
         true => sort_icon_button(general.sorting()),
@@ -194,13 +194,13 @@ const REFRESH_TURN: &[Beat] = &[
 ];
 
 fn refresh_button(refresh: &Refresh) -> El {
-    let ink = match is_refreshing_folder(refresh) {
+    let ink = match refresh.is_running() {
         true => colors().text,
         false => colors().muted,
     };
-    let turns = refresh_turns(refresh);
+    let turns = refresh.turns();
     let refresh_icon = icon(&icons::REFRESH, size::ICON).color(ink);
-    let turning_icon = match refresh_turn_is_playing(refresh) {
+    let turning_icon = match refresh.turn_is_playing() {
         false => refresh_icon,
         true => el()
             .key(format!("refresh-turn{turns}"))

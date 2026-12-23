@@ -49,14 +49,14 @@ fn settings_open_with_no_ring_and_down_switches_tabs_with_the_ring_on() {
 
     app.press(Key::Down);
     assert_eq!(
-        app.state().settings_window().unwrap().tab,
+        app.state().overlay.settings_window().unwrap().tab,
         SettingsTab::Display
     );
     assert!(ring_is_on(&app, "tab-display"));
     app.press(Key::Up);
 
     assert_eq!(
-        app.state().settings_window().unwrap().tab,
+        app.state().overlay.settings_window().unwrap().tab,
         SettingsTab::General
     );
     assert!(ring_is_on(&app, "tab-general"));
@@ -139,7 +139,7 @@ fn left_from_the_first_stop_of_a_row_goes_back_to_the_current_tab() {
 
     assert!(ring_is_on(&app, "tab-metadata"));
     assert_eq!(
-        app.state().settings_window().unwrap().tab,
+        app.state().overlay.settings_window().unwrap().tab,
         SettingsTab::Metadata
     );
 }
@@ -211,10 +211,22 @@ fn enter_opens_a_dropdown_that_keeps_its_own_keys() {
     assert!(ring_is_on(&app, "multiple-folders-trigger"));
 
     app.press(Key::Enter);
-    assert!(app.state().settings_window().unwrap().multiple_folders_open);
+    assert!(
+        app.state()
+            .overlay
+            .settings_window()
+            .unwrap()
+            .multiple_folders_open
+    );
     app.press(Key::Escape);
-    assert!(!app.state().settings_window().unwrap().multiple_folders_open);
-    assert!(matches!(app.state().overlay, Overlay::Settings(_)));
+    assert!(
+        !app.state()
+            .overlay
+            .settings_window()
+            .unwrap()
+            .multiple_folders_open
+    );
+    assert!(matches!(app.state().overlay.top, Overlay::Settings(_)));
     space(&mut app);
     let other = MultipleFolders::ALL
         .into_iter()
@@ -232,7 +244,7 @@ fn enter_opens_a_dropdown_that_keeps_its_own_keys() {
     app.press(Key::Enter);
 
     assert_ne!(mode(&app), before);
-    assert!(matches!(app.state().overlay, Overlay::Settings(_)));
+    assert!(matches!(app.state().overlay.top, Overlay::Settings(_)));
 }
 
 #[test]
@@ -246,7 +258,12 @@ fn enter_starts_typing_in_a_field_and_enter_or_escape_hands_the_keys_back() {
     app.press(Key::Left);
     app.type_text("x");
     assert_eq!(
-        app.state().settings_window().unwrap().editor_command.text,
+        app.state()
+            .overlay
+            .settings_window()
+            .unwrap()
+            .editor_command
+            .text,
         "gimxp"
     );
     app.press(Key::Enter);
@@ -257,10 +274,15 @@ fn enter_starts_typing_in_a_field_and_enter_or_escape_hands_the_keys_back() {
 
     assert!(ring_is_on(&app, "editor-command"));
     assert_eq!(
-        app.state().settings_window().unwrap().editor_command.text,
+        app.state()
+            .overlay
+            .settings_window()
+            .unwrap()
+            .editor_command
+            .text,
         "gimxyp"
     );
-    assert!(matches!(app.state().overlay, Overlay::Settings(_)));
+    assert!(matches!(app.state().overlay.top, Overlay::Settings(_)));
     app.press(Key::Down);
     assert!(ring_is_on(&app, "editor-arguments"));
 }
@@ -272,7 +294,7 @@ fn escape_closes_settings_when_no_field_is_being_typed_in() {
 
     app.press(Key::Escape);
 
-    assert!(matches!(app.state().overlay, Overlay::None));
+    assert!(matches!(app.state().overlay.top, Overlay::None));
 }
 
 #[test]

@@ -11,8 +11,8 @@ use super::no_picture;
 use super::photo_name::photo_accessible_name;
 use super::picture::{ASSUMED_ASPECT, shown_aspect, turned_picture};
 use crate::loader::Loader;
-use crate::settings::PanelEdge;
-use crate::state::{Browsing, FILMSTRIP, PictureSources, State, Uploads, filmstrip_frame_key};
+use crate::settings::{PanelEdge, Settings};
+use crate::state::{Browsing, FILMSTRIP, PictureSources, State, UploadMarks, filmstrip_frame_key};
 use crate::strip_geometry::{
     FittedMarks, MarksWanted, StarsShown, StripMetrics, marks_that_fit, stars_text,
 };
@@ -25,7 +25,7 @@ const FRAMES_KEPT_BESIDE_THE_REVEALED_ONE: f32 = 2.0;
 struct StripParts<'a> {
     metrics: StripMetrics,
     pictures: PictureSources<'a>,
-    uploads: &'a Uploads,
+    upload_marks: &'a UploadMarks,
     loader: &'a Loader,
     browsing: &'a Browsing,
     show_crop: bool,
@@ -34,9 +34,9 @@ struct StripParts<'a> {
 impl<'a> StripParts<'a> {
     fn of(state: &'a State) -> Self {
         Self {
-            metrics: state.filmstrip_metrics(),
+            metrics: state.settings.filmstrip_metrics(),
             pictures: state.picture_sources(),
-            uploads: &state.uploads,
+            upload_marks: &state.uploads.marks,
             loader: &state.loader,
             browsing: &state.browsing,
             show_crop: state.settings.general.show_crop,
@@ -44,9 +44,9 @@ impl<'a> StripParts<'a> {
     }
 }
 
-pub(super) fn filmstrip(state: &State) -> El {
-    let length = state.panel_length(PanelEdge::Filmstrip);
-    let metrics = state.filmstrip_metrics();
+pub(super) fn filmstrip(browsing: &Browsing, settings: &Settings) -> El {
+    let length = settings.panels.length_of(PanelEdge::Filmstrip);
+    let metrics = settings.filmstrip_metrics();
     let scroller = row()
         .key(FILMSTRIP)
         .w_full()
@@ -58,7 +58,7 @@ pub(super) fn filmstrip(state: &State) -> El {
         .on_layout_tx(|state: &mut State, _rect, transaction: &mut Tx| {
             state.reveal_cursor_in_filmstrip(transaction)
         })
-        .child(virtual_columns_of_frames(state));
+        .child(virtual_columns_of_frames(browsing, settings));
     theme::filmstrip_scroll_bar_style()
         .fill_viewport(scroller)
         .child(filmstrip_scroll_hover_zone(room_under_the_marks(
@@ -78,10 +78,10 @@ fn room_under_the_marks(length: f32, metrics: &StripMetrics) -> f32 {
     ((length - frame_and_marks) / 2.0).floor().max(0.0)
 }
 
-fn virtual_columns_of_frames(state: &State) -> El {
-    let metrics = state.filmstrip_metrics();
-    let order = state.browsing.order();
-    let cursor_key = filmstrip_frame_key(state.browsing.cursor());
+fn virtual_columns_of_frames(browsing: &Browsing, settings: &Settings) -> El {
+    let metrics = settings.filmstrip_metrics();
+    let order = browsing.order();
+    let cursor_key = filmstrip_frame_key(browsing.cursor());
     row()
         .key("frames")
         .w_full()
@@ -133,7 +133,7 @@ fn marks_under_frame(parts: &StripParts, index: usize, record: &ImageRecord) -> 
     let wanted = MarksWanted {
         rating: record.rating,
         label: record.label.is_some(),
-        upload: parts.uploads.mark_of(&record.path).is_some(),
+        upload: parts.upload_marks.mark_of(&record.path).is_some(),
         memo: record.voice_memo.is_some(),
     };
     marks_that_fit(
@@ -162,7 +162,7 @@ fn filmstrip_frame(parts: &StripParts, index: usize, record: &ImageRecord) -> El
         .child(row().w_full().justify_center().child(picture))
         .child(filmstrip_marks(
             metrics,
-            parts.uploads,
+            parts.upload_marks,
             index,
             record,
             fitted,
@@ -178,7 +178,7 @@ fn filmstrip_frame(parts: &StripParts, index: usize, record: &ImageRecord) -> El
         })
         .label(photo_accessible_name(
             record,
-            parts.uploads,
+            parts.upload_marks,
             (parts.pictures.has_no_thumbnail_of(index))
                 .then(|| no_picture::spoken_state(parts.pictures, index)),
         ))
@@ -221,7 +221,7 @@ fn filmstrip_picture(parts: &StripParts, index: usize, width: f32) -> El {
 
 fn filmstrip_marks(
     metrics: &StripMetrics,
-    uploads: &Uploads,
+    upload_marks: &UploadMarks,
     index: usize,
     record: &ImageRecord,
     fitted: FittedMarks,
@@ -231,7 +231,7 @@ fn filmstrip_marks(
         mark_spacing,
         ..
     } = fitted;
-    let upload = upload_mark_of(uploads, &record.path, metrics.upload, "strip-", index)
+    let upload = upload_mark_of(upload_marks, &record.path, metrics.upload, "strip-", index)
         .filter(|_| shown.upload);
     let stars =
         stars_mark(shown.stars, metrics).map(|stars| stars.key(format!("strip-stars{index}")));

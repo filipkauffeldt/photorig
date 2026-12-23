@@ -1,27 +1,30 @@
 use rune::Tx;
 
 use super::State;
+use super::window::WindowLayout;
 
 impl State {
-    pub(crate) fn toggle_full_screen(&mut self, transaction: &mut Tx) {
-        self.ask_for_full_screen(!self.window.full_screen(), transaction);
-    }
-
     pub(crate) fn leave_full_screen(&mut self, transaction: &mut Tx) -> bool {
         let leaves = self.window.full_screen() && !self.has_a_menu_open();
         if leaves {
-            self.ask_for_full_screen(false, transaction);
+            self.window.ask_for_full_screen(false, transaction);
         }
         leaves
     }
 
-    fn ask_for_full_screen(&mut self, full_screen: bool, transaction: &mut Tx) {
-        self.window.set_full_screen(full_screen);
-        transaction.set_full_screen(full_screen);
-    }
-
     fn has_a_menu_open(&self) -> bool {
         self.menus.has_an_open_menu() || self.metadata_tools.template_menu().is_some()
+    }
+}
+
+impl WindowLayout {
+    pub(crate) fn toggle_full_screen(&mut self, transaction: &mut Tx) {
+        self.ask_for_full_screen(!self.full_screen(), transaction);
+    }
+
+    fn ask_for_full_screen(&mut self, full_screen: bool, transaction: &mut Tx) {
+        self.set_full_screen(full_screen);
+        transaction.set_full_screen(full_screen);
     }
 }
 
@@ -42,7 +45,7 @@ mod tests {
     #[test]
     fn follows_the_window_when_it_leaves_full_screen_on_its_own() {
         let mut state = five_column_state(3);
-        state.toggle_full_screen(&mut Tx::default());
+        state.window.toggle_full_screen(&mut Tx::default());
 
         state.window.note_window_placement(placement(false));
 
@@ -54,7 +57,7 @@ mod tests {
     #[test]
     fn stays_in_full_screen_while_a_menu_takes_escape() {
         let mut state = five_column_state(3);
-        state.toggle_full_screen(&mut Tx::default());
+        state.window.toggle_full_screen(&mut Tx::default());
         state.menus.stage_sort_menu_open(true);
 
         assert!(!state.leave_full_screen(&mut Tx::default()));

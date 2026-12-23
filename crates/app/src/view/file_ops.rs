@@ -4,12 +4,12 @@ use rune_theme_opencode::icons;
 
 use super::name_cut::cut_name;
 use crate::settings::NameKind;
-use crate::state::{RenameWindow, ShiftWindow, State};
+use crate::state::{Browsing, Photos, RenameWindow, ShiftWindow, State};
 use crate::theme::{colors, field_kit, kit, size, space, type_};
 use crate::view_text::counted;
 
-pub(super) fn delete_dialog(state: &State) -> El {
-    let subject = counted(state.delete_count(), state.photos.counts().noun());
+pub(super) fn delete_dialog(photos: &Photos, browsing: &Browsing) -> El {
+    let subject = counted(browsing.action_targets().len(), photos.counts().noun());
     confirmation_sheet(Confirmation {
         sheet_key: "delete-sheet",
         title: "Delete",
@@ -125,14 +125,22 @@ fn rename_preview(state: &State) -> El {
                 .gap(space::M)
                 .center_y()
                 .child(
-                    cut_name(text(old).grow(1.0).min_w(0.0), NameKind::File, state)
-                        .font(type_::MONO)
-                        .color(colors().dim),
+                    cut_name(
+                        text(old).grow(1.0).min_w(0.0),
+                        NameKind::File,
+                        &state.settings,
+                    )
+                    .font(type_::MONO)
+                    .color(colors().dim),
                 )
                 .child(
-                    cut_name(text(new).grow(1.0).min_w(0.0), NameKind::File, state)
-                        .font(type_::MONO)
-                        .color(colors().text),
+                    cut_name(
+                        text(new).grow(1.0).min_w(0.0),
+                        NameKind::File,
+                        &state.settings,
+                    )
+                    .font(type_::MONO)
+                    .color(colors().text),
                 )
         })
         .collect::<Vec<_>>();
@@ -171,7 +179,7 @@ fn rename_footer() -> El {
         .child(confirm)
 }
 
-pub(super) fn shift_time_dialog(state: &State, window: &ShiftWindow) -> El {
+pub(super) fn shift_time_dialog(photos: &Photos, browsing: &Browsing, window: &ShiftWindow) -> El {
     let sign = match window.backwards {
         true => 1,
         false => 0,
@@ -220,8 +228,8 @@ pub(super) fn shift_time_dialog(state: &State, window: &ShiftWindow) -> El {
         .radius(size::SHEET_RADIUS)
         .child(title_row("Shift capture time", "close-shift-time"))
         .child(offset_row)
-        .child(shift_preview(state, window))
-        .child(shift_footer(state, window))
+        .child(shift_preview(photos, browsing, window))
+        .child(shift_footer(photos, browsing, window))
 }
 
 fn unit_input(
@@ -251,9 +259,9 @@ fn number_input(
         .key(key)
 }
 
-fn shift_preview(state: &State, window: &ShiftWindow) -> El {
-    let rows = state
-        .shifted_time_preview(window.offset_seconds())
+fn shift_preview(photos: &Photos, browsing: &Browsing, window: &ShiftWindow) -> El {
+    let rows = photos
+        .shifted_time_preview(browsing.cursor(), window.offset_seconds())
         .map(|(before, after)| vec![shift_row("Now", before), shift_row("After", after)])
         .unwrap_or_else(|| {
             vec![
@@ -284,9 +292,13 @@ fn shift_row(label: &'static str, time: chrono::NaiveDateTime) -> El {
         )
 }
 
-fn shift_footer(state: &State, window: &ShiftWindow) -> El {
-    let can_shift = state.shift_target_count() > 0 && window.offset_seconds() != 0;
-    let count = counted(state.shift_target_count(), state.photos.counts().noun());
+fn shift_footer(photos: &Photos, browsing: &Browsing, window: &ShiftWindow) -> El {
+    let can_shift =
+        photos.shift_target_count(&browsing.action_targets()) > 0 && window.offset_seconds() != 0;
+    let count = counted(
+        photos.shift_target_count(&browsing.action_targets()),
+        photos.counts().noun(),
+    );
     let confirm = Button::new(format!("Shift {count}"))
         .variant(ButtonVariant::Contrast)
         .disabled(!can_shift)

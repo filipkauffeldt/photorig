@@ -121,7 +121,7 @@ fn undoing_a_rating_that_waited_for_reads_takes_back_every_photo_in_one_step() {
 fn refresh_and_wait(state: &mut State) {
     state.refresh_folder();
     let give_up = Instant::now() + Duration::from_secs(30);
-    while state.is_refreshing_folder() {
+    while state.refresh.is_running() {
         assert!(Instant::now() < give_up, "the refresh never finished");
         state.apply_refresh_messages(&mut Tx::default());
         std::thread::sleep(Duration::from_millis(2));
@@ -603,7 +603,7 @@ fn nothing_is_asked_about_discarding_while_a_batch_waits_for_opens() {
 
     state.ask_to_discard_unsaved_metadata();
 
-    assert!(matches!(state.overlay, Overlay::None));
+    assert!(matches!(state.overlay.top, Overlay::None));
     state.metadata.release_background_opens();
     finish_the_batch(&mut state);
 }
@@ -621,7 +621,7 @@ fn a_batch_started_while_the_discarded_photos_are_read_reaches_every_photo() {
     rate_the_selection(&mut state, 4);
     state.away_check.release_the_worker();
     let give_up = Instant::now() + Duration::from_secs(30);
-    while state.photos_are_held() {
+    while state.holds.photos_are_held() {
         assert!(Instant::now() < give_up, "the photos were never read");
         state.apply_changes_found_while_away(&mut Tx::default());
         std::thread::sleep(Duration::from_millis(2));

@@ -152,7 +152,7 @@ fn a_rename_shows_its_progress_then_the_new_names_in_the_library() {
 
     assert!(app.shows_text("Renaming 3 photos"));
     assert!(app.shows_text("0 / 3"));
-    assert!(matches!(app.state().overlay, Overlay::None));
+    assert!(matches!(app.state().overlay.top, Overlay::None));
     assert_eq!(names_in(folder.path()), ["a.jpg", "b.jpg", "c.jpg"]);
     release_the_file_operation(&mut app);
     app.wait_for_the_file_operation();

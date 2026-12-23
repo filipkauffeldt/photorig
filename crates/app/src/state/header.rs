@@ -37,7 +37,8 @@ impl State {
     pub(crate) fn resize_header(&mut self, width: f32) {
         let folded_before = self.header_is_folded();
         self.window.resize_header(width);
-        if matches!(self.overlay, Overlay::Filters) && folded_before && !self.header_is_folded() {
+        if matches!(self.overlay.top, Overlay::Filters) && folded_before && !self.header_is_folded()
+        {
             self.close_overlay();
         }
     }

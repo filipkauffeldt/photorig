@@ -48,11 +48,11 @@ impl State {
         self.commit_open_field();
         self.reload_code_tables();
         self.open_metadata(self.browsing.cursor());
-        match self.template_editor().is_some() {
+        match self.overlay.template_editor().is_some() {
             true => self.close_the_dialogs_above_the_template_editor(),
             false => self.open_the_template_editor_dialog(),
         }
-        if let Some(editor) = self.template_editor_mut() {
+        if let Some(editor) = self.overlay.template_editor_mut() {
             editor.tab = EditorTab::default();
             editor.asking = None;
         }
@@ -60,7 +60,7 @@ impl State {
     }
 
     fn close_the_dialogs_above_the_template_editor(&mut self) {
-        while !matches!(self.overlay, Overlay::TemplateEditor(_) | Overlay::None) {
+        while !matches!(self.overlay.top, Overlay::TemplateEditor(_) | Overlay::None) {
             self.close_the_top_dialog();
         }
     }
@@ -68,20 +68,21 @@ impl State {
     fn open_the_template_editor_dialog(&mut self) {
         let editor = self.metadata_tools.take_unsaved_template_edit();
         let dialog = Overlay::TemplateEditor(editor);
-        match matches!(self.overlay, Overlay::Settings(_)) {
-            true => self.open_dialog_over(dialog),
-            false => self.overlay = dialog,
+        match matches!(self.overlay.top, Overlay::Settings(_)) {
+            true => self.overlay.open_over(dialog),
+            false => self.overlay.top = dialog,
         }
     }
 
     fn edited_template(&self) -> Option<&TemplateEditor> {
-        self.template_editor()
+        self.overlay
+            .template_editor()
             .or(self.metadata_tools.unsaved_template_edit())
     }
 
     fn list_templates_in_the_editor(&mut self) {
         let mut choices = self.templates_to_choose_from();
-        let Some(editor) = self.template_editor_mut() else {
+        let Some(editor) = self.overlay.template_editor_mut() else {
             return;
         };
         if let Some(file) = &editor.file
@@ -117,7 +118,9 @@ impl State {
         let EditorStep::Open(path) = step else {
             return None;
         };
-        self.template_editor().filter(|editor| editor.edits(path))
+        self.overlay
+            .template_editor()
+            .filter(|editor| editor.edits(path))
     }
 
     pub(crate) fn close_template_editor_asking_about_changes(&mut self, transaction: &mut Tx) {
@@ -125,7 +128,7 @@ impl State {
     }
 
     fn take_editor_step(&mut self, step: EditorStep, transaction: &mut Tx) {
-        let Some(editor) = self.template_editor_mut() else {
+        let Some(editor) = self.overlay.template_editor_mut() else {
             return;
         };
         editor.draft.add_all_typed_items();
@@ -154,7 +157,7 @@ impl State {
     }
 
     fn load_a_new_template_into_editor(&mut self) {
-        if let Some(editor) = self.template_editor_mut() {
+        if let Some(editor) = self.overlay.template_editor_mut() {
             editor.show(&MetadataTemplate::default(), None);
         }
     }
@@ -162,7 +165,7 @@ impl State {
     fn load_into_editor(&mut self, path: &Path) {
         if let Some((template, original_xmp)) = self.read_template_or_report(path) {
             let file = OpenedFile::new(path.to_owned(), original_xmp);
-            if let Some(editor) = self.template_editor_mut() {
+            if let Some(editor) = self.overlay.template_editor_mut() {
                 editor.show(&template, Some(file));
             }
             self.list_templates_in_the_editor();
@@ -183,7 +186,7 @@ impl State {
     }
 
     pub(crate) fn ask_about_unsaved_template_before_closing(&mut self) -> bool {
-        let dirty = match self.template_editor_mut() {
+        let dirty = match self.overlay.template_editor_mut() {
             Some(editor) => {
                 editor.draft.add_all_typed_items();
                 editor.is_dirty()
@@ -193,10 +196,10 @@ impl State {
         if !dirty {
             return false;
         }
-        if !matches!(self.overlay, Overlay::TemplateEditor(_)) {
+        if !matches!(self.overlay.top, Overlay::TemplateEditor(_)) {
             self.show_template_editor();
         }
-        if let Some(editor) = self.template_editor_mut() {
+        if let Some(editor) = self.overlay.template_editor_mut() {
             editor.asking = Some(EditorStep::Quit);
         }
         true
@@ -204,6 +207,7 @@ impl State {
 
     pub(crate) fn answer_unsaved_prompt(&mut self, answer: UnsavedAnswer, transaction: &mut Tx) {
         let asked = self
+            .overlay
             .template_editor_mut()
             .and_then(|editor| editor.asking.take());
         let Some(step) = asked else {
@@ -220,13 +224,13 @@ impl State {
     }
 
     fn discard_template_edits(&mut self) {
-        if let Some(editor) = self.template_editor_mut() {
+        if let Some(editor) = self.overlay.template_editor_mut() {
             editor.discard_changes();
         }
     }
 
     pub(crate) fn save_template_edits(&mut self, then: Option<EditorStep>, transaction: &mut Tx) {
-        let Some(editor) = self.template_editor_mut() else {
+        let Some(editor) = self.overlay.template_editor_mut() else {
             return;
         };
         editor.draft.add_all_typed_items();
@@ -238,7 +242,7 @@ impl State {
     }
 
     pub(crate) fn save_template_as(&mut self, then: Option<EditorStep>, transaction: &mut Tx) {
-        let Some(editor) = self.template_editor_mut() else {
+        let Some(editor) = self.overlay.template_editor_mut() else {
             return;
         };
         editor.draft.add_all_typed_items();
@@ -323,8 +327,8 @@ impl State {
     }
 
     fn keep_as_saved(&mut self, path: &Path, template: MetadataTemplate, written: String) {
-        if self.template_editor().is_some() {
-            if let Some(editor) = self.template_editor_mut() {
+        if self.overlay.template_editor().is_some() {
+            if let Some(editor) = self.overlay.template_editor_mut() {
                 editor.mark_saved(path, template, written);
             }
             return;
@@ -357,13 +361,13 @@ impl State {
             return;
         };
         let fields = fields.clone();
-        if let Some(editor) = self.template_editor_mut() {
+        if let Some(editor) = self.overlay.template_editor_mut() {
             editor.draft.fill_from(&fields, marks);
         }
     }
 
     pub(crate) fn apply_edited_template(&mut self, transaction: &mut Tx) {
-        let Some(editor) = self.template_editor_mut() else {
+        let Some(editor) = self.overlay.template_editor_mut() else {
             return;
         };
         editor.draft.add_all_typed_items();
@@ -374,7 +378,7 @@ impl State {
     }
 
     pub(crate) fn show_editor_tab(&mut self, tab: EditorTab) {
-        let Some(editor) = self.template_editor_mut() else {
+        let Some(editor) = self.overlay.template_editor_mut() else {
             return;
         };
         editor.draft.add_all_typed_items();
@@ -402,7 +406,7 @@ impl State {
         field: Field,
         context: &ExpansionContext,
     ) -> Option<String> {
-        let row = self.template_editor()?.draft.row(field);
+        let row = self.overlay.template_editor()?.draft.row(field);
         let values = row.values(field);
         let codes = self.metadata_tools.codes();
         let has_tokens = values
@@ -418,7 +422,9 @@ impl State {
     }
 
     pub(crate) fn template_draft_mut(&mut self) -> Option<&mut TemplateDraft> {
-        self.template_editor_mut().map(|editor| &mut editor.draft)
+        self.overlay
+            .template_editor_mut()
+            .map(|editor| &mut editor.draft)
     }
 
     pub(crate) fn toggle_template_field(&mut self, field: Field) {
@@ -430,7 +436,7 @@ impl State {
     }
 
     pub(crate) fn toggle_template_mode_menu(&mut self, field: Field) {
-        let Some(editor) = self.template_editor_mut() else {
+        let Some(editor) = self.overlay.template_editor_mut() else {
             return;
         };
         let menu = &mut editor.open_mode_menu;
@@ -438,13 +444,13 @@ impl State {
     }
 
     pub(crate) fn close_template_mode_menu(&mut self) {
-        if let Some(editor) = self.template_editor_mut() {
+        if let Some(editor) = self.overlay.template_editor_mut() {
             editor.open_mode_menu = None;
         }
     }
 
     pub(crate) fn set_template_source_type_menu(&mut self, open: bool) {
-        if let Some(editor) = self.template_editor_mut() {
+        if let Some(editor) = self.overlay.template_editor_mut() {
             editor.source_type_menu_open = open;
         }
     }
@@ -459,7 +465,7 @@ impl State {
     }
 
     pub(crate) fn set_template_field_mode(&mut self, field: Field, mode: FieldMode) {
-        let Some(editor) = self.template_editor_mut() else {
+        let Some(editor) = self.overlay.template_editor_mut() else {
             return;
         };
         let row = editor.draft.row_mut(field);

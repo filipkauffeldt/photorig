@@ -38,7 +38,7 @@ pub(super) fn sidebar(state: &State) -> El {
     };
     let panel = col()
         .key("sidebar")
-        .w(state.panel_length(PanelEdge::Sidebar))
+        .w(state.settings.panels.length_of(PanelEdge::Sidebar))
         .h_full()
         .scroll(ScrollSpec {
             stick_bottom: false,
@@ -56,7 +56,7 @@ pub(super) fn sidebar(state: &State) -> El {
                 .child(sidebar_toggle()),
         )
         .children(navigation(
-            &state.overlay,
+            &state.overlay.top,
             &state.browsing,
             &state.photos,
             &state.uploads,
@@ -80,7 +80,7 @@ pub(super) fn sidebar(state: &State) -> El {
             state.browsing.filter(),
         ))
         .child(spacer())
-        .child(settings_row(&state.overlay));
+        .child(settings_row(&state.overlay.top));
     overlay_scrolled(panel)
 }
 

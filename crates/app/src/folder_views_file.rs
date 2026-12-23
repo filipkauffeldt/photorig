@@ -2,7 +2,6 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-pub(crate) use crate::config_files::set_aside_as_bad;
 use crate::saved_filters::SentFilter;
 use crate::state::DetailFilters;
 

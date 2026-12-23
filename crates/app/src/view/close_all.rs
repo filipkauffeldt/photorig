@@ -1,10 +1,10 @@
 use rune::El;
 
 use super::file_ops::{Confirmation, confirmation_sheet};
-use crate::state::State;
+use crate::state::FolderList;
 
-pub(super) fn close_all_dialog(state: &State) -> El {
-    let subject = match state.folder_list.listed_folder_count() {
+pub(super) fn close_all_dialog(folder_list: &FolderList) -> El {
+    let subject = match folder_list.listed_folder_count() {
         1 => "1 folder".to_owned(),
         count => format!("{count} folders"),
     };

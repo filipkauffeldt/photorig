@@ -1,7 +1,8 @@
 use rune::{El, Tx, col, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, Switch};
 
-use crate::state::{State, UpdatePlace};
+use crate::settings::Settings;
+use crate::state::{State, UpdatePlace, Updates};
 use crate::theme::{colors, kit, size, space, type_};
 use crate::view::stops::switch_stop;
 use crate::view::update_status::{update_reading, update_status};
@@ -21,7 +22,7 @@ pub(super) fn update_controls(state: &State) -> El {
                 .color(colors().muted),
         ),
         true => controls
-            .child(check_row(state))
+            .child(check_row(&state.settings, &state.updates))
             .children(shared_update_status(state)),
     }
 }
@@ -31,35 +32,35 @@ fn shared_update_status(state: &State) -> Option<El> {
     Some(update_status(state, &reading, UpdatePlace::About))
 }
 
-fn check_row(state: &State) -> El {
+fn check_row(settings: &Settings, updates: &Updates) -> El {
     row()
         .w_full()
         .gap(space::M)
         .center_y()
-        .child(check_now_button(state))
+        .child(check_now_button(updates))
         .child(spacer())
         .child(
             text("Check at startup")
                 .font(type_::BODY)
                 .color(colors().muted),
         )
-        .child(startup_switch(state))
+        .child(startup_switch(settings))
 }
 
-fn check_now_button(state: &State) -> El {
+fn check_now_button(updates: &Updates) -> El {
     Button::new("Check for updates")
         .variant(ButtonVariant::Neutral)
-        .disabled(state.updates.status.is_busy())
+        .disabled(updates.status.is_busy())
         .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
-            state.check_for_updates_now();
+            state.updates.check_for_updates_now();
         })
         .build(kit())
         .key("check-for-updates")
 }
 
-fn startup_switch(state: &State) -> El {
-    let switch = Switch::new(state.settings.updates.check_at_startup == Some(true))
+fn startup_switch(settings: &Settings) -> El {
+    let switch = Switch::new(settings.updates.check_at_startup == Some(true))
         .label("Check at startup")
         .hide_label();
     let toggle = |state: &mut State, transaction: &mut Tx| {

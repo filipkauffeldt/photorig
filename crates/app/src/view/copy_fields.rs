@@ -2,7 +2,7 @@ use rune::{El, ScrollSpec, Tx, col, el, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, Checkbox, ControlSize, Placement, popover};
 
 use crate::metadata::{Field, field_slug, full_field_label};
-use crate::settings::CopyFields;
+use crate::settings::{CopyFields, Settings};
 use crate::state::State;
 use crate::theme::{colors, kit, size, space, type_};
 use crate::view::overlay_scroll::overlay_scrolled;
@@ -10,10 +10,12 @@ use crate::view::overlay_scroll::overlay_scrolled;
 const MOST_ROWS_SHOWN: usize = 12;
 pub(super) const COPY_FIELDS_CORNER: &str = "copy-fields-corner";
 
-pub(super) fn copy_fields_popover(state: &State) -> El {
-    let rows = col()
-        .w_full()
-        .children(Field::ALL.into_iter().map(|field| field_row(state, field)));
+pub(super) fn copy_fields_popover(settings: &Settings) -> El {
+    let rows = col().w_full().children(
+        Field::ALL
+            .into_iter()
+            .map(|field| field_row(settings, field)),
+    );
     let list = col()
         .key("copy-fields-list")
         .w_full()
@@ -61,8 +63,8 @@ fn everything_or_nothing() -> El {
         .child(spacer())
 }
 
-fn field_row(state: &State, field: Field) -> El {
-    let checked = state.settings.copy_fields.contains(field);
+fn field_row(settings: &Settings, field: Field) -> El {
+    let checked = settings.copy_fields.contains(field);
     let label = full_field_label(field);
     let checkbox = Checkbox::new(checked)
         .label(label.to_owned())

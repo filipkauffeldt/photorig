@@ -8,7 +8,7 @@ use crate::state::{QueuedUpload, UploadMark, UploadPhase};
 fn mark_photo(app: &mut Harness, index: usize, mark: UploadMark) {
     app.runtime.update(|state, _| {
         let photo = state.photos.records()[index].path.clone();
-        state.uploads.set_mark(photo, mark);
+        state.uploads.marks.set_mark(photo, mark);
     });
     app.settle();
 }
@@ -16,7 +16,7 @@ fn mark_photo(app: &mut Harness, index: usize, mark: UploadMark) {
 fn clear_mark(app: &mut Harness, index: usize) {
     app.runtime.update(|state, _| {
         let photo = state.photos.records()[index].path.clone();
-        state.uploads.clear_sending_mark(&photo);
+        state.uploads.marks.clear_sending_mark(&photo);
     });
     app.settle();
 }
@@ -261,7 +261,7 @@ fn the_app_goes_idle_when_every_upload_waits_for_its_server_or_queues_behind_one
                 remote_file_name: Some(remote_name.clone()),
                 if_exists: IfExists::default(),
             };
-            state.uploads.mark_sending(photo.clone());
+            state.uploads.marks.mark_sending(photo.clone());
             state.uploads.enqueue(QueuedUpload::an_untouched_file(
                 photo,
                 job,

@@ -232,6 +232,7 @@ fn sample_saved_filters(state: &mut State) {
         if index % 2 == 0 {
             state
                 .uploads
+                .marks
                 .set_mark(record.path.clone(), UploadMark::Sent);
         }
     }
@@ -496,7 +497,7 @@ fn show_about(state: &mut State) {
 
 fn show_filtered_licences(state: &mut State) {
     state.open_settings(SettingsTab::About);
-    if let Some(window) = state.settings_window_mut() {
+    if let Some(window) = state.overlay.settings_window_mut() {
         window.about.filter = TextEdit::new("serde");
     }
     let serde = (crate::notices::third_party_parts().iter()).position(|part| part.name == "serde");
@@ -579,7 +580,7 @@ fn stage_keyword_suggestions(state: &mut State) {
 
 fn show_every_group_open(state: &mut State) {
     show_single_view(state);
-    state.sidebar_layout.open_groups = FoldedGroup::ALL.into_iter().collect();
+    state.sidebar_layout.current.open_groups = FoldedGroup::ALL.into_iter().collect();
     state.focus_field(Field::Headline);
 }
 
@@ -742,7 +743,7 @@ fn show_ingest_sheet(state: &mut State) {
 
 fn show_ingest_sheet_keeping_the_sample_figures(state: &mut State) {
     state.reset_ingest_form();
-    state.overlay = Overlay::Ingest;
+    state.overlay.top = Overlay::Ingest;
 }
 
 fn record_sample_surveys(state: &mut State, mounted: &Card, added: CardId) {
@@ -957,7 +958,7 @@ fn show_template_picker(state: &mut State) {
             TemplateSource::Recent,
         ),
     ]);
-    state.overlay = Overlay::TemplatePicker;
+    state.overlay.top = Overlay::TemplatePicker;
 }
 
 fn show_template_editor(state: &mut State) {
@@ -970,7 +971,7 @@ fn show_template_editor(state: &mut State) {
             None,
         )));
     state.edit_template(EditorStep::New, &mut Tx::default());
-    if let Some(editor) = state.template_editor_mut() {
+    if let Some(editor) = state.overlay.template_editor_mut() {
         editor.show_as_read_from(
             &match_day_template(),
             "/home/alex/templates/match-day.xmp".into(),
@@ -1181,7 +1182,7 @@ fn show_upload_dialog(state: &mut State) {
         upload_log_folder: Some("/home/photographer/logs".into()),
         ..crate::send::SendOptions::default()
     };
-    if let Some(dialog) = state.upload_dialog_mut() {
+    if let Some(dialog) = state.overlay.upload_dialog_mut() {
         dialog.use_options(&options);
     }
 }
@@ -1206,7 +1207,7 @@ fn show_upload_watermark(state: &mut State) {
         metadata_template: Some("/home/photographer/templates/agency.toml".into()),
         ..crate::send::SendOptions::default()
     };
-    if let Some(dialog) = state.upload_dialog_mut() {
+    if let Some(dialog) = state.overlay.upload_dialog_mut() {
         dialog.use_options(&options);
     }
 }
@@ -1234,7 +1235,7 @@ fn show_uploads_mid_send(state: &mut State) {
         (6, UploadMark::Failed),
     ] {
         let photo = state.photos.records()[image].path.clone();
-        state.uploads.set_mark(photo, mark);
+        state.uploads.marks.set_mark(photo, mark);
     }
     state.uploads_ui.stage_panel_open(true);
 }
@@ -1263,7 +1264,7 @@ fn show_uploads_after_a_restart(state: &mut State) {
         (7, UploadMark::Failed),
     ] {
         let photo = state.photos.records()[image].path.clone();
-        state.uploads.set_mark(photo, mark);
+        state.uploads.marks.set_mark(photo, mark);
     }
     state.uploads_ui.stage_panel_open(true);
 }
@@ -1284,7 +1285,7 @@ fn show_photos_sent_twice_and_failed(state: &mut State) {
                 destination: Arc::from(destination),
             }),
         };
-        state.uploads.add_send(photo, attempt);
+        state.uploads.marks.add_send(photo, attempt);
     }
 }
 
@@ -1474,7 +1475,7 @@ fn show_update_notice(state: &mut State, status: UpdateStatus) {
 fn show_update_question(state: &mut State) {
     mark_the_first_photos(state);
     state.updates.use_source(Arc::new(StillUpdates));
-    state.overlay = Overlay::UpdateQuestion;
+    state.overlay.top = Overlay::UpdateQuestion;
 }
 
 fn show_up_to_date(state: &mut State) {

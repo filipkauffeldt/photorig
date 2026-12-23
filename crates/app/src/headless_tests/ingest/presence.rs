@@ -56,7 +56,7 @@ fn a_card_whose_template_could_not_be_applied_is_not_ejected() {
 fn ingest_again(app: &mut Harness) {
     wait_until_idle(app);
     app.runtime
-        .update(|state, _| state.dismiss_ingest_summary());
+        .update(|state, _| state.ingest.dismiss_summary());
     app.settle();
     start_ingest(app);
     wait_until_idle(app);
@@ -182,7 +182,7 @@ fn the_sheet_says_when_the_destination_cannot_be_checked() {
     app.command_key('g');
     app.click("refresh-cards");
     app.wait_until("the card to be checked again", |state| {
-        state.ingest_sheet_problem().is_some()
+        state.ingest.sheet_problem(&state.settings).is_some()
     });
     app.settle();
 

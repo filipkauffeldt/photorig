@@ -561,11 +561,12 @@ impl Harness {
     }
 
     fn asks_to_close_all(&self) -> bool {
-        matches!(self.state().overlay, Overlay::ConfirmCloseAll) && self.shows("close-all-sheet")
+        matches!(self.state().overlay.top, Overlay::ConfirmCloseAll)
+            && self.shows("close-all-sheet")
     }
 
     fn keeps_all_three_folders_in_view(&self) -> bool {
-        matches!(self.state().overlay, Overlay::None)
+        matches!(self.state().overlay.top, Overlay::None)
             && self.state().folder_list.rows().len() == 3
             && self.state().folder.shows_all
             && self.state().photos.image_count() == 5
@@ -602,7 +603,7 @@ fn confirming_close_all_empties_the_list_and_leaves_the_folders_on_disk() {
     app.press(Key::Enter);
     app.settle();
 
-    assert!(matches!(app.state().overlay, Overlay::None));
+    assert!(matches!(app.state().overlay.top, Overlay::None));
     assert!(app.state().folder_list.rows().is_empty());
     assert_eq!(app.state().photos.image_count(), 0);
     assert!(!app.shows("folder-all"));

@@ -2,7 +2,7 @@ use photorig_core::{Action, MetadataFields};
 use photorig_meta::{FieldSelection, copy_metadata, paste_metadata};
 use rune::Tx;
 
-use super::State;
+use super::{Browsing, State};
 use crate::metadata::Written;
 use crate::view_text::counted;
 
@@ -57,7 +57,7 @@ impl State {
 
     fn paste_previous_metadata(&mut self, transaction: &mut Tx) -> bool {
         self.commit_typing();
-        let Some(previous) = self.photo_before_the_selection() else {
+        let Some(previous) = self.browsing.photo_before_the_selection() else {
             return false;
         };
         let Some(photo) = self.open_fields_of(previous) else {
@@ -69,12 +69,6 @@ impl State {
         let selection = self.settings.copy_fields.selection();
         let copied = copy_metadata(source, &selection);
         self.paste_onto_selection(copied, selection, transaction)
-    }
-
-    fn photo_before_the_selection(&self) -> Option<usize> {
-        let first_selected = self.browsing.action_targets().first().copied()?;
-        let position = self.browsing.order().position_of(first_selected)?;
-        self.browsing.order().get(position.checked_sub(1)?)
     }
 
     fn paste_onto_selection(
@@ -118,6 +112,14 @@ impl State {
             self.notices
                 .show_undo_toast(pasted_message(written, noun), written.step);
         }
+    }
+}
+
+impl Browsing {
+    fn photo_before_the_selection(&self) -> Option<usize> {
+        let first_selected = self.action_targets().first().copied()?;
+        let position = self.order().position_of(first_selected)?;
+        self.order().get(position.checked_sub(1)?)
     }
 }
 

@@ -130,9 +130,9 @@ fn describe(action: UpdateAction) -> (&'static str, &'static str, bool) {
 
 fn take_update_action(state: &mut State, action: UpdateAction) {
     match action {
-        UpdateAction::Update | UpdateAction::TryAgain => state.download_offered_update(),
+        UpdateAction::Update | UpdateAction::TryAgain => state.updates.download_offered_update(),
         UpdateAction::RestartToUpdate => state.restart_to_update(),
         UpdateAction::WhatsNew => state.open_release_notes(),
-        UpdateAction::Later => state.put_off_the_update_notice(),
+        UpdateAction::Later => state.updates.put_off_the_update_notice(),
     }
 }

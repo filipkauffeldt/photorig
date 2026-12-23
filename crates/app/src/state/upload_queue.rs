@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use super::State;
+use crate::config_files;
 use crate::error::describe;
 use crate::problem::Problem;
 use crate::upload::marks_file::{self, MarksFileError, MarksJournal, ReplayedMarks};
@@ -19,7 +20,7 @@ impl State {
         else {
             return;
         };
-        self.uploads.keep_the_queue_in(path.clone());
+        self.uploads.saved_queue.keep_the_queue_in(path.clone());
         match queue_file::load(&path) {
             Ok(Some(file)) => {
                 let codes = Arc::new(self.metadata_tools.codes().set().clone());
@@ -27,7 +28,7 @@ impl State {
             }
             Ok(None) => {}
             Err(failure) => {
-                let kept = queue_file::set_aside_as_bad(&path);
+                let kept = config_files::set_aside_as_bad(&path);
                 let detail = match kept {
                     Ok(bad) => format!(
                         "{}. The file was kept as {}.",
@@ -48,7 +49,7 @@ impl State {
         };
         let saved = saved_marks_or_a_fresh_start(&path);
         match MarksJournal::start(path) {
-            Ok(journal) => self.uploads.keep_marks_in(journal, saved),
+            Ok(journal) => self.uploads.marks.keep_marks_in(journal, saved),
             Err(failure) => eprintln!("upload marks: {failure}"),
         }
     }
@@ -64,7 +65,7 @@ fn saved_marks_or_a_fresh_start(path: &std::path::Path) -> Option<ReplayedMarks>
         Ok(saved) => saved,
         Err(failure @ MarksFileError::NotAMarksFile { .. }) => {
             eprintln!("upload marks: {failure}");
-            marks_file::set_aside_as_bad(path).ok();
+            config_files::set_aside_as_bad(path).ok();
             None
         }
         Err(failure) => {

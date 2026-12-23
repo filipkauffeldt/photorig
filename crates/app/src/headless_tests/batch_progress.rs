@@ -104,10 +104,10 @@ fn clicking_the_progress_slot_opens_the_popover_and_escape_closes_it() {
 
     app.click("batch-progress");
 
-    assert!(matches!(app.state().overlay, Overlay::BatchJobs));
+    assert!(matches!(app.state().overlay.top, Overlay::BatchJobs));
     assert!(app.shows("batch-jobs-popover"));
     app.press(Key::Escape);
-    assert!(matches!(app.state().overlay, Overlay::None));
+    assert!(matches!(app.state().overlay.top, Overlay::None));
     assert!(!app.shows("batch-jobs-popover"));
 }
 
@@ -119,7 +119,7 @@ fn clicking_outside_the_popover_closes_it() {
 
     app.click_at((700.0, 300.0));
 
-    assert!(matches!(app.state().overlay, Overlay::None));
+    assert!(matches!(app.state().overlay.top, Overlay::None));
 }
 
 #[test]
@@ -130,7 +130,7 @@ fn clicking_the_progress_slot_again_closes_the_popover() {
 
     app.click("batch-progress");
 
-    assert!(matches!(app.state().overlay, Overlay::None));
+    assert!(matches!(app.state().overlay.top, Overlay::None));
 }
 
 #[test]
@@ -226,7 +226,7 @@ fn the_footer_cancel_button_cancels_without_opening_the_popover() {
     app.click("batch-progress-cancel");
 
     assert!(job.is_cancelled());
-    assert!(matches!(app.state().overlay, Overlay::None));
+    assert!(matches!(app.state().overlay.top, Overlay::None));
     assert!(!app.shows("batch-progress-cancel"));
     assert!(app.shows_text("Cancelling…"));
     assert!(app.shows("batch-progress"));
@@ -253,7 +253,7 @@ fn the_footer_slot_and_the_open_popover_go_when_the_last_job_finishes() {
 
     assert!(!app.shows("batch-progress"));
     assert!(!app.shows("batch-jobs-popover"));
-    assert!(matches!(app.state().overlay, Overlay::None));
+    assert!(matches!(app.state().overlay.top, Overlay::None));
 }
 
 #[test]
@@ -262,18 +262,18 @@ fn the_popover_stacked_beneath_another_dialog_goes_when_the_last_job_finishes() 
     let job = exporting(&mut app, 10);
     app.click("batch-progress");
     app.runtime
-        .update(|state, _| state.open_dialog_over(Overlay::Shortcuts));
+        .update(|state, _| state.overlay.open_over(Overlay::Shortcuts));
     app.settle();
 
     job.finish();
     app.settle();
-    assert!(matches!(app.state().overlay, Overlay::Shortcuts));
+    assert!(matches!(app.state().overlay.top, Overlay::Shortcuts));
     app.runtime.update(|state, _| {
         state.close_the_top_dialog();
         state.check_invariants();
     });
 
-    assert!(matches!(app.state().overlay, Overlay::None));
+    assert!(matches!(app.state().overlay.top, Overlay::None));
 }
 
 #[test]
@@ -285,7 +285,7 @@ fn the_progress_slot_cannot_be_toggled_open_when_no_job_runs() {
         state.check_invariants();
     });
 
-    assert!(matches!(app.state().overlay, Overlay::None));
+    assert!(matches!(app.state().overlay.top, Overlay::None));
 }
 
 #[test]
@@ -335,12 +335,12 @@ fn closing_while_a_job_runs_asks_first_and_the_question_goes_when_it_finishes() 
     let job = exporting(&mut app, 10);
 
     assert_eq!(close_response(&mut app), CloseResponse::Defer);
-    assert!(matches!(app.state().overlay, Overlay::QuitConfirmation));
+    assert!(matches!(app.state().overlay.top, Overlay::QuitConfirmation));
     assert!(app.shows_text("Operations are running"));
     job.finish();
     app.settle();
 
-    assert!(matches!(app.state().overlay, Overlay::None));
+    assert!(matches!(app.state().overlay.top, Overlay::None));
     assert_eq!(close_response(&mut app), CloseResponse::Close);
 }
 
@@ -352,7 +352,7 @@ fn keeping_the_app_running_leaves_the_job_alone() {
 
     app.click("keep-running");
 
-    assert!(matches!(app.state().overlay, Overlay::None));
+    assert!(matches!(app.state().overlay.top, Overlay::None));
     assert!(!job.is_cancelled());
     assert!(!app.state().batch_jobs.is_idle());
 }

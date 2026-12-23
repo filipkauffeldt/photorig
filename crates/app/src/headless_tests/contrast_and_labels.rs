@@ -67,7 +67,7 @@ fn mark_a_photo_for_screen_readers(app: &mut Harness, index: usize) {
         state
             .photos
             .stage_marks(index, Rating::new(4).unwrap(), Some(ColorLabel::Red), true);
-        state.uploads.set_mark(path, UploadMark::Sent);
+        state.uploads.marks.set_mark(path, UploadMark::Sent);
     });
     app.settle();
 }
@@ -78,7 +78,7 @@ fn a_photo_whose_upload_waits_is_named_as_waiting_to_upload() {
     let unmarked_name = accessible_name_of(&app, "c0").expect("a named tile");
     let path = app.state().photos.records()[0].path.clone();
     app.runtime
-        .update(|state, _| state.uploads.set_mark(path, UploadMark::Waiting));
+        .update(|state, _| state.uploads.marks.set_mark(path, UploadMark::Waiting));
     app.settle();
     let expected = format!("{unmarked_name}, waiting to upload");
 

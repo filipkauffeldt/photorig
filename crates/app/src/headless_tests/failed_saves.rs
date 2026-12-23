@@ -137,7 +137,7 @@ fn quitting_with_an_unsaved_edit_asks_first() {
     let (mut app, _) = open_with_an_unsaved_rating(&folder);
 
     assert_eq!(close_response(&mut app), CloseResponse::Defer);
-    assert!(matches!(app.state().overlay, Overlay::QuitConfirmation));
+    assert!(matches!(app.state().overlay.top, Overlay::QuitConfirmation));
     assert!(app.shows_text("1 photo not saved"));
 }
 
@@ -211,11 +211,11 @@ fn retry_on_quitting_keeps_asking_until_the_edit_is_saved() {
     close_response(&mut app);
 
     press_button(&mut app, "Retry");
-    assert!(matches!(app.state().overlay, Overlay::QuitConfirmation));
+    assert!(matches!(app.state().overlay.top, Overlay::QuitConfirmation));
     repair(&jpeg, &original);
     press_button(&mut app, "Retry");
 
-    assert!(matches!(app.state().overlay, Overlay::None));
+    assert!(matches!(app.state().overlay.top, Overlay::None));
     assert_eq!(rating_on_disk(&jpeg), Rating::new(3).unwrap());
     assert_eq!(close_response(&mut app), CloseResponse::Close);
 }
@@ -315,7 +315,7 @@ fn apply_can_be_pressed_while_the_notice_is_showing() {
     assert!(notice_x + notice_width <= action_rows_x);
     press_button(&mut app, "Apply");
 
-    assert!(matches!(app.state().overlay, Overlay::TemplatePicker));
+    assert!(matches!(app.state().overlay.top, Overlay::TemplatePicker));
 }
 
 #[test]

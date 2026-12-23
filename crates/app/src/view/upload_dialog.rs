@@ -6,7 +6,7 @@ use super::send_options::{
     group_title, if_exists_row, labelled_row, operations_rows, transmit_rows, videos_row,
 };
 use crate::send::Transmit;
-use crate::state::{DraftSlot, State, UploadDialog};
+use crate::state::{Browsing, DraftSlot, State, UploadDialog, UploadsUi};
 use crate::theme::{colors, kit, size, space, type_};
 use crate::view::overlay_scroll::overlay_scrolled;
 
@@ -27,9 +27,9 @@ pub(super) fn upload_dialog(state: &State, dialog: &UploadDialog, popups: &mut V
         .child(group_title("Destination"))
         .child(labelled_row(
             "Send to",
-            destination_choice(state, dialog, popups),
+            destination_choice(&state.uploads_ui, dialog, popups),
         ))
-        .child(labelled_row("Selection", selection_count(state)))
+        .child(labelled_row("Selection", selection_count(&state.browsing)))
         .child(if_exists_row(&dialog.options, SLOT))
         .child(group_title("Transmit"))
         .children(transmit_rows(&dialog.options, SLOT))
@@ -57,9 +57,8 @@ pub(super) fn upload_dialog(state: &State, dialog: &UploadDialog, popups: &mut V
         .child(send_row(dialog))
 }
 
-fn destination_choice(state: &State, dialog: &UploadDialog, popups: &mut Vec<El>) -> El {
-    let names: Vec<String> = state
-        .uploads_ui
+fn destination_choice(uploads_ui: &UploadsUi, dialog: &UploadDialog, popups: &mut Vec<El>) -> El {
+    let names: Vec<String> = uploads_ui
         .presets()
         .presets
         .iter()
@@ -104,10 +103,10 @@ fn destination_choice(state: &State, dialog: &UploadDialog, popups: &mut Vec<El>
     el().grow(1.0).min_w(0.0).child(select)
 }
 
-fn selection_count(state: &State) -> El {
+fn selection_count(browsing: &Browsing) -> El {
     text(format!(
         "{} selected",
-        super::marks::grouped_thousands(state.browsing.selection().len().max(1),)
+        super::marks::grouped_thousands(browsing.selection().len().max(1),)
     ))
     .font(type_::MONO)
     .color(colors().muted)

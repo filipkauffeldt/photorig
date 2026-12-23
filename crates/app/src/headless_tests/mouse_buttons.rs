@@ -81,7 +81,7 @@ fn back_and_forward_leave_an_open_dialog_alone() {
     let mut app = synthetic(50);
     app.type_text("e");
     app.runtime
-        .update(|state, _| state.overlay = Overlay::Shortcuts);
+        .update(|state, _| state.overlay.top = Overlay::Shortcuts);
     app.settle();
 
     press_mouse_button(&mut app, PointerButton::Forward);

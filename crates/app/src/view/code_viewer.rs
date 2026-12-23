@@ -8,11 +8,11 @@ use rune_kit::TextInput;
 use crate::metadata::{
     CodeLine, CodeRow, CodeSection, SectionKind, ShownCodes, ranges_ignoring_case,
 };
-use crate::state::{CodeViewer, State, code_cell_key, code_row_key};
+use crate::state::{CodeViewer, MetadataTools, OverlayStack, State, code_cell_key, code_row_key};
 use crate::theme::{colors, field_kit, size, space, type_};
 use crate::view::overlay_scroll::overlay_scrolled;
 
-pub(super) fn code_viewer_dialog(state: &State, viewer: &CodeViewer) -> El {
+pub(super) fn code_viewer_dialog(metadata_tools: &MetadataTools, viewer: &CodeViewer) -> El {
     let dialog = col()
         .key("code-sheet")
         .w(size::CODE_DIALOG.0)
@@ -23,10 +23,10 @@ pub(super) fn code_viewer_dialog(state: &State, viewer: &CodeViewer) -> El {
         .border(size::HAIRLINE, colors().line_strong)
         .radius(size::SHEET_RADIUS)
         .child(super::dialog_header("Code replacements", "close-codes"));
-    match state.metadata_tools.has_code_files() {
+    match metadata_tools.has_code_files() {
         true => dialog
             .child(search_field(viewer))
-            .child(sections(state, viewer)),
+            .child(sections(metadata_tools, viewer)),
         false => dialog.child(
             text("No code replacement files")
                 .key("no-code-files")
@@ -108,8 +108,8 @@ fn dialog_content_width() -> f32 {
     size::CODE_DIALOG.0 - 2.0 * space::XXL
 }
 
-fn sections(state: &State, viewer: &CodeViewer) -> El {
-    let shown = viewer.shown_codes(state.metadata_tools.codes());
+fn sections(metadata_tools: &MetadataTools, viewer: &CodeViewer) -> El {
+    let shown = viewer.shown_codes(metadata_tools.codes());
     let list = col()
         .key("code-list")
         .w_full()
@@ -140,15 +140,15 @@ fn virtual_lines(table: Rc<CodeTable>) -> El {
             table.shown.lines.len(),
             size::CODE_ROW + size::HAIRLINE,
             move |_: &State, line| for_keys.key_of(line),
-            move |state: &State, line| line_at(state, &for_lines, line),
+            move |state: &State, line| line_at(&state.overlay, &for_lines, line),
         )
         .virtual_row_heights(move |_: &State, line| for_heights.height_of(line))
         .virtual_rows_version(table.shown.generation())
         .virtual_row_heights_version(table.shown.generation())
 }
 
-fn line_at(state: &State, table: &CodeTable, line: usize) -> El {
-    let Some(viewer) = state.code_viewer() else {
+fn line_at(overlay: &OverlayStack, table: &CodeTable, line: usize) -> El {
+    let Some(viewer) = overlay.code_viewer() else {
         return el();
     };
     match table.shown.lines[line] {

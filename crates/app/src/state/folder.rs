@@ -27,6 +27,7 @@ pub(crate) struct Folder {
     pub(crate) missing: Vec<PathBuf>,
     pub(crate) shows_all: bool,
     pub(crate) read_at: SystemTime,
+    pub(crate) files_not_shown: FilesNotShown,
 }
 
 impl Default for Folder {
@@ -38,6 +39,7 @@ impl Default for Folder {
             missing: Vec::new(),
             shows_all: false,
             read_at: SystemTime::now(),
+            files_not_shown: FilesNotShown::default(),
         }
     }
 }
@@ -313,7 +315,7 @@ impl State {
 
     pub(crate) fn ask_to_close_all(&mut self) {
         self.menus.close_folder_menu();
-        self.overlay = Overlay::ConfirmCloseAll;
+        self.overlay.top = Overlay::ConfirmCloseAll;
     }
 
     pub(crate) fn close_all_folders(&mut self, transaction: &mut Tx) {
@@ -393,12 +395,7 @@ impl State {
 
     pub(super) fn show_empty_library(&mut self, transaction: &mut Tx) {
         let no_photos: Arc<[Item]> = Vec::new().into();
-        self.show_photos(
-            &no_photos,
-            Folder::default(),
-            FilesNotShown::default(),
-            transaction,
-        );
+        self.show_photos(&no_photos, Folder::default(), transaction);
     }
 
     pub(super) fn try_open_folder(
@@ -426,7 +423,6 @@ impl State {
         &mut self,
         items: &Arc<[Item]>,
         folder: Folder,
-        files_not_shown: FilesNotShown,
         transaction: &mut Tx,
     ) {
         self.folder_listing.stop_awaiting();
@@ -438,7 +434,6 @@ impl State {
             .folder_list
             .take_what_was_read_of(&folder.members, items);
         self.folder = folder;
-        self.files_not_shown = files_not_shown;
         self.replace_photos(items, &mut known);
         self.forget_upload_marks_of_photos_gone_from_the_open_folders();
         self.note_the_open_folders_are_readable();
@@ -485,7 +480,9 @@ impl State {
             .map(|record| record.path.as_path())
             .collect();
         for folder in &self.folder.members {
-            (self.uploads).forget_marks_of_photos_gone_from(folder, |photo| listed.contains(photo));
+            (self.uploads)
+                .marks
+                .forget_marks_of_photos_gone_from(folder, |photo| listed.contains(photo));
         }
     }
 

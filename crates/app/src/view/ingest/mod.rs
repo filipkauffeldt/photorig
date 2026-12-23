@@ -8,7 +8,8 @@ use rune_theme_opencode::icons;
 use super::glyphs;
 use super::marks::grouped_thousands;
 use super::problem::problem_line;
-use crate::ingest::{AvailableCard, CardOrigin};
+use crate::ingest::{AvailableCard, CardOrigin, IngestState};
+use crate::settings::Settings;
 use crate::state::{ProblemSource, State};
 use crate::theme::{colors, kit, size, space, type_};
 use crate::view::overlay_scroll::overlay_scrolled;
@@ -28,11 +29,11 @@ pub(super) fn ingest_dialog(state: &State) -> El {
         .border(size::HAIRLINE, colors().line_strong)
         .radius(size::SHEET_RADIUS)
         .child(title_row())
-        .child(overlay_scrolled(card_list(state)))
+        .child(overlay_scrolled(card_list(&state.settings, &state.ingest)))
         .child(add_folder_row())
         .child(el().w_full().h(size::HAIRLINE).fill(colors().line))
         .child(ingest_fields(state))
-        .child(start_row(state))
+        .child(start_row(&state.settings, &state.ingest))
 }
 
 fn title_row() -> El {
@@ -54,8 +55,8 @@ fn title_row() -> El {
         .child(close)
 }
 
-fn card_list(state: &State) -> El {
-    let cards = state.ingest.available.all();
+fn card_list(settings: &Settings, ingest: &IngestState) -> El {
+    let cards = ingest.available.all();
     let list = col()
         .key("card-list")
         .w_full()
@@ -73,14 +74,19 @@ fn card_list(state: &State) -> El {
         cards
             .iter()
             .enumerate()
-            .map(|(position, card)| card_row(state, position, card)),
+            .map(|(position, card)| card_row(settings, ingest, position, card)),
     )
 }
 
-fn card_row(state: &State, position: usize, known: &AvailableCard) -> El {
+fn card_row(
+    settings: &Settings,
+    ingest: &IngestState,
+    position: usize,
+    known: &AvailableCard,
+) -> El {
     let id = known.card.id();
-    let is_copying = state.ingest.is_copying(id);
-    let is_watched = state.ingest.watched_folder(id).is_some();
+    let is_copying = ingest.is_copying(id);
+    let is_watched = ingest.watched_folder(id).is_some();
     let checkbox = Checkbox::new(known.checked && !is_copying && !is_watched)
         .label(known.card.label().to_owned())
         .hide_label()
@@ -94,7 +100,7 @@ fn card_row(state: &State, position: usize, known: &AvailableCard) -> El {
     let amount = match (is_watched, is_copying) {
         (true, _) => Some(status_text("watching")),
         (false, true) => Some(status_text("copying")),
-        (false, false) => card_amount(state, position, known),
+        (false, false) => card_amount(settings, position, known),
     };
     let watch = (known.origin == CardOrigin::AddedFolder)
         .then(|| watch_checkbox(position, known, is_watched, is_copying));
@@ -137,7 +143,7 @@ fn card_row(state: &State, position: usize, known: &AvailableCard) -> El {
             ),
         )
         .child(row().w(size::CARD_AMOUNT).justify_end().children(amount))
-        .child(eject_slot(position, known, state))
+        .child(eject_slot(position, known, ingest))
 }
 
 fn watch_checkbox(
@@ -158,8 +164,8 @@ fn watch_checkbox(
         .key(format!("watch{position}"))
 }
 
-fn card_amount(state: &State, position: usize, known: &AvailableCard) -> Option<El> {
-    let filters = state.settings.ingest.ingest_filters();
+fn card_amount(settings: &Settings, position: usize, known: &AvailableCard) -> Option<El> {
+    let filters = settings.ingest.ingest_filters();
     match known.selection(&filters) {
         Some(selection) => Some(files_and_size(
             &format!("card{position}"),
@@ -175,7 +181,7 @@ fn status_text(status: &'static str) -> El {
     text(status).font(type_::MONO).color(colors().dim)
 }
 
-fn eject_slot(position: usize, known: &AvailableCard, state: &State) -> El {
+fn eject_slot(position: usize, known: &AvailableCard, ingest: &IngestState) -> El {
     let slot = el().w(size::ICON + space::M).h(size::CARD_CANCEL).center();
     if known.origin != CardOrigin::MountedVolume {
         return slot;
@@ -184,7 +190,7 @@ fn eject_slot(position: usize, known: &AvailableCard, state: &State) -> El {
     let eject = IconButton::new(&glyphs::EJECT)
         .variant(IconButtonVariant::Ghost)
         .label("Eject card")
-        .disabled(!state.can_eject_card(id))
+        .disabled(!ingest.can_eject_card(id))
         .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.eject_card_in_background(id);
@@ -243,8 +249,8 @@ fn add_folder_row() -> El {
     row().w_full().child(add).child(spacer()).child(refresh)
 }
 
-fn start_row(state: &State) -> El {
-    let problem = state.ingest_sheet_problem().map(|problem| {
+fn start_row(settings: &Settings, ingest: &IngestState) -> El {
+    let problem = ingest.sheet_problem(settings).map(|problem| {
         let summary = text(problem.summary.clone())
             .font(type_::SECONDARY)
             .color(colors().text);
@@ -252,15 +258,15 @@ fn start_row(state: &State) -> El {
     });
     let start = Button::new("Ingest")
         .variant(ButtonVariant::Contrast)
-        .disabled(!state.can_start_ingest())
+        .disabled(!ingest.can_start(settings))
         .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.start_ingest(transaction);
         })
         .build(kit())
         .key("start-ingest");
-    let total = state
-        .amount_to_copy()
+    let total = ingest
+        .amount_to_copy(settings)
         .map(|amount| files_and_size("total", files_text(amount.files), amount.bytes));
     row()
         .w_full()

@@ -58,7 +58,10 @@ fn open_saving_through(folder: &TempDir, disk: &WorkGate) -> Harness {
 
 fn ask_to_discard(app: &mut Harness) {
     press_button(app, "Discard");
-    assert!(matches!(app.state().overlay, Overlay::ConfirmDiscard(_)));
+    assert!(matches!(
+        app.state().overlay.top,
+        Overlay::ConfirmDiscard(_)
+    ));
 }
 
 fn confirm_and_wait_for_the_photos(app: &mut Harness) {
@@ -175,7 +178,7 @@ fn the_question_names_one_photo_counts_several_and_keeps_them_unless_answered_di
     ask_to_discard(&mut app);
     assert!(app.shows_text("a.jpg"));
     app.press(Key::Enter);
-    assert!(matches!(app.state().overlay, Overlay::None));
+    assert!(matches!(app.state().overlay.top, Overlay::None));
 
     app.key_with(Key::Command('a'), command());
     make_unreadable(&folder.path().join("b.jpg"));
@@ -188,7 +191,7 @@ fn the_question_names_one_photo_counts_several_and_keeps_them_unless_answered_di
     ask_to_discard(&mut app);
     app.click("cancel-discard");
 
-    assert!(matches!(app.state().overlay, Overlay::None));
+    assert!(matches!(app.state().overlay.top, Overlay::None));
     assert_eq!(unsaved_names(&app), ["a.jpg", "b.jpg"]);
     assert_eq!(shown_rating(&app, "a.jpg"), Rating::new(4).unwrap());
 }
@@ -339,7 +342,7 @@ fn a_video_is_discarded_and_counted_beside_the_photo_of_its_name() {
     repair(&video_sidecar, &sidecar);
 
     ask_to_discard(&mut app);
-    let Overlay::ConfirmDiscard(question) = &app.state().overlay else {
+    let Overlay::ConfirmDiscard(question) = &app.state().overlay.top else {
         unreachable!();
     };
     assert_eq!(question.subject(), "2 files");
@@ -418,7 +421,7 @@ fn nothing_is_discarded_while_a_file_operation_holds_the_photos() {
 
     press_button(&mut app, "Discard");
 
-    assert!(matches!(app.state().overlay, Overlay::None));
+    assert!(matches!(app.state().overlay.top, Overlay::None));
     assert!(app.shows_text("Wait for the copy, move or rename in progress to finish"));
     release_the_file_operation(&mut app);
     app.wait_for_the_file_operation();

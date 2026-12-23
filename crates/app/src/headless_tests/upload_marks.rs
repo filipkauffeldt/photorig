@@ -24,12 +24,12 @@ fn index_of(app: &Harness, photo: &Path) -> usize {
 
 fn mark_photo(app: &mut Harness, photo: &Path, mark: UploadMark) {
     app.runtime
-        .update(|state, _| state.uploads.set_mark(photo.to_owned(), mark));
+        .update(|state, _| state.uploads.marks.set_mark(photo.to_owned(), mark));
     app.settle();
 }
 
 fn mark_of(app: &Harness, photo: &Path) -> Option<UploadMark> {
-    app.state().uploads.mark_of(photo)
+    app.state().uploads.marks.mark_of(photo)
 }
 
 fn show_folder(app: &mut Harness, folder: &TempDir) {

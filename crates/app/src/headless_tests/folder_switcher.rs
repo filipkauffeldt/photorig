@@ -95,7 +95,7 @@ impl Harness {
     }
 
     fn switcher_is_open(&self) -> bool {
-        matches!(self.state().overlay, Overlay::FolderSwitcher)
+        matches!(self.state().overlay.top, Overlay::FolderSwitcher)
     }
 
     fn view_together(&mut self, folders: &[&TempDir]) {
@@ -799,6 +799,7 @@ fn the_open_views_card_counts_toward_the_limit() {
 
     assert!(
         app.state()
+            .folder
             .is_the_open_view(&app.state().folder_list.switcher_cards()[0])
     );
     assert_eq!(app.state().folder_list.switcher_cards().len(), 5);
@@ -1017,7 +1018,7 @@ fn the_cards_are_laid_out_as_the_fit_rule_says() {
 
 impl Harness {
     fn preview_views(&self) -> Vec<ViewedFolders> {
-        let shown = self.state().settings_window();
+        let shown = self.state().overlay.settings_window();
         (shown.iter())
             .flat_map(|window| &window.switcher_preview)
             .map(|card| card.folders.clone())
@@ -1051,6 +1052,7 @@ fn the_settings_preview_shows_the_views_the_switcher_would_show_in_the_same_orde
     assert_eq!(in_the_preview, app.switcher_cards());
     assert!(
         app.state()
+            .folder
             .is_the_open_view(&app.state().folder_list.switcher_cards()[0])
     );
 }

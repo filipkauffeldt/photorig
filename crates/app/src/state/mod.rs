@@ -60,6 +60,7 @@ mod mouse_buttons;
 mod name_samples;
 mod notices;
 mod overlay;
+mod overlay_stack;
 mod paging;
 mod pane_details;
 mod photo_holds;
@@ -102,8 +103,6 @@ mod wheel_travel;
 mod window;
 mod zoom;
 
-use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use photorig_core::ImageId;
@@ -112,11 +111,11 @@ use rune::{Mods, Tx, Waker};
 use crate::config_files::ConfigFiles;
 use crate::ingest::IngestState;
 use crate::keys::Keys;
-use crate::library::{FilesNotShown, Item};
+use crate::library::Item;
 use crate::loader::{Loader, LoaderEvent, ReadFacts, ThumbnailCache};
 use crate::metadata::{EditedPhotos, MemoryStore};
 use crate::settings::Settings;
-use crate::sidebar_layout::SidebarLayout;
+use crate::sidebar_layout::SavedSidebarLayout;
 use crate::voice_memo::VoiceMemos;
 use crate::work_gate::WorkGate;
 
@@ -124,10 +123,11 @@ use browsing::Travel;
 pub(crate) use browsing::{
     Browsing, GridSection, Order, RangeInputs, Selection, ViewMode, compare_in_sort_order,
 };
-use menus::Menus;
+pub(crate) use menus::Menus;
 use metadata_save_progress::SavingMetadata;
-use notices::Notices;
-use uploads_ui::UploadsUi;
+pub(crate) use notices::Notices;
+pub(crate) use overlay_stack::OverlayStack;
+pub(crate) use uploads_ui::UploadsUi;
 
 pub(crate) use about::{LicenceListLine, PHOTORIG, ShownLicence, licence_list_lines};
 #[cfg(test)]
@@ -156,7 +156,6 @@ pub(crate) use grid::{GridLayout, PointerPosition, cell_key};
 pub(crate) use grid_lines::{GridLine, GridLines};
 pub(crate) use header::{header_folds_its_filters, header_shortens_its_sort};
 pub(crate) use histograms::Histograms;
-use histograms::{AwaitedHistogram, KeptHistogram};
 pub(crate) use ingest_sheet::IngestPath;
 pub(crate) use inspector::Inspector;
 pub(crate) use loupe::Loupe;
@@ -178,7 +177,7 @@ use photo_holds::{HoldingWork, PhotoHolds};
 use photos::unculled_record;
 pub(crate) use photos::{Photos, Placeholder, Placeholders};
 pub(crate) use picture_sources::PictureSources;
-pub(crate) use refresh::{Refresh, is_refreshing_folder, refresh_turn_is_playing, refresh_turns};
+pub(crate) use refresh::Refresh;
 pub(crate) use resize_choice::ResizeChoice;
 pub(crate) use rotation::{QuarterTurns, Turn};
 pub(crate) use saved_filters::SavedFilterEditor;
@@ -196,7 +195,7 @@ pub(crate) use update_status::{
 };
 pub(crate) use updates::Updates;
 pub(crate) use uploads::{
-    CanceledPreparation, QueuedUpload, UploadJobView, UploadMark, UploadPhase, Uploads,
+    CanceledPreparation, QueuedUpload, UploadJobView, UploadMark, UploadMarks, UploadPhase, Uploads,
 };
 pub(crate) use voice_memo::voice_memo_of_focused_photo;
 
@@ -204,12 +203,12 @@ pub(crate) use marking::{AutoAdvance, Mark};
 pub(crate) use menus::FolderMenuTarget;
 pub(crate) use watermark_choice::{MarkKind, WatermarkChoice};
 pub(crate) use wheel_travel::WheelTravel;
-use window::{WindowLayout, width_beside_the_panels};
+pub(crate) use window::WindowLayout;
+use window::width_beside_the_panels;
 pub(crate) use zoom::{ZoomStep, ZoomedDetail, ZoomedPicture};
 
 pub(crate) struct State {
     pub(crate) folder: Folder,
-    pub(crate) files_not_shown: FilesNotShown,
     pub(crate) photos: Photos,
     pub(crate) browsing: Browsing,
     pub(crate) loupe: Loupe,
@@ -223,8 +222,7 @@ pub(crate) struct State {
     pub(crate) config: ConfigFiles,
     settings_writer: SettingsWriter,
     pub(crate) wheel_travel: WheelTravel,
-    pub(crate) overlay: Overlay,
-    beneath: Vec<Overlay>,
+    pub(crate) overlay: OverlayStack,
     pub(crate) folder_list: FolderList,
     pub(crate) refresh: Refresh,
     pub(crate) folder_listing: FolderListing,
@@ -242,12 +240,10 @@ pub(crate) struct State {
     pub(crate) inspector: Inspector,
     pub(crate) metadata_tools: MetadataTools,
     pub(crate) notices: Notices,
-    histograms: HashMap<ImageId, KeptHistogram>,
-    histogram_awaited: Option<AwaitedHistogram>,
+    pub(crate) histograms: Histograms,
     pub(crate) uploads: Uploads,
     pub(crate) uploads_ui: UploadsUi,
-    pub(crate) sidebar_layout: SidebarLayout,
-    sidebar_layout_file: Option<PathBuf>,
+    pub(crate) sidebar_layout: SavedSidebarLayout,
     pub(crate) menus: Menus,
     pub(crate) file_history: FileHistory,
     pub(crate) updates: Updates,
@@ -258,7 +254,6 @@ impl State {
         let width_beside_panels = width_beside_the_panels(window_width);
         let mut state = Self {
             folder: Folder::default(),
-            files_not_shown: FilesNotShown::default(),
             photos: Photos::listing(items),
             browsing: Browsing::new(width_beside_panels),
             loupe: Loupe::default(),
@@ -273,8 +268,7 @@ impl State {
             config: ConfigFiles::default(),
             settings_writer: SettingsWriter::new(),
             wheel_travel: WheelTravel::default(),
-            overlay: Overlay::default(),
-            beneath: Vec::new(),
+            overlay: OverlayStack::default(),
             folder_list: FolderList::new(),
             refresh: Refresh::default(),
             folder_listing: FolderListing::new(),
@@ -291,12 +285,10 @@ impl State {
             background_opens: BackgroundOpens::default(),
             inspector: Inspector::default(),
             metadata_tools: MetadataTools::new(),
-            histograms: HashMap::new(),
-            histogram_awaited: None,
+            histograms: Histograms::default(),
             uploads: Uploads::new(),
             uploads_ui: UploadsUi::new(),
-            sidebar_layout: SidebarLayout::default(),
-            sidebar_layout_file: None,
+            sidebar_layout: SavedSidebarLayout::default(),
             menus: Menus::new(),
             file_history: FileHistory::new(),
             updates: Updates::default(),
@@ -487,7 +479,7 @@ impl State {
         self.photos.recount(
             self.browsing.filter(),
             &self.metadata,
-            &self.uploads,
+            &self.uploads.marks,
             &self.settings.saved_filters,
             self.folder.is_several(),
         );
@@ -499,7 +491,7 @@ impl State {
             self.photos.placeholders(),
             self.browsing.filter(),
             &self.metadata,
-            &self.uploads,
+            &self.uploads.marks,
             self.settings.general.sorting(),
             &self.folder_ranks(),
         )

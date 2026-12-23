@@ -78,13 +78,17 @@ fn tab_page(state: &State, window: &SettingsWindow, popups: &mut Vec<El>) -> El 
         .gap(space::L)
         .child(page_header(window.tab));
     match window.tab {
-        SettingsTab::General => page.child(general::general_settings(state)),
+        SettingsTab::General => page.child(general::general_settings(&state.settings)),
         SettingsTab::Display => page.child(display::display_settings(state, window, popups)),
-        SettingsTab::Keyboard => page.child(keyboard::keyboard_settings(state, window)),
-        SettingsTab::Editor => page.child(editor::editor_settings(state, window)),
+        SettingsTab::Keyboard => page.child(keyboard::keyboard_settings(
+            &state.keys,
+            &state.notices,
+            window,
+        )),
+        SettingsTab::Editor => page.child(editor::editor_settings(&state.settings, window)),
         SettingsTab::Metadata => page.child(metadata::metadata_settings(state, window)),
         SettingsTab::Ingest => page.child(ingest::ingest_settings(state)),
-        SettingsTab::Upload => page.child(upload::upload_settings(state, window)),
+        SettingsTab::Upload => page.child(upload::upload_settings(&state.uploads_ui, window)),
         SettingsTab::About => page.child(about::about_settings(state, window)),
     }
 }

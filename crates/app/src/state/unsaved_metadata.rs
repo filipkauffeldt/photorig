@@ -6,7 +6,7 @@ use photorig_meta::MetadataChange;
 use rune::Tx;
 
 use super::changed_while_away::ChangedPhoto;
-use super::{HoldingWork, JobProgress, Overlay, Photos, State};
+use super::{FolderList, HoldingWork, JobProgress, Overlay, Photos, State};
 use crate::error::AppError;
 use crate::library::file_name;
 use crate::metadata::one_file_per_photo;
@@ -80,12 +80,12 @@ impl State {
         if !asked.is_empty() {
             let subject = name_or_count(&asked, &self.photos);
             let question = DiscardQuestion { asked, subject };
-            self.open_dialog_over(Overlay::ConfirmDiscard(question));
+            self.overlay.open_over(Overlay::ConfirmDiscard(question));
         }
     }
 
     pub(crate) fn discard_unsaved_metadata(&mut self) {
-        let Overlay::ConfirmDiscard(question) = &mut self.overlay else {
+        let Overlay::ConfirmDiscard(question) = &mut self.overlay.top else {
             return;
         };
         let mut asked = std::mem::take(question).asked;
@@ -100,7 +100,8 @@ impl State {
         self.forget_history_of_photos_at(&photos);
         self.notices.dismiss_metadata_undo_toast();
         self.metadata.discard_unsaved(asked);
-        self.forget_readings_of_folders_holding(files.iter().map(PathBuf::as_path));
+        self.folder_list
+            .forget_readings_of_folders_holding(files.iter().map(PathBuf::as_path));
         self.read_discarded_photos_again(photos);
     }
 
@@ -119,7 +120,8 @@ impl State {
         let indices: Vec<usize> = still_listed.iter().map(|one| one.index).collect();
         self.forget_history_of_photos_at(&indices);
         // Leaving a folder while its photos were read kept what they showed then.
-        self.forget_readings_of_folders_holding(paths.iter().map(PathBuf::as_path));
+        self.folder_list
+            .forget_readings_of_folders_holding(paths.iter().map(PathBuf::as_path));
         self.show_changed_photos(still_listed, transaction);
         self.release_photos(&[], Vec::new());
     }
@@ -129,16 +131,6 @@ impl State {
             .filter_map(|&index| Some(self.photos.record(index)?.id))
             .collect();
         self.metadata.forget_history_of(&photos);
-    }
-
-    fn forget_readings_of_folders_holding<'file>(
-        &mut self,
-        files: impl Iterator<Item = &'file Path>,
-    ) {
-        let folders: HashSet<&Path> = files.filter_map(Path::parent).collect();
-        for folder in folders {
-            self.folder_list.forget_the_readings_of(folder);
-        }
     }
 
     // The photos are held meanwhile, so no file operation moves them and later edits are not
@@ -165,6 +157,18 @@ impl State {
                 "Cannot read the photos again",
                 &AppError::SpawnWorkerThread { source },
             );
+        }
+    }
+}
+
+impl FolderList {
+    fn forget_readings_of_folders_holding<'file>(
+        &mut self,
+        files: impl Iterator<Item = &'file Path>,
+    ) {
+        let folders: HashSet<&Path> = files.filter_map(Path::parent).collect();
+        for folder in folders {
+            self.forget_the_readings_of(folder);
         }
     }
 }

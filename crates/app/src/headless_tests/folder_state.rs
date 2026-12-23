@@ -353,7 +353,9 @@ const CURSOR_ON_D: &str = "cursor = \"d.jpg\"";
 
 impl Harness {
     fn saved_folder_state(&self) -> String {
-        self.state().wait_for_the_folder_views_to_be_written();
+        self.state()
+            .folder_list
+            .wait_for_the_folder_views_to_be_written();
         std::fs::read_to_string(self.config_file(SAVED_STATE_FILE)).unwrap_or_default()
     }
 
@@ -364,7 +366,9 @@ impl Harness {
     fn wait_for_the_state_to_be_saved(&mut self) {
         self.runtime.frame(1.5);
         self.runtime.frame(1.5);
-        self.state().wait_for_the_folder_views_to_be_written();
+        self.state()
+            .folder_list
+            .wait_for_the_folder_views_to_be_written();
     }
 
     fn restarted(self) -> Harness {

@@ -39,41 +39,6 @@ impl Updates {
     pub(crate) fn use_source(&mut self, source: Arc<dyn UpdateSource>) {
         self.source = Some(source);
     }
-}
-
-impl State {
-    pub(crate) fn begin_updates(&mut self, source: Option<Arc<dyn UpdateSource>>) {
-        let Some(source) = source else {
-            return;
-        };
-        self.updates.use_source(source);
-        match self.settings.updates.check_at_startup {
-            None => self.ask_whether_to_check_at_startup(),
-            Some(true) => self.start_update_check(true),
-            Some(false) => {}
-        }
-    }
-
-    fn ask_whether_to_check_at_startup(&mut self) {
-        if matches!(self.overlay, Overlay::None) {
-            self.overlay = Overlay::UpdateQuestion;
-        }
-    }
-
-    pub(crate) fn answer_update_question(&mut self, checks_at_startup: bool) {
-        self.settings.updates.check_at_startup = Some(checks_at_startup);
-        self.save_settings();
-        self.close_overlay();
-        if checks_at_startup {
-            self.start_update_check(true);
-        }
-    }
-
-    pub(crate) fn toggle_update_checks_at_startup(&mut self) {
-        let checks = self.settings.updates.check_at_startup == Some(true);
-        self.settings.updates.check_at_startup = Some(!checks);
-        self.save_settings();
-    }
 
     pub(crate) fn check_for_updates_now(&mut self) {
         self.start_update_check(false);
@@ -83,8 +48,8 @@ impl State {
         let Some(source) = self.idle_update_source() else {
             return;
         };
-        self.updates.status = UpdateStatus::Checking;
-        let post = self.updates.inbox.post();
+        self.status = UpdateStatus::Checking;
+        let post = self.inbox.post();
         let started = spawn_update_work("check", move || {
             let outcome = source.check();
             post.send(UpdateMessage::Checked {
@@ -96,20 +61,20 @@ impl State {
     }
 
     pub(crate) fn download_offered_update(&mut self) {
-        let Some(offer) = self.updates.status.offer().cloned() else {
+        let Some(offer) = self.status.offer().cloned() else {
             return;
         };
         let Some(source) = self.idle_update_source() else {
             return;
         };
-        self.updates.status = UpdateStatus::Downloading {
+        self.status = UpdateStatus::Downloading {
             offer,
             progress: DownloadProgress {
                 received_bytes: 0,
                 total_bytes: None,
             },
         };
-        let post = self.updates.inbox.post();
+        let post = self.inbox.post();
         let started = spawn_update_work("download", move || {
             let outcome = download_reporting_progress(source.as_ref(), &post);
             post.send(UpdateMessage::Downloaded(outcome));
@@ -117,12 +82,133 @@ impl State {
         self.note_unstarted_update_work(started);
     }
 
+    fn apply_update_message(&mut self, message: UpdateMessage) {
+        match message {
+            UpdateMessage::Checked {
+                at_startup,
+                outcome,
+            } => self.note_update_check(at_startup, outcome),
+            UpdateMessage::Downloading(progress) => self.note_download_progress(progress),
+            UpdateMessage::Downloaded(outcome) => self.note_download_finished(outcome),
+            UpdateMessage::Installed(outcome) => self.note_install_finished(outcome),
+        }
+    }
+
+    fn note_update_check(
+        &mut self,
+        at_startup: bool,
+        outcome: Result<Option<UpdateOffer>, UpdateProblem>,
+    ) {
+        self.status = match outcome {
+            Ok(None) => UpdateStatus::UpToDate,
+            Ok(Some(offer)) => {
+                self.notice_shown |= at_startup;
+                UpdateStatus::Available(offer)
+            }
+            Err(problem) => {
+                eprintln!("updates: check failed: {problem}");
+                UpdateStatus::CheckFailed(problem.to_string())
+            }
+        };
+    }
+
+    fn note_download_progress(&mut self, latest: DownloadProgress) {
+        if let UpdateStatus::Downloading { progress, .. } = &mut self.status {
+            *progress = latest;
+        }
+    }
+
+    fn note_download_finished(&mut self, outcome: Result<(), UpdateProblem>) {
+        let Some(offer) = self.status.offer().cloned() else {
+            return;
+        };
+        self.status = match outcome {
+            Ok(()) => UpdateStatus::ReadyToRestart(offer),
+            Err(problem) => failed_update(offer, &problem),
+        };
+    }
+
+    fn note_install_finished(&mut self, outcome: Result<Installed, UpdateProblem>) {
+        let Some(offer) = self.status.offer().cloned() else {
+            return;
+        };
+        match outcome {
+            Ok(Installed::DiskImageOpened { path }) => {
+                self.status = UpdateStatus::DiskImageOpened { offer, path };
+            }
+            Ok(Installed::ReadyToStart(relaunch)) => {
+                self.ready_to_start = Some(relaunch);
+                self.status = UpdateStatus::Installed(offer);
+            }
+            Err(problem) => self.status = failed_update(offer, &problem),
+        }
+    }
+
+    fn note_unstarted_update_work(&mut self, started: Result<(), std::io::Error>) {
+        let Err(error) = started else {
+            return;
+        };
+        let message = format!("can't start the update work: {error}");
+        eprintln!("updates: {message}");
+        self.status = match self.status.offer().cloned() {
+            Some(offer) => UpdateStatus::Failed { offer, message },
+            None => UpdateStatus::CheckFailed(message),
+        };
+    }
+
+    fn idle_update_source(&self) -> Option<Arc<dyn UpdateSource>> {
+        match self.status.is_busy() {
+            true => None,
+            false => self.source.clone(),
+        }
+    }
+
+    pub(crate) fn put_off_the_update_notice(&mut self) {
+        self.notice_shown = false;
+    }
+}
+
+impl State {
+    pub(crate) fn begin_updates(&mut self, source: Option<Arc<dyn UpdateSource>>) {
+        let Some(source) = source else {
+            return;
+        };
+        self.updates.use_source(source);
+        match self.settings.updates.check_at_startup {
+            None => self.ask_whether_to_check_at_startup(),
+            Some(true) => self.updates.start_update_check(true),
+            Some(false) => {}
+        }
+    }
+
+    fn ask_whether_to_check_at_startup(&mut self) {
+        if matches!(self.overlay.top, Overlay::None) {
+            self.overlay.top = Overlay::UpdateQuestion;
+        }
+    }
+
+    pub(crate) fn answer_update_question(&mut self, checks_at_startup: bool) {
+        self.settings.updates.check_at_startup = Some(checks_at_startup);
+        self.save_settings();
+        self.close_overlay();
+        if checks_at_startup {
+            self.updates.start_update_check(true);
+        }
+    }
+
+    pub(crate) fn toggle_update_checks_at_startup(&mut self) {
+        let checks = self.settings.updates.check_at_startup == Some(true);
+        self.settings.updates.check_at_startup = Some(!checks);
+        self.save_settings();
+    }
+
     pub(crate) fn restart_wait(&self) -> RestartWait {
         if !self.metadata.unsaved().is_empty() {
             return RestartWait::UnsavedMetadata;
         }
         let waits_for_ingest = !self.ingest.is_idle();
-        let waits_for_uploads = self.uploads.unfinished_count() > 0 || self.uploads.is_preparing();
+        let waits_for_uploads =
+            self.uploads.unfinished_count() > 0 || self.uploads.preparations.is_preparing();
         let waits_for_work = !self.batch_jobs.is_idle();
         match (waits_for_ingest, waits_for_uploads, waits_for_work) {
             (false, false, false) => RestartWait::Nothing,
@@ -149,14 +235,14 @@ impl State {
         let started = spawn_update_work("install", move || {
             post.send(UpdateMessage::Installed(source.install()));
         });
-        self.note_unstarted_update_work(started);
+        self.updates.note_unstarted_update_work(started);
     }
 
     pub(crate) fn apply_update_messages(&mut self, transaction: &mut Tx) -> bool {
         let messages = self.updates.inbox.take();
         let mut changed = !messages.is_empty();
         for message in messages {
-            self.apply_update_message(message);
+            self.updates.apply_update_message(message);
         }
         if self.restart_wait() == RestartWait::Nothing
             && let Some(relaunch) = self.updates.ready_to_start.take()
@@ -165,68 +251,6 @@ impl State {
             changed = true;
         }
         changed
-    }
-
-    fn apply_update_message(&mut self, message: UpdateMessage) {
-        match message {
-            UpdateMessage::Checked {
-                at_startup,
-                outcome,
-            } => self.note_update_check(at_startup, outcome),
-            UpdateMessage::Downloading(progress) => self.note_download_progress(progress),
-            UpdateMessage::Downloaded(outcome) => self.note_download_finished(outcome),
-            UpdateMessage::Installed(outcome) => self.note_install_finished(outcome),
-        }
-    }
-
-    fn note_update_check(
-        &mut self,
-        at_startup: bool,
-        outcome: Result<Option<UpdateOffer>, UpdateProblem>,
-    ) {
-        self.updates.status = match outcome {
-            Ok(None) => UpdateStatus::UpToDate,
-            Ok(Some(offer)) => {
-                self.updates.notice_shown |= at_startup;
-                UpdateStatus::Available(offer)
-            }
-            Err(problem) => {
-                eprintln!("updates: check failed: {problem}");
-                UpdateStatus::CheckFailed(problem.to_string())
-            }
-        };
-    }
-
-    fn note_download_progress(&mut self, latest: DownloadProgress) {
-        if let UpdateStatus::Downloading { progress, .. } = &mut self.updates.status {
-            *progress = latest;
-        }
-    }
-
-    fn note_download_finished(&mut self, outcome: Result<(), UpdateProblem>) {
-        let Some(offer) = self.updates.status.offer().cloned() else {
-            return;
-        };
-        self.updates.status = match outcome {
-            Ok(()) => UpdateStatus::ReadyToRestart(offer),
-            Err(problem) => failed_update(offer, &problem),
-        };
-    }
-
-    fn note_install_finished(&mut self, outcome: Result<Installed, UpdateProblem>) {
-        let Some(offer) = self.updates.status.offer().cloned() else {
-            return;
-        };
-        match outcome {
-            Ok(Installed::DiskImageOpened { path }) => {
-                self.updates.status = UpdateStatus::DiskImageOpened { offer, path };
-            }
-            Ok(Installed::ReadyToStart(relaunch)) => {
-                self.updates.ready_to_start = Some(relaunch);
-                self.updates.status = UpdateStatus::Installed(offer);
-            }
-            Err(problem) => self.updates.status = failed_update(offer, &problem),
-        }
     }
 
     fn start_the_installed_version(&mut self, transaction: &mut Tx, relaunch: Relaunch) {
@@ -251,36 +275,13 @@ impl State {
         }
     }
 
-    fn note_unstarted_update_work(&mut self, started: Result<(), std::io::Error>) {
-        let Err(error) = started else {
-            return;
-        };
-        let message = format!("can't start the update work: {error}");
-        eprintln!("updates: {message}");
-        self.updates.status = match self.updates.status.offer().cloned() {
-            Some(offer) => UpdateStatus::Failed { offer, message },
-            None => UpdateStatus::CheckFailed(message),
-        };
-    }
-
-    fn idle_update_source(&self) -> Option<Arc<dyn UpdateSource>> {
-        match self.updates.status.is_busy() {
-            true => None,
-            false => self.updates.source.clone(),
-        }
-    }
-
-    pub(crate) fn put_off_the_update_notice(&mut self) {
-        self.updates.notice_shown = false;
-    }
-
     pub(crate) fn open_release_notes(&mut self) {
         let has_notes = (self.updates.status.offer()).is_some_and(|offer| !offer.notes.is_empty());
-        if !has_notes || matches!(self.overlay, Overlay::ReleaseNotes) {
+        if !has_notes || matches!(self.overlay.top, Overlay::ReleaseNotes) {
             return;
         }
         self.commit_open_field();
-        self.open_dialog_over(Overlay::ReleaseNotes);
+        self.overlay.open_over(Overlay::ReleaseNotes);
     }
 }
 

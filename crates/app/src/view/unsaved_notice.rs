@@ -8,7 +8,7 @@ use crate::theme::kit;
 
 pub(super) fn unsaved_notice(state: &State) -> Option<El> {
     if matches!(
-        state.overlay,
+        state.overlay.top,
         Overlay::QuitConfirmation | Overlay::ConfirmDiscard(_)
     ) {
         return None;

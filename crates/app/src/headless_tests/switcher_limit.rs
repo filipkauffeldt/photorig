@@ -24,6 +24,7 @@ fn maximum(app: &Harness) -> usize {
 
 fn box_text(app: &Harness) -> String {
     app.state()
+        .overlay
         .settings_window()
         .unwrap()
         .switcher_limit

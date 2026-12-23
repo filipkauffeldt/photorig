@@ -29,7 +29,7 @@ fn record_send(app: &mut Harness, index: usize, outcome: KeptMark, seconds: i64,
                 destination: Arc::from(place),
             }),
         };
-        state.uploads.add_send(photo, attempt);
+        state.uploads.marks.add_send(photo, attempt);
     });
     app.settle();
 }

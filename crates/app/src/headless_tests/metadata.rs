@@ -166,7 +166,7 @@ fn code_files_chosen_in_settings_apply_to_typing_at_once() {
     app.runtime.resolve_file_dialog(Some(codes)).unwrap();
     app.settle();
     assert_eq!(
-        app.state().settings_window().unwrap().tab,
+        app.state().overlay.settings_window().unwrap().tab,
         SettingsTab::Metadata
     );
     app.click("close-settings");
@@ -342,7 +342,7 @@ fn undo_in_a_notice_works_while_the_copy_fields_popover_is_open() {
     app.click_text("Undo");
 
     assert_eq!(fields_of(&app, 1).headline.as_deref(), Some("Mine"));
-    assert!(matches!(app.state().overlay, Overlay::CopyFields));
+    assert!(matches!(app.state().overlay.top, Overlay::CopyFields));
 }
 
 const CHEMNITZ_TEMPLATE: &str = r#"
@@ -401,7 +401,7 @@ fn applying_a_template_fills_every_selected_photo_from_its_own_name_as_one_undo_
     }
     assert_eq!(fields_of(&app, 3), untouched);
     assert!(app.shows_text("Applied 1 field to 3 photos"));
-    assert!(matches!(app.state().overlay, Overlay::None));
+    assert!(matches!(app.state().overlay.top, Overlay::None));
     app.click_text("Undo");
     assert!((0..3).all(|index| fields_of(&app, index) == untouched));
     assert_eq!(app.state().settings.metadata_template, Some(template));
@@ -549,7 +549,7 @@ fn the_picker_opens_from_the_key_and_the_button_closes_on_escape_and_remembers_b
     app.command_key('t');
     assert!(app.shows("template-picker") && app.shows_text("No templates"));
     app.press(Key::Escape);
-    assert!(matches!(app.state().overlay, Overlay::None));
+    assert!(matches!(app.state().overlay.top, Overlay::None));
     app.click("apply-template");
     app.click("template-browse-file");
     app.runtime.resolve_file_dialog(Some(browsed)).unwrap();
@@ -580,11 +580,11 @@ fn clicking_the_template_name_opens_the_picker_and_choosing_changes_no_photo() {
     let before = untouched_cities(&app);
 
     app.click("template-name");
-    assert!(matches!(app.state().overlay, Overlay::TemplatePicker));
+    assert!(matches!(app.state().overlay.top, Overlay::TemplatePicker));
     assert!(app.shows_text("Choose template"));
     app.click("template1");
 
-    assert!(matches!(app.state().overlay, Overlay::None));
+    assert!(matches!(app.state().overlay.top, Overlay::None));
     assert_eq!(app.state().settings.metadata_template, Some(second));
     assert_eq!(untouched_cities(&app), before);
     assert!(!app.shows_text("Applied 1 field to 3 photos"));
@@ -599,7 +599,7 @@ fn apply_and_the_shortcut_apply_the_active_template_at_once_as_one_undo_step_eac
     let before = untouched_cities(&app);
 
     app.click("apply-template");
-    assert!(matches!(app.state().overlay, Overlay::None));
+    assert!(matches!(app.state().overlay.top, Overlay::None));
     assert!(
         untouched_cities(&app)
             .iter()
@@ -610,7 +610,7 @@ fn apply_and_the_shortcut_apply_the_active_template_at_once_as_one_undo_step_eac
     assert_eq!(untouched_cities(&app), before);
 
     app.command_key('t');
-    assert!(matches!(app.state().overlay, Overlay::None));
+    assert!(matches!(app.state().overlay.top, Overlay::None));
     assert!(
         untouched_cities(&app)
             .iter()
@@ -629,15 +629,15 @@ fn without_an_active_template_the_row_says_so_and_apply_and_the_shortcut_open_th
     assert!(app.shows_text("No template"));
 
     app.click("apply-template");
-    assert!(matches!(app.state().overlay, Overlay::TemplatePicker));
+    assert!(matches!(app.state().overlay.top, Overlay::TemplatePicker));
     assert!(app.shows_text("Apply template"));
     assert_eq!(untouched_cities(&app), before);
     app.press(Key::Escape);
     app.command_key('t');
-    assert!(matches!(app.state().overlay, Overlay::TemplatePicker));
+    assert!(matches!(app.state().overlay.top, Overlay::TemplatePicker));
 
     app.click("template0");
-    assert!(matches!(app.state().overlay, Overlay::None));
+    assert!(matches!(app.state().overlay.top, Overlay::None));
     assert!(
         untouched_cities(&app)
             .iter()
@@ -656,7 +656,7 @@ fn the_right_click_menu_applies_the_active_template_without_a_dialog() {
     assert!(app.shows_text("Apply template") && !app.shows_text("Apply template…"));
     app.click("menu-apply-template");
 
-    assert!(matches!(app.state().overlay, Overlay::None));
+    assert!(matches!(app.state().overlay.top, Overlay::None));
     assert_eq!(city_in(&app, 0).as_deref(), Some("Chemnitz"));
 }
 
@@ -744,7 +744,7 @@ fn the_right_click_menu_uses_the_checked_fields_and_offers_templates() {
     assert_eq!(pasted.city.as_deref(), Some("Bonn"));
     open_menu_on(&mut app, 1);
     app.click("menu-apply-template");
-    assert!(matches!(app.state().overlay, Overlay::TemplatePicker));
+    assert!(matches!(app.state().overlay.top, Overlay::TemplatePicker));
 }
 
 pub(super) const AGENCY_TEMPLATE: &str = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/">

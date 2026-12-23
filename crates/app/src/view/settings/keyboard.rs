@@ -3,23 +3,24 @@ use rune::{Chord, El, ScrollSpec, Tx, col, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Keybind, TextInput};
 
 use crate::action_names::{NAMED_ACTIONS, action_name};
-use crate::state::{Capture, SettingsWindow, State};
+use crate::keys::Keys;
+use crate::state::{Capture, Notices, SettingsWindow, State};
 use crate::theme::{colors, kit, size, space, type_};
 use crate::view::overlay_scroll::overlay_scrolled;
 use crate::view::stops::{ringed, typing_stop};
 
-pub(super) fn keyboard_settings(state: &State, window: &SettingsWindow) -> El {
+pub(super) fn keyboard_settings(keys: &Keys, notices: &Notices, window: &SettingsWindow) -> El {
     let rows = NAMED_ACTIONS
         .iter()
-        .filter(|&&(action, name)| matches_search(state, window, action, name))
-        .map(|&(action, name)| binding_row(state, window, action, name));
+        .filter(|&&(action, name)| matches_search(keys, window, action, name))
+        .map(|&(action, name)| binding_row(keys, window, action, name));
     col()
         .w_full()
         .grow(1.0)
         .min_h(0.0)
         .gap(space::M)
         .child(toolbar(window))
-        .children(keymap_notes(state))
+        .children(keymap_notes(keys, notices))
         .child(overlay_scrolled(
             col()
                 .key("bindings")
@@ -33,11 +34,10 @@ pub(super) fn keyboard_settings(state: &State, window: &SettingsWindow) -> El {
         ))
 }
 
-fn matches_search(state: &State, window: &SettingsWindow, action: Action, name: &str) -> bool {
+fn matches_search(keys: &Keys, window: &SettingsWindow, action: Action, name: &str) -> bool {
     let wanted = window.action_search.text.to_lowercase();
     name.to_lowercase().contains(&wanted)
-        || state
-            .keys
+        || keys
             .chords_of(action)
             .any(|chord| chord.label().to_lowercase() == wanted)
 }
@@ -49,6 +49,7 @@ fn toolbar(window: &SettingsWindow) -> El {
         .width(None)
         .on_edit_opt(|state: &mut State| {
             state
+                .overlay
                 .settings_window_mut()
                 .map(|window| &mut window.action_search)
         })
@@ -76,13 +77,12 @@ fn toolbar(window: &SettingsWindow) -> El {
         .child(reset.key("reset-keymap"))
 }
 
-fn keymap_notes(state: &State) -> Option<El> {
-    let problems = state
-        .notices
+fn keymap_notes(keys: &Keys, notices: &Notices) -> Option<El> {
+    let problems = notices
         .keymap_problems()
         .iter()
         .map(|problem| format!("keymap.toml: {problem}"));
-    let displaced = state.keys.displaced_defaults.iter().map(|displaced| {
+    let displaced = keys.displaced_defaults.iter().map(|displaced| {
         format!(
             "{} has no shortcut: {} is used by {}",
             action_name(displaced.action),
@@ -106,7 +106,7 @@ fn keymap_notes(state: &State) -> Option<El> {
     )
 }
 
-fn binding_row(state: &State, window: &SettingsWindow, action: Action, name: &'static str) -> El {
+fn binding_row(keys: &Keys, window: &SettingsWindow, action: Action, name: &'static str) -> El {
     let line = row()
         .key(format!("row-{action:?}"))
         .w_full()
@@ -123,12 +123,12 @@ fn binding_row(state: &State, window: &SettingsWindow, action: Action, name: &'s
             holder,
         } if wanting == action => line.children(conflict(chord, holder)),
         Capture::Recording(recording) if recording == action => line.child(recording_chip(action)),
-        _ => line.child(binding_button(state, action)),
+        _ => line.child(binding_button(keys, action)),
     }
 }
 
-fn binding_button(state: &State, action: Action) -> El {
-    let chords: Vec<Chord> = state.keys.chords_of(action).collect();
+fn binding_button(keys: &Keys, action: Action) -> El {
+    let chords: Vec<Chord> = keys.chords_of(action).collect();
     let chips = row().gap(space::XS).center_y();
     let chips = match chords.is_empty() {
         true => chips.child(text("—").font(type_::SECONDARY).color(colors().dim)),

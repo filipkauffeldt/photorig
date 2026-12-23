@@ -3,27 +3,27 @@ use rune_kit::{Button, ButtonVariant, SegmentedControl, Switch};
 
 use super::setting_row;
 use crate::build_info;
-use crate::settings::SortOrder;
+use crate::settings::{Settings, SortOrder};
 use crate::state::State;
 use crate::theme::{self, colors, kit, space, type_};
 use crate::view::stops::{segment_stops, switch_stop};
 
-pub(super) fn general_settings(state: &State) -> El {
+pub(super) fn general_settings(settings: &Settings) -> El {
     col()
         .w_full()
         .gap(space::M)
-        .child(setting_row("Auto-advance", auto_advance_switch(state)))
-        .child(setting_row("Show crop", show_crop_switch(state)))
+        .child(setting_row("Auto-advance", auto_advance_switch(settings)))
+        .child(setting_row("Show crop", show_crop_switch(settings)))
         .child(setting_row(
             "Show focus point",
-            show_focus_point_switch(state),
+            show_focus_point_switch(settings),
         ))
         .child(setting_row(
             "Show focus peaking",
-            show_focus_peaking_switch(state),
+            show_focus_peaking_switch(settings),
         ))
-        .child(sort_setting(state))
-        .child(setting_row("Reverse order", reverse_order_switch(state)))
+        .child(sort_setting(settings))
+        .child(setting_row("Reverse order", reverse_order_switch(settings)))
         .child(setting_row("Version", version_text()))
         .child(setting_row("Diagnostics", copy_diagnostics_button()))
 }
@@ -47,8 +47,8 @@ fn copy_diagnostics_button() -> El {
     button.key("copy-diagnostics")
 }
 
-fn show_crop_switch(state: &State) -> El {
-    let switch = Switch::new(state.settings.general.show_crop)
+fn show_crop_switch(settings: &Settings) -> El {
+    let switch = Switch::new(settings.general.show_crop)
         .label("Show crop")
         .hide_label();
     let toggle = |state: &mut State, transaction: &mut Tx| {
@@ -58,8 +58,8 @@ fn show_crop_switch(state: &State) -> El {
     switch_stop("show-crop-switch", switch, toggle)
 }
 
-fn show_focus_point_switch(state: &State) -> El {
-    let switch = Switch::new(state.settings.general.show_focus_point)
+fn show_focus_point_switch(settings: &Settings) -> El {
+    let switch = Switch::new(settings.general.show_focus_point)
         .label("Show focus point")
         .hide_label();
     let toggle = |state: &mut State, transaction: &mut Tx| {
@@ -69,8 +69,8 @@ fn show_focus_point_switch(state: &State) -> El {
     switch_stop("show-focus-point-switch", switch, toggle)
 }
 
-fn show_focus_peaking_switch(state: &State) -> El {
-    let switch = Switch::new(state.settings.general.show_focus_peaking)
+fn show_focus_peaking_switch(settings: &Settings) -> El {
+    let switch = Switch::new(settings.general.show_focus_peaking)
         .label("Show focus peaking")
         .hide_label();
     let toggle = |state: &mut State, transaction: &mut Tx| {
@@ -80,8 +80,8 @@ fn show_focus_peaking_switch(state: &State) -> El {
     switch_stop("show-focus-peaking-switch", switch, toggle)
 }
 
-fn auto_advance_switch(state: &State) -> El {
-    let switch = Switch::new(state.settings.general.auto_advance)
+fn auto_advance_switch(settings: &Settings) -> El {
+    let switch = Switch::new(settings.general.auto_advance)
         .label("Auto-advance")
         .hide_label();
     let toggle = |state: &mut State, transaction: &mut Tx| {
@@ -91,8 +91,8 @@ fn auto_advance_switch(state: &State) -> El {
     switch_stop("auto-advance-switch", switch, toggle)
 }
 
-fn reverse_order_switch(state: &State) -> El {
-    let switch = Switch::new(state.settings.general.reverse_sort)
+fn reverse_order_switch(settings: &Settings) -> El {
+    let switch = Switch::new(settings.general.reverse_sort)
         .label("Reverse order")
         .hide_label();
     let toggle = |state: &mut State, transaction: &mut Tx| {
@@ -102,18 +102,18 @@ fn reverse_order_switch(state: &State) -> El {
     switch_stop("reverse-order-switch", switch, toggle)
 }
 
-fn sort_setting(state: &State) -> El {
+fn sort_setting(settings: &Settings) -> El {
     col()
         .w_full()
         .gap(space::M)
         .child(text("Sort").font(type_::BODY).color(colors().muted))
-        .child(sort_choice(state))
+        .child(sort_choice(settings))
 }
 
-fn sort_choice(state: &State) -> El {
+fn sort_choice(settings: &Settings) -> El {
     let selected = SortOrder::ALL
         .iter()
-        .position(|&sort| sort == state.settings.general.sort);
+        .position(|&sort| sort == settings.general.sort);
     let names = SortOrder::ALL.map(SortOrder::name);
     let control = SegmentedControl::new(&names, selected)
         .label("Sort")

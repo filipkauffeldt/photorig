@@ -15,7 +15,7 @@ impl ResizeTarget {
     fn toggle_choice(self, state: &mut State) {
         match self {
             ResizeTarget::Export => {
-                if let Overlay::Export(dialog) = &mut state.overlay {
+                if let Overlay::Export(dialog) = &mut state.overlay.top {
                     dialog.resize.toggle();
                 }
             }
@@ -29,7 +29,7 @@ impl ResizeTarget {
 
     fn long_edge_mut(self, state: &mut State) -> Option<&mut NumberFieldState> {
         match self {
-            ResizeTarget::Export => match &mut state.overlay {
+            ResizeTarget::Export => match &mut state.overlay.top {
                 Overlay::Export(dialog) => Some(&mut dialog.resize.long_edge),
                 _ => None,
             },

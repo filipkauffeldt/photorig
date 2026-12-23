@@ -299,7 +299,7 @@ fn a_rename_that_panics_saves_the_held_edits_and_lets_the_next_operation_start()
         Rating::new(3).unwrap()
     );
     app.wait_until("the refresh", |state| {
-        !state.is_refreshing_folder() && state.photos.photo_count() == 2
+        !state.refresh.is_running() && state.photos.photo_count() == 2
     });
     app.runtime
         .update(|state, transaction| rename_selection(state, transaction, "final"));
@@ -346,7 +346,7 @@ fn only_one_operation_at_a_time_works_on_the_photos() {
     app.settle();
 
     assert!(app.runtime.take_trash_requests().is_empty());
-    assert!(matches!(app.state().overlay, Overlay::ShiftTime(_)));
+    assert!(matches!(app.state().overlay.top, Overlay::ShiftTime(_)));
     assert!(!folder.path().join("a.xmp").exists());
     release_the_file_operation(&mut app);
     wait_for_the_jobs(&mut app);
@@ -398,7 +398,7 @@ fn quitting_asks_again_when_an_edit_held_by_the_rename_cannot_be_saved() {
     wait_for_the_jobs(&mut app);
 
     assert_eq!(app.runtime.take_shell_request(), None);
-    assert!(matches!(app.state().overlay, Overlay::QuitConfirmation));
+    assert!(matches!(app.state().overlay.top, Overlay::QuitConfirmation));
 }
 
 #[test]
@@ -479,7 +479,7 @@ fn a_refresh_that_listed_the_folder_before_a_rename_lists_no_photo_twice() {
         rename_selection(state, transaction, "final");
         state.finish_the_file_operation_in_place(transaction);
     });
-    app.wait_until("the refresh", |state| !state.is_refreshing_folder());
+    app.wait_until("the refresh", |state| !state.refresh.is_running());
 
     assert_eq!(app.visible_names(), ["final.NEF", "final_1.NEF"]);
 }
@@ -501,7 +501,7 @@ fn a_refresh_asked_for_during_a_rename_happens_after_it() {
     });
     wait_for_the_jobs(&mut app);
     app.wait_until("the refresh", |state| {
-        !state.is_refreshing_folder() && state.photos.photo_count() == 2
+        !state.refresh.is_running() && state.photos.photo_count() == 2
     });
 
     assert_eq!(app.visible_names(), ["final.NEF", "b.NEF"]);
@@ -588,7 +588,7 @@ fn a_refresh_that_arrives_while_a_field_is_typed_in_keeps_the_typing() {
     app.type_text(" arrive");
 
     slow_disk.release();
-    app.wait_until("the refresh", |state| !state.is_refreshing_folder());
+    app.wait_until("the refresh", |state| !state.refresh.is_running());
     app.press(Key::Escape);
     app.runtime.state.metadata.wait_for_saves();
 

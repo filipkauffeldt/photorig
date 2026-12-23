@@ -2,20 +2,20 @@ use rune::{El, FileDialogOptions, Tx, col, row};
 use rune_kit::{Button, ButtonVariant, SegmentedControl, TextInput};
 
 use super::setting_row;
-use crate::settings::PairFile;
+use crate::settings::{PairFile, Settings};
 use crate::state::{SettingsWindow, State};
 use crate::theme::{self, kit, space};
 use crate::view::stops::{segment_stops, typing_stop};
 
 const PAIR_FILES: [PairFile; 2] = [PairFile::Raw, PairFile::Jpeg];
 
-pub(super) fn editor_settings(state: &State, window: &SettingsWindow) -> El {
+pub(super) fn editor_settings(settings: &Settings, window: &SettingsWindow) -> El {
     col()
         .w_full()
         .gap(space::M)
         .child(setting_row("Application", application_field(window)))
         .child(setting_row("Arguments", arguments_field(window)))
-        .child(setting_row("RAW + JPEG", pair_file_choice(state)))
+        .child(setting_row("RAW + JPEG", pair_file_choice(settings)))
 }
 
 fn application_field(window: &SettingsWindow) -> El {
@@ -25,6 +25,7 @@ fn application_field(window: &SettingsWindow) -> El {
         .width(None)
         .on_edit_opt(|state: &mut State| {
             state
+                .overlay
                 .settings_window_mut()
                 .map(|window| &mut window.editor_command)
         })
@@ -73,6 +74,7 @@ fn arguments_field(window: &SettingsWindow) -> El {
         .width(None)
         .on_edit_opt(|state: &mut State| {
             state
+                .overlay
                 .settings_window_mut()
                 .map(|window| &mut window.editor_arguments)
         })
@@ -85,10 +87,10 @@ fn arguments_field(window: &SettingsWindow) -> El {
     typing_stop("editor-arguments", input).grow(1.0).min_w(0.0)
 }
 
-fn pair_file_choice(state: &State) -> El {
+fn pair_file_choice(settings: &Settings) -> El {
     let selected = PAIR_FILES
         .iter()
-        .position(|&send| send == state.settings.editor.send);
+        .position(|&send| send == settings.editor.send);
     let labels = ["RAW", "JPEG"];
     let control = SegmentedControl::new(&labels, selected)
         .label("File to send")

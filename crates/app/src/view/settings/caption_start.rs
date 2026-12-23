@@ -75,6 +75,7 @@ fn value_field(position: usize, input: &TextEdit) -> El {
         .width(None)
         .on_edit_opt(move |state: &mut State| {
             state
+                .overlay
                 .settings_window_mut()
                 .and_then(|window| window.caption_start_inputs.get_mut(position))
         })

@@ -239,7 +239,7 @@ fn a_photo_removed_by_a_refresh_no_longer_counts() {
     leave_keywords(&mut app);
     std::fs::remove_file(folder.path().join("b.jpg")).unwrap();
     app.press(Key::Function(5));
-    app.wait_until("the refresh", |state| !state.is_refreshing_folder());
+    app.wait_until("the refresh", |state| !state.refresh.is_running());
     wait_until_photos_are_read(&mut app);
     app.wait_for_the_current_fields();
     type_keyword_query(&mut app, "br");

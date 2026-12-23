@@ -69,6 +69,7 @@ fn scroll_to_the_bottom_of_the_upload_settings(app: &mut Harness) {
 
 fn test_result(app: &Harness) -> ConnectionTest {
     app.state()
+        .overlay
         .settings_window()
         .unwrap()
         .upload
@@ -114,6 +115,7 @@ fn testing_before_saving_uses_the_typed_password_not_the_keychain() {
     assert_eq!(test_result(&app), ConnectionTest::Connected(None));
     let unsaved_id = app
         .state()
+        .overlay
         .settings_window()
         .unwrap()
         .upload
@@ -245,6 +247,7 @@ fn switching_protocol_moves_an_empty_or_default_port_to_the_new_default() {
             .update(|state, _| state.set_preset_protocol(protocol));
         ports.push(
             app.state()
+                .overlay
                 .settings_window()
                 .unwrap()
                 .upload
@@ -271,6 +274,7 @@ fn switching_protocol_keeps_a_port_the_user_chose() {
 
     assert_eq!(
         app.state()
+            .overlay
             .settings_window()
             .unwrap()
             .upload
@@ -645,7 +649,7 @@ fn assert_a_refused_upload_opens_its_destination_for_review(
             .is_some_and(|draft| draft.original_name.as_deref() == Some("agency"))
     });
 
-    assert!(matches!(app.state().overlay, Overlay::Settings(_)));
+    assert!(matches!(app.state().overlay.top, Overlay::Settings(_)));
 }
 
 #[test]
@@ -668,7 +672,7 @@ fn an_untrusted_upload_opens_its_review_without_an_upload_failed_notice() {
             .is_some_and(|draft| draft.original_name.as_deref() == Some("agency"))
     });
 
-    assert!(matches!(app.state().overlay, Overlay::Settings(_)));
+    assert!(matches!(app.state().overlay.top, Overlay::Settings(_)));
     assert!(app.state().notices.toast().is_none());
     assert!(!app.shows_text("Upload failed"));
 }
@@ -763,7 +767,7 @@ fn a_test_result_arriving_after_settings_closed_is_dropped() {
 
     deliver_the_test_result(&mut app, refused_login());
 
-    assert!(matches!(app.state().overlay, Overlay::None));
+    assert!(matches!(app.state().overlay.top, Overlay::None));
     fill_destination_form(&mut app, 21, "secret");
     assert!(!app.shows("preset-test-result"));
 }
@@ -791,7 +795,7 @@ fn a_dismissed_trust_review_stays_closed_when_the_next_upload_is_refused() {
 
     refuse_an_upload_for_its_certificate(&mut app);
 
-    assert!(matches!(app.state().overlay, Overlay::None));
+    assert!(matches!(app.state().overlay.top, Overlay::None));
 }
 
 #[test]
@@ -805,7 +809,7 @@ fn a_review_closed_mid_test_stays_closed_when_the_test_ends_untrusted() {
 
     refuse_an_upload_for_its_certificate(&mut app);
 
-    assert!(matches!(app.state().overlay, Overlay::None));
+    assert!(matches!(app.state().overlay.top, Overlay::None));
 }
 
 #[test]
@@ -964,7 +968,7 @@ fn a_key_file_passphrase_is_kept_in_the_keychain_and_in_no_file() {
     assert!(keychain::password(&id).is_err());
     let presets = std::fs::read_to_string(app.config_file("upload-presets.toml")).unwrap();
     assert!(!presets.contains("open sesame"), "{presets}");
-    let closed_draft = &app.state().settings_window().unwrap().upload.draft;
+    let closed_draft = &app.state().overlay.settings_window().unwrap().upload.draft;
     assert_eq!(closed_draft.passphrase.text, "");
 
     app.click("preset-edit0");

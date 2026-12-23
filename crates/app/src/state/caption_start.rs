@@ -18,7 +18,7 @@ impl State {
         self.settings.caption_start.add_blank_rule();
         let mut input = TextEdit::new("");
         input.focused = true;
-        if let Some(window) = self.settings_window_mut() {
+        if let Some(window) = self.overlay.settings_window_mut() {
             window.caption_start_inputs.push(input);
         }
         self.save_settings();
@@ -27,7 +27,7 @@ impl State {
     pub(crate) fn remove_caption_start_rule(&mut self, position: usize) {
         self.settings.caption_start.remove(position);
         let inputs = caption_start_inputs(&self.settings.caption_start);
-        if let Some(window) = self.settings_window_mut() {
+        if let Some(window) = self.overlay.settings_window_mut() {
             window.caption_start_inputs = inputs;
         }
         self.save_settings();
@@ -40,6 +40,7 @@ impl State {
 
     pub(crate) fn adopt_typed_caption_start_value(&mut self, position: usize) {
         let typed = self
+            .overlay
             .settings_window()
             .and_then(|window| window.caption_start_inputs.get(position));
         let Some(typed) = typed.map(|input| input.text.clone()) else {

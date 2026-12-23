@@ -371,7 +371,7 @@ fn a_notice_can_be_undone_while_the_filter_popover_is_open() {
     app.click_text("Undo");
 
     assert_eq!(fields_of(&app, 1).headline.as_deref(), Some("Mine"));
-    assert!(matches!(app.state().overlay, Overlay::Filters));
+    assert!(matches!(app.state().overlay.top, Overlay::Filters));
 }
 
 #[test]
@@ -491,7 +491,7 @@ fn the_popover_closes_for_good_when_the_filters_return_to_the_header() {
 
     resize_window(&mut app, ROOMY);
     assert!(!app.shows("filter-popover"));
-    assert!(matches!(app.state().overlay, Overlay::None));
+    assert!(matches!(app.state().overlay.top, Overlay::None));
     resize_window(&mut app, NARROW);
 
     assert!(!app.shows("filter-popover"));

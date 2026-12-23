@@ -11,6 +11,7 @@ use photorig_meta::{
 };
 use rune::{TextEdit, Tx, Waker};
 
+use super::photo_holds::PhotoHolds;
 use super::{BatchJobHandle, HoldingWork, JobProgress, Overlay, Photos, State};
 use crate::inbox::{Inbox, Post};
 use crate::library;
@@ -130,64 +131,44 @@ impl State {
         if self.browsing.action_targets().is_empty() {
             return false;
         }
-        if self.is_shifting_capture_times() {
+        if self.holds.is_shifting_capture_times() {
             self.notices.show_notice(SHIFT_RUNNING_NOTICE.into());
             return true;
         }
         self.commit_open_field();
-        self.overlay = Overlay::ShiftTime(Box::default());
+        self.overlay.top = Overlay::ShiftTime(Box::default());
         true
     }
 
     pub(crate) fn set_shift_direction(&mut self, backwards: bool) {
-        if let Overlay::ShiftTime(window) = &mut self.overlay {
+        if let Overlay::ShiftTime(window) = &mut self.overlay.top {
             window.backwards = backwards;
         }
     }
 
     pub(crate) fn shift_hours_mut(&mut self) -> Option<&mut TextEdit> {
-        match &mut self.overlay {
+        match &mut self.overlay.top {
             Overlay::ShiftTime(window) => Some(&mut window.hours),
             _ => None,
         }
     }
 
     pub(crate) fn shift_minutes_mut(&mut self) -> Option<&mut TextEdit> {
-        match &mut self.overlay {
+        match &mut self.overlay.top {
             Overlay::ShiftTime(window) => Some(&mut window.minutes),
             _ => None,
         }
     }
 
     pub(crate) fn shift_seconds_mut(&mut self) -> Option<&mut TextEdit> {
-        match &mut self.overlay {
+        match &mut self.overlay.top {
             Overlay::ShiftTime(window) => Some(&mut window.seconds),
             _ => None,
         }
     }
 
-    pub(crate) fn shifted_time_preview(
-        &self,
-        offset: i64,
-    ) -> Option<(NaiveDateTime, NaiveDateTime)> {
-        let record = self.photos.record(self.browsing.cursor())?;
-        let before = record.capture_time?;
-        let after = before
-            .checked_add_signed(chrono::TimeDelta::seconds(offset))
-            .filter(|&after| after != before)?;
-        Some((before, after))
-    }
-
-    pub(crate) fn shift_target_count(&self) -> usize {
-        self.browsing
-            .action_targets()
-            .into_iter()
-            .filter(|&index| self.photos.record(index).is_some_and(has_a_clock_time))
-            .count()
-    }
-
     pub(crate) fn apply_shift_capture_time(&mut self, _transaction: &mut Tx) -> bool {
-        let Overlay::ShiftTime(window) = &self.overlay else {
+        let Overlay::ShiftTime(window) = &self.overlay.top else {
             return false;
         };
         let offset = window.offset_seconds();
@@ -249,10 +230,6 @@ impl State {
             }
         }
         changed
-    }
-
-    fn is_shifting_capture_times(&self) -> bool {
-        self.holds.work() == Some(HoldingWork::CaptureTimeShift)
     }
 
     fn adopt_shifted_photo(&mut self, photo: ShiftedPhoto) {
@@ -444,6 +421,34 @@ impl State {
             self.notices
                 .report_problem("Cannot shift capture time", &failure);
         }
+    }
+}
+
+impl PhotoHolds {
+    fn is_shifting_capture_times(&self) -> bool {
+        self.work() == Some(HoldingWork::CaptureTimeShift)
+    }
+}
+
+impl Photos {
+    pub(crate) fn shifted_time_preview(
+        &self,
+        index: usize,
+        offset: i64,
+    ) -> Option<(NaiveDateTime, NaiveDateTime)> {
+        let record = self.record(index)?;
+        let before = record.capture_time?;
+        let after = before
+            .checked_add_signed(chrono::TimeDelta::seconds(offset))
+            .filter(|&after| after != before)?;
+        Some((before, after))
+    }
+
+    pub(crate) fn shift_target_count(&self, targets: &[usize]) -> usize {
+        targets
+            .iter()
+            .filter(|&&index| self.record(index).is_some_and(has_a_clock_time))
+            .count()
     }
 }
 
@@ -1063,7 +1068,7 @@ mod tests {
         state.apply_shift_capture_time(&mut transaction);
 
         assert!(state.open_shift_time());
-        assert!(matches!(state.overlay, Overlay::None));
+        assert!(matches!(state.overlay.top, Overlay::None));
         assert_eq!(toast_message(&state).as_deref(), Some(SHIFT_RUNNING_NOTICE));
         assert!(!state.undo_capture_time_shift(&mut transaction));
         assert!(!state.redo_capture_time_shift(&mut transaction));

@@ -8,7 +8,7 @@ use super::{Photos, Placeholders};
 use crate::metadata::EditedPhotos;
 use crate::saved_filters::SavedFilter;
 use crate::state::mark_filter::{LabelOption, STAR_OPTIONS, rating_position};
-use crate::state::{Filter, PreparedFilter, Uploads};
+use crate::state::{Filter, PreparedFilter, UploadMarks};
 use crate::view_text::counted_noun;
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -33,7 +33,7 @@ impl LibraryCounts {
         placeholders: &Placeholders,
         filter: &Filter,
         metadata: &EditedPhotos,
-        uploads: &Uploads,
+        upload_marks: &UploadMarks,
         saved_filters: &[SavedFilter],
     ) -> Self {
         let saved_as_filters: Vec<Filter> =
@@ -59,11 +59,11 @@ impl LibraryCounts {
                     counts.note_day_shot(taken.date());
                 }
                 for (slot, saved) in counts.by_saved_filter.iter_mut().zip(&compiled_saved) {
-                    if saved.matches(record, metadata, uploads) {
+                    if saved.matches(record, metadata, upload_marks) {
                         *slot += 1;
                     }
                 }
-                if filter.is_in_scope(record, metadata, uploads) {
+                if filter.is_in_scope(record, metadata, upload_marks) {
                     counts.in_scope += 1;
                     counts.tagged_in_scope += usize::from(record.tagged);
                     counts.by_stars[rating_position(record.rating)] += 1;
@@ -145,7 +145,7 @@ impl Photos {
         &self,
         filter: &Filter,
         metadata: &EditedPhotos,
-        uploads: &Uploads,
+        upload_marks: &UploadMarks,
         saved_filters: &[SavedFilter],
     ) -> LibraryCounts {
         LibraryCounts::of(
@@ -153,7 +153,7 @@ impl Photos {
             &self.placeholders,
             filter,
             metadata,
-            uploads,
+            upload_marks,
             saved_filters,
         )
     }
@@ -162,11 +162,11 @@ impl Photos {
         &mut self,
         filter: &Filter,
         metadata: &EditedPhotos,
-        uploads: &Uploads,
+        upload_marks: &UploadMarks,
         saved_filters: &[SavedFilter],
         by_folder: bool,
     ) {
-        let counts = self.counts_as_listed_now(filter, metadata, uploads, saved_filters);
+        let counts = self.counts_as_listed_now(filter, metadata, upload_marks, saved_filters);
         self.counts = match by_folder {
             true => counts.count_by_folder(&self.records, &self.placeholders),
             false => counts,
@@ -215,7 +215,7 @@ mod tests {
             &Placeholders::default(),
             &only_d5,
             &EditedPhotos::new(MemoryStore::default()),
-            &Uploads::new(),
+            &UploadMarks::default(),
             &saved,
         );
 
@@ -244,7 +244,7 @@ mod tests {
             &placeholders,
             &Filter::default(),
             &EditedPhotos::new(MemoryStore::default()),
-            &Uploads::new(),
+            &UploadMarks::default(),
             &[],
         );
 

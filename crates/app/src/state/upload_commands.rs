@@ -26,8 +26,7 @@ use crate::state::{
 use crate::upload::connection_test::{TestOutcome, failure_problem, run_connection_test};
 use crate::upload::marks_file::KeptMark;
 use crate::upload::work::{
-    ExportEntry, ExportRequest, PhotoToPlan, PlannedPhoto, UploadTarget, WorkNotice, file_name_of,
-    run_export,
+    ExportEntry, ExportRequest, PhotoToPlan, PlannedPhoto, UploadTarget, WorkNotice, run_export,
 };
 use crate::view_text::counted;
 
@@ -50,16 +49,9 @@ impl State {
             self.refresh_after_upload_change(transaction);
             self.drop_quit_confirmation_once_work_ends();
         }
-        self.clear_failed_uploads_if_the_queue_is_empty();
+        self.uploads.clear_failed_uploads_if_the_queue_is_empty();
         self.uploads.save_the_queue_if_changed();
         changed
-    }
-
-    fn clear_failed_uploads_if_the_queue_is_empty(&mut self) {
-        if self.uploads.unfinished_count() > 0 || self.uploads.is_preparing() {
-            return;
-        }
-        self.uploads.clear_failed_uploads();
     }
 
     fn report_upload_failure(&mut self, file_name: &str, reason: &str) {
@@ -85,7 +77,7 @@ impl State {
             WorkNotice::Prepared(prepared) => {
                 let photo = prepared.photo.clone();
                 if self.uploads.enqueue_prepared(*prepared).is_some() {
-                    self.uploads.mark_sending(photo);
+                    self.uploads.marks.mark_sending(photo);
                 }
             }
             WorkNotice::PlanFailed {
@@ -93,13 +85,17 @@ impl State {
                 photo,
                 reason,
             } => {
-                if !self.uploads.is_waiting_to_be_prepared(placeholder) {
+                if !self
+                    .uploads
+                    .preparations
+                    .is_waiting_to_be_prepared(placeholder)
+                {
                     return;
                 }
                 let path = photo.record.path.clone();
                 let target = photo.target.clone();
                 self.uploads.keep_unplanned(placeholder, *photo, &reason);
-                self.report_unprepared(path.clone(), &file_name_of(&path), &target, &reason);
+                self.report_unprepared(path.clone(), &library::file_name(&path), &target, &reason);
             }
             WorkNotice::PrepareFailed {
                 photo,
@@ -108,7 +104,7 @@ impl State {
                 target,
                 job,
             } => {
-                if !self.uploads.is_waiting_to_be_prepared(job) {
+                if !self.uploads.preparations.is_waiting_to_be_prepared(job) {
                     return;
                 }
                 self.uploads.fail_while_waiting(job, &reason);
@@ -172,7 +168,7 @@ impl State {
             _ => return,
         };
         match outcome {
-            None => self.clear_sending_mark_of(job),
+            None => self.uploads.clear_sending_mark_of(job),
             Some(outcome) => self.uploads.record_the_send_of(job, outcome),
         }
         if outcome == Some(KeptMark::Sent) {
@@ -228,14 +224,8 @@ impl State {
         }
     }
 
-    fn clear_sending_mark_of(&mut self, job: JobId) {
-        if let Some(photo) = self.uploads.photo_of(job) {
-            self.uploads.clear_sending_mark(&photo);
-        }
-    }
-
     pub(crate) fn send_from_upload_dialog(&mut self) {
-        let Some(dialog) = self.upload_dialog() else {
+        let Some(dialog) = self.overlay.upload_dialog() else {
             return;
         };
         let Some(preset_name) = dialog.destination.clone() else {
@@ -286,7 +276,7 @@ impl State {
         }
         for preset in auto_send {
             let name = preset.name.clone();
-            let options = self.saved_upload_options(Some(&name));
+            let options = self.settings.saved_upload_options(Some(&name));
             match preset.resolve() {
                 Ok(destination) => {
                     self.send_selection(destination, &name, options, preset.include_xmp_sidecar)
@@ -350,11 +340,13 @@ impl State {
             target: send.target.clone(),
         };
         match self.uploads.plan_photo(to_plan, send.check.clone()) {
-            Ok(()) => self.uploads.mark_sending(photo),
+            Ok(()) => self.uploads.marks.mark_sending(photo),
             Err(reason) => {
                 let destination = &send.target.destination_name;
-                (self.uploads).record_send(photo.clone(), KeptMark::Failed, destination);
-                (self.notices).show_failure(upload_failure(&file_name_of(&photo), &reason));
+                (self.uploads)
+                    .marks
+                    .record_send(photo.clone(), KeptMark::Failed, destination);
+                (self.notices).show_failure(upload_failure(&library::file_name(&photo), &reason));
             }
         }
     }
@@ -366,7 +358,9 @@ impl State {
         target: &UploadTarget,
         reason: &str,
     ) {
-        (self.uploads).record_send(photo, KeptMark::Failed, &target.destination_name);
+        (self.uploads)
+            .marks
+            .record_send(photo, KeptMark::Failed, &target.destination_name);
         self.report_upload_failure(file_name, reason);
         self.write_upload_log_line(
             target.log_folder.as_deref(),
@@ -390,7 +384,9 @@ impl State {
             .collect();
         for refused in self.uploads.start_planned_files(placeholder, uploads) {
             let destination = &target.destination_name;
-            (self.uploads).record_send(photo.clone(), KeptMark::Failed, destination);
+            (self.uploads)
+                .marks
+                .record_send(photo.clone(), KeptMark::Failed, destination);
             (self.notices).show_failure(upload_failure(&refused.file_name, &refused.reason));
         }
     }
@@ -419,7 +415,7 @@ impl State {
     }
 
     pub(crate) fn run_export(&mut self) {
-        let Some(dialog) = self.export_dialog() else {
+        let Some(dialog) = self.overlay.export_dialog() else {
             return;
         };
         let Some(folder) = dialog.folder.clone() else {
@@ -489,19 +485,19 @@ impl State {
         let Some(preset) = self.uploads_ui.presets().presets.get(position).cloned() else {
             return;
         };
-        let options = self.saved_upload_options(Some(&preset.name));
+        let options = self.settings.saved_upload_options(Some(&preset.name));
         self.show_in_the_preset_editor(super::PresetDraft::editing(&preset, &options));
     }
 
     fn show_in_the_preset_editor(&mut self, draft: super::PresetDraft) {
-        if let Some(window) = self.settings_window_mut() {
+        if let Some(window) = self.overlay.settings_window_mut() {
             window.upload.draft = draft;
             window.upload.editing = true;
         }
     }
 
     pub(crate) fn cancel_preset_draft(&mut self) {
-        if let Some(window) = self.settings_window_mut() {
+        if let Some(window) = self.overlay.settings_window_mut() {
             window.upload.editing = false;
             window.upload.draft.forget_the_typed_secrets();
         }
@@ -683,7 +679,7 @@ impl State {
     }
 
     fn record_connection_test(&mut self, preset: String, outcome: TestOutcome) {
-        let Some(window) = self.settings_window_mut() else {
+        let Some(window) = self.overlay.settings_window_mut() else {
             self.uploads_ui
                 .note_the_test_of_a_closed_review(&preset, &outcome);
             return;
@@ -704,16 +700,16 @@ impl State {
             None => return self.uploads.cancel(job),
             Some(CanceledPreparation::OfARetryWhileWaiting) => {}
             Some(CanceledPreparation::BeforePlanning { photo }) => {
-                self.uploads.clear_sending_mark(&photo)
+                self.uploads.marks.clear_sending_mark(&photo)
             }
             Some(CanceledPreparation::OfFile) => {
                 self.log_the_cancellation_of(job);
-                self.clear_sending_mark_of(job);
+                self.uploads.clear_sending_mark_of(job);
             }
         }
         self.uploads.find_the_waiting_photos();
         self.drop_quit_confirmation_once_work_ends();
-        self.clear_failed_uploads_if_the_queue_is_empty();
+        self.uploads.clear_failed_uploads_if_the_queue_is_empty();
     }
 
     fn log_the_cancellation_of(&mut self, job: JobId) {
@@ -747,6 +743,21 @@ impl State {
         if !not_started.is_empty() {
             self.notices
                 .show_failure(upload_failures_problem(&not_started));
+        }
+    }
+}
+
+impl Uploads {
+    fn clear_failed_uploads_if_the_queue_is_empty(&mut self) {
+        if self.unfinished_count() > 0 || self.preparations.is_preparing() {
+            return;
+        }
+        self.clear_failed_uploads();
+    }
+
+    fn clear_sending_mark_of(&mut self, job: JobId) {
+        if let Some(photo) = self.photo_of(job) {
+            self.marks.clear_sending_mark(&photo);
         }
     }
 }

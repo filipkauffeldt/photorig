@@ -5,15 +5,12 @@ use rune::{TextEdit, Tx};
 use super::{State, ViewMode};
 use crate::info_rows::InfoRow;
 use crate::settings::{
-    MultipleFolders, NameKind, NameTruncation, PairFile, PanelEdge, SortOrder, SwitcherLimit,
+    MultipleFolders, NameKind, NameTruncation, PairFile, PanelEdge, Settings, SortOrder,
+    SwitcherLimit,
 };
 use crate::strip_geometry::StripMetrics;
 
 impl State {
-    pub(crate) fn panel_length(&self, edge: PanelEdge) -> f32 {
-        self.settings.panels.length_of(edge)
-    }
-
     pub(crate) fn resize_panel(&mut self, edge: PanelEdge, length: f32) {
         self.settings.panels.set_length(edge, length);
     }
@@ -24,10 +21,6 @@ impl State {
 
     pub(crate) fn keep_panel_sizes(&mut self) {
         self.save_settings();
-    }
-
-    pub(crate) fn filmstrip_metrics(&self) -> StripMetrics {
-        StripMetrics::for_length(self.panel_length(PanelEdge::Filmstrip))
     }
 
     pub(crate) fn toggle_both_panels(&mut self, transaction: &mut Tx) {
@@ -83,10 +76,6 @@ impl State {
         self.want_histogram_of_cursor();
     }
 
-    pub(crate) fn shows_info_row(&self, row: InfoRow) -> bool {
-        self.settings.general.hidden_info_rows.shows(row)
-    }
-
     pub(crate) fn toggle_cameras_in_sidebar(&mut self) {
         self.settings.general.show_cameras_in_sidebar =
             !self.settings.general.show_cameras_in_sidebar;
@@ -113,13 +102,13 @@ impl State {
     }
 
     pub(crate) fn toggle_multiple_folders_menu(&mut self) {
-        if let Some(window) = self.settings_window_mut() {
+        if let Some(window) = self.overlay.settings_window_mut() {
             window.multiple_folders_open = !window.multiple_folders_open;
         }
     }
 
     pub(crate) fn close_multiple_folders_menu(&mut self) {
-        if let Some(window) = self.settings_window_mut() {
+        if let Some(window) = self.overlay.settings_window_mut() {
             window.multiple_folders_open = false;
         }
     }
@@ -131,6 +120,7 @@ impl State {
 
     pub(crate) fn apply_the_typed_switcher_limit(&mut self) {
         let typed = self
+            .overlay
             .settings_window()
             .and_then(|window| SwitcherLimit::typed(&window.switcher_limit.text));
         if let Some(limit) = typed {
@@ -144,7 +134,7 @@ impl State {
     }
 
     fn show_the_switcher_limit(&mut self, limit: SwitcherLimit) {
-        if let Some(window) = self.settings_window_mut() {
+        if let Some(window) = self.overlay.settings_window_mut() {
             window.switcher_limit = TextEdit::new(limit.name());
         }
     }
@@ -165,7 +155,7 @@ impl State {
     }
 
     pub(crate) fn toggle_truncation_menu(&mut self, names: NameKind) {
-        let Some(window) = self.settings_window_mut() else {
+        let Some(window) = self.overlay.settings_window_mut() else {
             return;
         };
         window.truncation_menu = match window.truncation_menu {
@@ -175,7 +165,7 @@ impl State {
     }
 
     pub(crate) fn close_truncation_menu(&mut self) {
-        if let Some(window) = self.settings_window_mut() {
+        if let Some(window) = self.overlay.settings_window_mut() {
             window.truncation_menu = None;
         }
     }
@@ -191,17 +181,19 @@ impl State {
     }
 
     pub(crate) fn typed_editor_command(&self) -> Option<String> {
-        self.settings_window()
+        self.overlay
+            .settings_window()
             .map(|window| window.editor_command.text.clone())
     }
 
     pub(crate) fn typed_editor_arguments(&self) -> Option<String> {
-        self.settings_window()
+        self.overlay
+            .settings_window()
             .map(|window| window.editor_arguments.text.clone())
     }
 
     pub(crate) fn show_the_editor_command(&mut self, command: &str) {
-        if let Some(window) = self.settings_window_mut() {
+        if let Some(window) = self.overlay.settings_window_mut() {
             window.editor_command = TextEdit::new(command);
         }
     }
@@ -248,5 +240,15 @@ impl State {
     fn apply_panel_change(&mut self, transaction: &mut Tx) {
         self.save_settings();
         self.reveal_cursor_in_grid(transaction);
+    }
+}
+
+impl Settings {
+    pub(crate) fn filmstrip_metrics(&self) -> StripMetrics {
+        StripMetrics::for_length(self.panels.length_of(PanelEdge::Filmstrip))
+    }
+
+    pub(crate) fn shows_info_row(&self, row: InfoRow) -> bool {
+        self.general.hidden_info_rows.shows(row)
     }
 }

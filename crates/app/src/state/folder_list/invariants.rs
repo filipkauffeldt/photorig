@@ -27,7 +27,7 @@ mod tests {
     #[should_panic(expected = "the folder switcher always offers at least one view")]
     fn check_invariants_rejects_an_open_folder_switcher_without_any_card() {
         let mut state = five_column_state(3);
-        state.overlay = Overlay::FolderSwitcher;
+        state.overlay.top = Overlay::FolderSwitcher;
 
         state.check_invariants();
     }

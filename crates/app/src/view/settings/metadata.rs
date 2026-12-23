@@ -6,6 +6,7 @@ use rune_theme_opencode::icons;
 
 use super::caption_start::caption_start_settings;
 use super::{setting_row, unlabelled_row};
+use crate::settings::Settings;
 use crate::state::{DialogPlace, SettingsWindow, State, titled};
 use crate::template_name::template_name;
 use crate::theme::{colors, kit, space, type_};
@@ -22,7 +23,7 @@ pub(super) fn metadata_settings(state: &State, window: &SettingsWindow) -> El {
                 stick_bottom: false,
             })
             .gap(space::L)
-            .child(setting_row("Template", template_choice(state)))
+            .child(setting_row("Template", template_choice(&state.settings)))
             .children(caption_start_settings(state, window))
             .child(setting_row("Code files", add_code_file_button()))
             .children(
@@ -36,8 +37,8 @@ pub(super) fn metadata_settings(state: &State, window: &SettingsWindow) -> El {
     )
 }
 
-fn template_choice(state: &State) -> El {
-    let template = state.settings.metadata_template.as_deref();
+fn template_choice(settings: &Settings) -> El {
+    let template = settings.metadata_template.as_deref();
     let clear = template.map(|_| {
         let clear = remove_button("Remove template")
             .on_press(|state: &mut State, transaction: &mut Tx| {

@@ -10,12 +10,12 @@ use super::picture::{fitted_size, shown_aspect};
 use super::single::{detail_layer, layered_picture, pan_cursor, photo_layers};
 use crate::loader::ThumbnailCache;
 use crate::settings::{NameKind, NameTruncation};
-use crate::state::{PictureSources, QuarterTurns, Selection, State, Uploads, ZoomedPicture};
+use crate::state::{PictureSources, QuarterTurns, Selection, State, UploadMarks, ZoomedPicture};
 use crate::theme::{colors, size, space, type_};
 
 struct PaneParts<'a> {
     pictures: PictureSources<'a>,
-    uploads: &'a Uploads,
+    upload_marks: &'a UploadMarks,
     selection: &'a Selection,
     cursor: usize,
     file_name_truncation: NameTruncation,
@@ -26,7 +26,7 @@ pub(super) fn compare_view(state: &State, display_scale: f32) -> El {
     let pane_size = state.compare_pane_size();
     let parts = PaneParts {
         pictures: state.picture_sources(),
-        uploads: &state.uploads,
+        upload_marks: &state.uploads.marks,
         selection: state.browsing.selection(),
         cursor: state.browsing.cursor(),
         file_name_truncation: state.settings.general.truncation_of(NameKind::File),
@@ -118,7 +118,7 @@ fn pane(
             transaction.instant();
             state.open_single_view();
         })
-        .label(photo_accessible_name(record, parts.uploads, state))
+        .label(photo_accessible_name(record, parts.upload_marks, state))
         .a11y_selected(parts.selection.contains(index));
     match is_zoomed {
         true => pane

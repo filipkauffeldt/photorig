@@ -120,7 +120,8 @@ fn files_already_ingested_count_again_once_skip_ingested_is_off_without_rereadin
     app.command_key('g');
     app.wait_until("the card surveyed against the ledger", |state| {
         state
-            .amount_to_copy()
+            .ingest
+            .amount_to_copy(&state.settings)
             .is_some_and(|amount| amount.files == 0)
     });
     app.settle();
@@ -155,8 +156,8 @@ fn a_total_larger_than_the_free_space_is_warned_about_and_can_still_be_ingested(
         "1.0 MB free · not enough"
     );
     assert_eq!(text_of(&app, "backup-space"), "200 MB free");
-    assert!(app.state().can_start_ingest());
+    assert!(app.state().ingest.can_start(&app.state().settings));
     app.click("start-ingest");
-    assert!(matches!(app.state().overlay, Overlay::None));
+    assert!(matches!(app.state().overlay.top, Overlay::None));
     app.wait_until("the card to finish", |state| state.ingest.is_idle());
 }

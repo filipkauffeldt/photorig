@@ -26,7 +26,7 @@ fn settings_open_from_the_shortcut_and_the_sidebar_and_close_on_escape() {
     app.click("nav-settings");
     app.click("close-settings");
 
-    assert!(matches!(app.state().overlay, Overlay::None));
+    assert!(matches!(app.state().overlay.top, Overlay::None));
 }
 
 #[test]
@@ -90,7 +90,7 @@ fn a_taken_chord_warns_and_can_be_replaced() {
 
     assert!(app.shows("conflict") && app.shows_text("Tag"));
     assert!(matches!(
-        app.state().settings_window().unwrap().capture,
+        app.state().overlay.settings_window().unwrap().capture,
         Capture::Conflict {
             holder: Action::ToggleTag,
             ..
@@ -112,7 +112,7 @@ fn escape_cancels_recording_and_reset_restores_the_defaults() {
 
     app.press(Key::Escape);
     assert_eq!(
-        app.state().settings_window().unwrap().capture,
+        app.state().overlay.settings_window().unwrap().capture,
         Capture::Idle
     );
     assert!(app.shows("settings"));
@@ -311,7 +311,7 @@ fn the_keymap_editor_shortcut_opens_the_keyboard_tab() {
     app.settle();
 
     assert_eq!(
-        app.state().settings_window().unwrap().tab,
+        app.state().overlay.settings_window().unwrap().tab,
         SettingsTab::Keyboard
     );
 }

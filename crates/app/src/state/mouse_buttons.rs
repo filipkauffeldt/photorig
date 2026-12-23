@@ -20,7 +20,7 @@ impl State {
     }
 
     fn library_has_the_pointer(&self) -> bool {
-        matches!(self.overlay, Overlay::None) && self.shown_problem_details().is_none()
+        matches!(self.overlay.top, Overlay::None) && self.shown_problem_details().is_none()
     }
 }
 

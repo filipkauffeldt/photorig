@@ -55,12 +55,12 @@ impl State {
         now: f64,
         transaction: &mut Tx,
     ) -> bool {
-        if !matches!(self.overlay, Overlay::Settings(_)) {
+        if !matches!(self.overlay.top, Overlay::Settings(_)) {
             self.keymap_file_watch.next_check_at = 0.0;
             return false;
         }
         if now < self.keymap_file_watch.next_check_at {
-            self.wake_for_the_next_keymap_check(
+            self.keymap_file_watch.wake_for_the_next_keymap_check(
                 self.keymap_file_watch.next_check_at - now,
                 transaction,
             );
@@ -68,7 +68,8 @@ impl State {
         }
         self.keymap_file_watch.next_check_at = now + SECONDS_BETWEEN_KEYMAP_CHECKS;
         self.keymap_file_watch.wake_is_pending = false;
-        self.wake_for_the_next_keymap_check(SECONDS_BETWEEN_KEYMAP_CHECKS, transaction);
+        self.keymap_file_watch
+            .wake_for_the_next_keymap_check(SECONDS_BETWEEN_KEYMAP_CHECKS, transaction);
         self.reload_the_keymap_if_its_file_changed()
     }
 
@@ -84,14 +85,6 @@ impl State {
         self.notices
             .show_notice("Reloaded keyboard shortcuts".into());
         true
-    }
-
-    fn wake_for_the_next_keymap_check(&mut self, wait: f64, transaction: &mut Tx) {
-        if self.keymap_file_watch.wake_is_pending {
-            return;
-        }
-        self.keymap_file_watch.wake_is_pending = true;
-        transaction.wake_after(Duration::from_secs_f64(wait.max(0.0)));
     }
 
     fn save_keymap(&mut self) {
@@ -110,5 +103,15 @@ impl State {
             self.notices.report_problem("Keymap not saved", &error);
         }
         self.note_the_keymap_file_as_seen();
+    }
+}
+
+impl KeymapFileWatch {
+    fn wake_for_the_next_keymap_check(&mut self, wait: f64, transaction: &mut Tx) {
+        if self.wake_is_pending {
+            return;
+        }
+        self.wake_is_pending = true;
+        transaction.wake_after(Duration::from_secs_f64(wait.max(0.0)));
     }
 }

@@ -5,11 +5,8 @@ use photorig_meta::{FieldMode, MetadataTemplate, load_template};
 use rune::{Tx, Waker};
 
 use super::{BackgroundOpens, State};
-use crate::metadata::{
-    EditedPhotos, FoldedGroup, MarkEdit, Marks, MemoryStore, SaveFence, ScannedPhoto,
-};
+use crate::metadata::{EditedPhotos, MarkEdit, Marks, MemoryStore, SaveFence, ScannedPhoto};
 use crate::sample;
-use crate::sidebar_layout;
 
 impl State {
     pub(crate) fn show_sample_content(&mut self) {
@@ -171,7 +168,7 @@ impl State {
         self.commit_open_field();
         self.metadata.wait_for_saves();
         self.remember_and_save_the_folder_views();
-        self.wait_for_the_folder_views_to_be_written();
+        self.folder_list.wait_for_the_folder_views_to_be_written();
         self.wait_for_the_settings_to_be_written();
         self.apply_settings_write_failures();
     }
@@ -262,29 +259,7 @@ impl State {
         self.background_opens = BackgroundOpens::default();
         self.inspector = Default::default();
         self.notices.clear_toast();
-        self.histograms.clear();
-    }
-
-    pub(crate) fn use_sidebar_layout_file(&mut self, file: PathBuf) {
-        self.sidebar_layout = sidebar_layout::load_or_default(&file);
-        self.sidebar_layout_file = Some(file);
-    }
-
-    pub(crate) fn toggle_group(&mut self, group: FoldedGroup) {
-        let open_groups = &mut self.sidebar_layout.open_groups;
-        if !open_groups.remove(&group) {
-            open_groups.insert(group);
-        }
-        self.save_sidebar_layout();
-    }
-
-    fn save_sidebar_layout(&self) {
-        let Some(file) = &self.sidebar_layout_file else {
-            return;
-        };
-        if let Err(error) = sidebar_layout::save(file, &self.sidebar_layout) {
-            eprintln!("sidebar layout: {}: {error}", file.display());
-        }
+        self.histograms.forget_all();
     }
 }
 

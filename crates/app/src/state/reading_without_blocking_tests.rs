@@ -39,7 +39,7 @@ pub(super) fn state_over(folder: &Path, decode_inline: bool) -> State {
     let mut state = State::new(&items, loader, Keys::new(None), 1440.0);
     state.browsing.stage_grid_width(868.0);
     state.folder = folder;
-    state.files_not_shown = listing.files_not_shown;
+    state.folder.files_not_shown = listing.files_not_shown;
     state.metadata = EditedPhotos::new(SidecarStore::new());
     state
 }

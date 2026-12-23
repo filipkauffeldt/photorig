@@ -90,6 +90,7 @@ fn enqueue_as_it_is(
         )));
         state
             .uploads
+            .marks
             .set_mark(folder.join(name), UploadMark::Sending);
     });
     app.settle();
@@ -217,7 +218,7 @@ fn a_failed_job_survives_with_its_reason_and_can_be_retried() {
     );
     let photo = photo_path(&reopened, "a.jpg");
     assert_eq!(
-        reopened.state().uploads.mark_of(&photo),
+        reopened.state().uploads.marks.mark_of(&photo),
         Some(UploadMark::Failed)
     );
     let job = failed.job;
@@ -410,14 +411,14 @@ fn marks_come_back_after_a_restart_including_sent() {
 
     let uploads = &reopened.state().uploads;
     assert_eq!(
-        uploads.mark_of(&photo_path(&reopened, "a.jpg")),
+        uploads.marks.mark_of(&photo_path(&reopened, "a.jpg")),
         Some(UploadMark::Sent)
     );
     assert!(is_still_to_be_sent(
-        uploads.mark_of(&photo_path(&reopened, "b.jpg"))
+        uploads.marks.mark_of(&photo_path(&reopened, "b.jpg"))
     ));
     assert_eq!(
-        uploads.mark_of(&photo_path(&reopened, "c.jpg")),
+        uploads.marks.mark_of(&photo_path(&reopened, "c.jpg")),
         Some(UploadMark::Failed)
     );
     assert_eq!(listed_names(&reopened), ["b.jpg", "c.jpg"]);

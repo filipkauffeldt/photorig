@@ -43,7 +43,7 @@ impl Uploads {
         job: JobId,
         presets: &[DestinationPreset],
     ) -> Result<(), String> {
-        let name = if let Some(photo) = self.unplanned.get_mut(&job) {
+        let name = if let Some(photo) = self.preparations.unplanned_photo_mut(job) {
             let target = &mut photo.target;
             let settings = JobSettings {
                 preset_id: &mut target.preset_id,

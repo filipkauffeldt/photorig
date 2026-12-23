@@ -30,12 +30,8 @@ impl State {
             return false;
         }
         self.commit_open_field();
-        self.overlay = super::Overlay::ConfirmDelete;
+        self.overlay.top = super::Overlay::ConfirmDelete;
         true
-    }
-
-    pub(crate) fn delete_count(&self) -> usize {
-        self.browsing.action_targets().len()
     }
 
     pub(crate) fn confirm_delete(&mut self, transaction: &mut Tx) {
@@ -131,12 +127,12 @@ impl State {
         };
         self.commit_open_field();
         self.reload_code_tables();
-        self.overlay = Overlay::Rename(Box::new(RenameWindow::seeded(&seed)));
+        self.overlay.top = Overlay::Rename(Box::new(RenameWindow::seeded(&seed)));
         true
     }
 
     pub(crate) fn rename_template_mut(&mut self) -> Option<&mut TextEdit> {
-        match &mut self.overlay {
+        match &mut self.overlay.top {
             Overlay::Rename(window) => Some(&mut window.template),
             _ => None,
         }
@@ -237,7 +233,7 @@ impl State {
     }
 
     fn expanded_rename_base(&self, record: &ImageRecord, position: usize) -> Option<String> {
-        let Overlay::Rename(window) = &self.overlay else {
+        let Overlay::Rename(window) = &self.overlay.top else {
             return None;
         };
         let template = window.template.text.clone();
@@ -558,7 +554,7 @@ impl State {
             }
         };
         let items: Arc<[Item]> = listing.items.into();
-        self.files_not_shown = listing.files_not_shown;
+        self.folder.files_not_shown = listing.files_not_shown;
         let loader = Loader::new(items.clone(), self.loader.decodes_inline());
         if let Some(waker) = &self.waker {
             loader.set_waker(waker.clone());
@@ -578,8 +574,7 @@ impl State {
     }
 
     fn forget_histograms_keyed_by_old_photo_ids(&mut self) {
-        self.histograms.clear();
-        self.histogram_awaited = None;
+        self.histograms = Default::default();
     }
 
     fn restore_view_after_reload(

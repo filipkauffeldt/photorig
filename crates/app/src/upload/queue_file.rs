@@ -4,7 +4,6 @@ use photorig_transfer::{Credential, IfExists, KeyPassphrase, Protocol, ResolvedD
 use serde::{Deserialize, Serialize};
 
 use crate::config_files;
-pub(crate) use crate::config_files::set_aside_as_bad;
 use crate::send::SavedPlannedFile;
 
 pub(crate) const KEPT_SENT_RECORDS: usize = 10_000;
@@ -238,6 +237,7 @@ pub(crate) fn save(path: &Path, file: &QueueFile) -> Result<(), QueueFileError> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config_files;
     use crate::send::{PlannedFile, save_planned_file};
 
     fn a_saved_job(phase: SavedPhase) -> SavedJob {
@@ -473,7 +473,7 @@ mod tests {
         let path = folder.path().join("upload-queue.toml");
         std::fs::write(&path, "garbage").unwrap();
 
-        let bad = set_aside_as_bad(&path).unwrap();
+        let bad = config_files::set_aside_as_bad(&path).unwrap();
 
         assert_eq!(bad, folder.path().join("upload-queue.toml.bad"));
         assert!(!path.exists());
@@ -485,10 +485,10 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("upload-queue.toml");
         std::fs::write(&path, "first").unwrap();
-        let first = set_aside_as_bad(&path).unwrap();
+        let first = config_files::set_aside_as_bad(&path).unwrap();
         std::fs::write(&path, "second").unwrap();
 
-        set_aside_as_bad(&path).unwrap();
+        config_files::set_aside_as_bad(&path).unwrap();
 
         assert_eq!(std::fs::read_to_string(first).unwrap(), "first");
     }

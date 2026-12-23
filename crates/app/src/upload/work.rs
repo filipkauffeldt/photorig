@@ -18,7 +18,7 @@ use rune::Waker;
 use crate::contained_panic::{StoppedUnexpectedly, contain_a_panic};
 use crate::durable_copy;
 use crate::facts::is_jpeg;
-pub(crate) use crate::library::file_name as file_name_of;
+use crate::library;
 use crate::metadata::{SaveCheck, expansion_context};
 use crate::send::{
     PlannedFile, PreparedFile, SendOptions, SendRequest, convert_to_srgb, copy_folder_for,
@@ -494,7 +494,7 @@ fn announce_entry_unless_cancelled(
     if job.is_cancelled() {
         return ControlFlow::Break(());
     }
-    job.advance(position, Some(file_name_of(&entry.source)));
+    job.advance(position, Some(library::file_name(&entry.source)));
     ControlFlow::Continue(())
 }
 
@@ -556,9 +556,9 @@ fn exported_name(entry: &ExportEntry) -> Result<String, String> {
             let context = expansion_context(&entry.record, &fields);
             let expanded = expand_hot_codes_then_variables(template, &context, &entry.codes);
             usable_file_name(&with_only_file_name_characters(&expanded))
-                .unwrap_or_else(|| file_name_of(&entry.source))
+                .unwrap_or_else(|| library::file_name(&entry.source))
         }
-        None => file_name_of(&entry.source),
+        None => library::file_name(&entry.source),
     };
     let extension = source_extension(&entry.source);
     let output_extension = match long_edge_to_resize_to(entry) {
@@ -908,7 +908,7 @@ mod tests {
                     source: source.to_owned(),
                     metadata_source: None,
                     content,
-                    remote_file_name: file_name_of(source),
+                    remote_file_name: library::file_name(source),
                 },
                 already_prepared: None,
                 copy_folder: None,

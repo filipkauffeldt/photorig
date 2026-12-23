@@ -37,7 +37,7 @@ fn print_recount(harness: &Harness) {
         let counts = state.photos.counts_as_listed_now(
             state.browsing.filter(),
             &state.metadata,
-            &state.uploads,
+            &state.uploads.marks,
             &state.settings.saved_filters,
         );
         times.push(milliseconds(started.elapsed()));

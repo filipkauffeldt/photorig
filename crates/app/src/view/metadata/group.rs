@@ -56,7 +56,7 @@ fn header(panel: &Panel, group: FoldedGroup, open: bool) -> El {
         .children(summary)
         .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
-            state.toggle_group(group);
+            state.sidebar_layout.toggle_group(group);
         })
 }
 

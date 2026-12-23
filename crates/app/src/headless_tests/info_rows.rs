@@ -283,13 +283,43 @@ fn hiding_the_histogram_stops_computing_it_until_it_is_shown_again() {
     }
 
     let photo = app.state().photos.records()[0].id;
-    assert!(app.state().histogram_of(photo).is_none());
+    assert!(app.state().histograms.of_photo(photo).is_none());
     assert!(!app.inspector_shows(InfoRow::Histogram));
 
     app.runtime
         .update(|state, _| state.toggle_info_row(InfoRow::Histogram));
-    app.wait_until("the histogram", |state| state.histogram_of(photo).is_some());
+    app.wait_until("the histogram", |state| {
+        state.histograms.of_photo(photo).is_some()
+    });
     assert!(app.inspector_shows(InfoRow::Histogram));
+}
+
+#[test]
+fn a_histogram_that_never_arrived_in_the_folder_left_does_not_stop_the_next_folder_getting_one() {
+    let unreadable = tempfile::tempdir().unwrap();
+    std::fs::write(unreadable.path().join("a.jpg"), b"not a picture").unwrap();
+    let readable = folder_with_an_exposure_jpeg();
+    let mut app = launch_with_config(
+        Options {
+            folder: Some(unreadable.path().to_owned()),
+            ..Options::default()
+        },
+        tempfile::tempdir().unwrap(),
+    );
+    app.wait_until("the unreadable photo", |state| {
+        state.photos.records().len() == 1
+    });
+
+    app.runtime.update(|state, transaction| {
+        state.open_folder(readable.path(), transaction);
+    });
+
+    app.wait_until("the histogram of the readable photo", |state| {
+        state
+            .histograms
+            .of_photo(state.photos.records()[0].id)
+            .is_some()
+    });
 }
 
 #[test]

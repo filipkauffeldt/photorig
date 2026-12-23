@@ -52,7 +52,7 @@ struct InspectorParts<'a> {
     metadata: &'a EditedPhotos,
     inspector: &'a Inspector,
     sidebar_layout: &'a SidebarLayout,
-    histograms: Histograms<'a>,
+    histograms: &'a Histograms,
     hidden_info_rows: &'a HiddenInfoRows,
     voice_memos: &'a VoiceMemos,
     file_name_truncation: NameTruncation,
@@ -65,8 +65,8 @@ impl<'a> InspectorParts<'a> {
             browsing: &state.browsing,
             metadata: &state.metadata,
             inspector: &state.inspector,
-            sidebar_layout: &state.sidebar_layout,
-            histograms: Histograms::of(state),
+            sidebar_layout: &state.sidebar_layout.current,
+            histograms: &state.histograms,
             hidden_info_rows: &state.settings.general.hidden_info_rows,
             voice_memos: &state.voice_memos,
             file_name_truncation: state.settings.general.truncation_of(NameKind::File),
@@ -78,7 +78,7 @@ pub(super) fn metadata_sidebar(state: &State, popups: &mut Vec<El>) -> El {
     let parts = InspectorParts::of(state);
     col()
         .key("inspector")
-        .w(state.panel_length(PanelEdge::Metadata))
+        .w(state.settings.panels.length_of(PanelEdge::Metadata))
         .h_full()
         .child(overlay_scrolled(scrolling_panel(&parts, popups)))
         .child(actions::action_bar(
