@@ -18,7 +18,7 @@ use photorig_core::{
 use photorig_meta::Crop;
 
 pub(crate) use counts::LibraryCounts;
-pub(in crate::state) use files::renames_by_origin;
+pub(in crate::state) use files::{follow_rename, follow_rename_of_optional, renames_by_origin};
 use path_index::PathIndex;
 pub(crate) use placeholders::{Placeholder, Placeholders};
 

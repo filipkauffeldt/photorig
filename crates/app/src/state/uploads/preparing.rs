@@ -51,9 +51,12 @@ impl Recipe {
 pub(crate) struct Preparations {
     prepare_pool: PreparePool,
     preparing: HashMap<JobId, CancelFlag>,
-    placeholders: HashMap<JobId, PathBuf>,
+    planning: HashMap<JobId, PhotoToPlan>,
     unplanned: HashMap<JobId, PhotoToPlan>,
     retried_while_waiting: HashSet<JobId>,
+    // Work on a photo whose files are being moved is submitted once they are where they go.
+    held_photos: HashSet<PathBuf>,
+    parked: Vec<JobId>,
 }
 
 impl Preparations {
@@ -61,41 +64,50 @@ impl Preparations {
         Self {
             prepare_pool: PreparePool::new(prepare_worker_limit()),
             preparing: HashMap::new(),
-            placeholders: HashMap::new(),
+            planning: HashMap::new(),
             unplanned: HashMap::new(),
             retried_while_waiting: HashSet::new(),
+            held_photos: HashSet::new(),
+            parked: Vec::new(),
         }
     }
 
-    fn start_planning(
+    pub(super) fn start_planning(
         &mut self,
         placeholder: JobId,
         photo: PhotoToPlan,
         check: SaveCheck,
         sink: NoticeSink,
     ) -> Result<(), String> {
-        let path = photo.record.path.clone();
-        let cancel = CancelFlag::default();
-        let work = PrepareWork::PlanPhoto(Box::new(PlanPhoto {
-            photo,
-            placeholder,
-            cancel: cancel.clone(),
-            check,
-        }));
-        self.submit(placeholder, work, cancel, sink)?;
-        self.placeholders.insert(placeholder, path);
+        if self.held_photos.contains(&photo.record.path) {
+            self.park(placeholder);
+        } else {
+            let cancel = CancelFlag::default();
+            let work = PrepareWork::PlanPhoto(Box::new(PlanPhoto {
+                photo: photo.clone(),
+                placeholder,
+                cancel: cancel.clone(),
+                check,
+            }));
+            self.submit(placeholder, work, cancel, sink)?;
+        }
+        self.planning.insert(placeholder, photo);
         self.unplanned.remove(&placeholder);
         Ok(())
     }
 
-    fn prepare(
+    pub(super) fn prepare(
         &mut self,
         request: PrepareUpload,
         check: SaveCheck,
         sink: NoticeSink,
     ) -> Result<(), String> {
-        let cancel = CancelFlag::default();
         let job = request.job;
+        if self.held_photos.contains(&request.photo) {
+            self.park(job);
+            return Ok(());
+        }
+        let cancel = CancelFlag::default();
         let work = PrepareWork::PrepareFile(Box::new(PrepareFile {
             request,
             cancel: cancel.clone(),
@@ -116,14 +128,50 @@ impl Preparations {
         Ok(())
     }
 
+    fn park(&mut self, job: JobId) {
+        self.preparing.insert(job, CancelFlag::default());
+        if !self.parked.contains(&job) {
+            self.parked.push(job);
+        }
+    }
+
+    pub(super) fn hold(&mut self, photos: HashSet<PathBuf>, their_jobs: &[JobId]) {
+        for &job in their_jobs {
+            if let Some(cancel) = self.preparing.get(&job) {
+                cancel.cancel();
+                self.park(job);
+            }
+        }
+        self.held_photos = photos;
+    }
+
+    pub(super) fn release(&mut self) -> Vec<JobId> {
+        self.held_photos.clear();
+        std::mem::take(&mut self.parked)
+    }
+
+    pub(crate) fn has_parked_work(&self) -> bool {
+        !self.parked.is_empty()
+    }
+
+    pub(super) fn photos_not_yet_planned_mut(&mut self) -> impl Iterator<Item = &mut PhotoToPlan> {
+        self.planning
+            .values_mut()
+            .chain(self.unplanned.values_mut())
+    }
+
+    pub(super) fn planning_of(&self, job: JobId) -> Option<&PhotoToPlan> {
+        self.planning.get(&job)
+    }
+
     fn keep_unplanned(&mut self, placeholder: JobId, photo: PhotoToPlan) {
         self.preparing.remove(&placeholder);
-        self.placeholders.remove(&placeholder);
+        self.planning.remove(&placeholder);
         self.unplanned.insert(placeholder, photo);
     }
 
     fn finish_planning(&mut self, placeholder: JobId) -> bool {
-        let was_planning = self.placeholders.remove(&placeholder).is_some();
+        let was_planning = self.planning.remove(&placeholder).is_some();
         if was_planning {
             self.preparing.remove(&placeholder);
         }
@@ -137,7 +185,9 @@ impl Preparations {
     fn cancel(&mut self, job: JobId) -> Option<CanceledPreparation> {
         let cancel = self.preparing.remove(&job)?;
         cancel.cancel();
-        if let Some(photo) = self.placeholders.remove(&job) {
+        self.parked.retain(|parked| *parked != job);
+        if let Some(photo) = self.planning.remove(&job) {
+            let photo = photo.record.path;
             return Some(CanceledPreparation::BeforePlanning { photo });
         }
         match self.retried_while_waiting.remove(&job) {
@@ -163,7 +213,7 @@ impl Preparations {
     }
 
     pub(super) fn photo_being_planned(&self, job: JobId) -> Option<&PathBuf> {
-        self.placeholders.get(&job)
+        self.planning.get(&job).map(|photo| &photo.record.path)
     }
 
     pub(crate) fn is_waiting_to_be_prepared(&self, job: JobId) -> bool {
@@ -193,7 +243,7 @@ impl Preparations {
 
     #[cfg(test)]
     pub(crate) fn is_planning(&self) -> bool {
-        !self.placeholders.is_empty()
+        !self.planning.is_empty()
     }
 }
 
@@ -408,6 +458,30 @@ mod tests {
     use super::*;
     use crate::state::uploads::test_uploads::{queued_render_of, queued_send_of};
 
+    fn photo_to_plan(path: &str) -> PhotoToPlan {
+        let mut record = crate::state::tests::record_named("first");
+        record.path = PathBuf::from(path);
+        let upload = queued_send_of(path, "agency");
+        PhotoToPlan {
+            record,
+            fields_in_memory: None,
+            orientation: Default::default(),
+            crop: None,
+            options: Default::default(),
+            sequence: 1,
+            include_sidecar: false,
+            codes: std::sync::Arc::new(photorig_meta::CodeReplacementSet::empty(None)),
+            target: UploadTarget {
+                destination: upload.job.destination,
+                destination_name: upload.destination_name,
+                preset_id: None,
+                if_exists: Default::default(),
+                log_folder: None,
+            },
+            sent_as: None,
+        }
+    }
+
     fn prepared_in(path: &Path, job: JobId, upload: &QueuedUpload) -> PreparedUpload {
         PreparedUpload {
             photo: upload.photo.clone(),
@@ -423,6 +497,7 @@ mod tests {
             is_temporary: true,
             copy_folder: None,
             job,
+            cancel: CancelFlag::default(),
         }
     }
 
@@ -506,8 +581,8 @@ mod tests {
         });
         uploads
             .preparations
-            .placeholders
-            .insert(placeholder, PathBuf::from("/photos/first.jpg"));
+            .planning
+            .insert(placeholder, photo_to_plan("/photos/first.jpg"));
         uploads.enqueue(queued_send_of("/photos/second.jpg", "agency"));
         let count_before = uploads.jobs().len();
         let newest_before = uploads.jobs().last().unwrap().job;

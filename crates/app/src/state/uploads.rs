@@ -1,3 +1,4 @@
+mod following;
 mod marks;
 mod preparing;
 mod saved_destinations;
@@ -305,10 +306,14 @@ impl Uploads {
     }
 
     pub(crate) fn take_notices(&mut self) -> Vec<WorkNotice> {
-        match self.incoming.lock() {
+        let pending = match self.incoming.lock() {
             Ok(mut pending) => std::mem::take(&mut *pending),
             Err(_) => Vec::new(),
-        }
+        };
+        let (canceled, current): (Vec<_>, Vec<_>) =
+            (pending.into_iter()).partition(WorkNotice::is_from_canceled_work);
+        canceled.into_iter().for_each(WorkNotice::discard);
+        current
     }
 
     pub(crate) fn remember_failed_upload(&mut self, file_name: String, reason: String) {

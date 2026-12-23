@@ -84,6 +84,7 @@ impl State {
                 placeholder,
                 photo,
                 reason,
+                ..
             } => {
                 if !self
                     .uploads
@@ -103,6 +104,7 @@ impl State {
                 reason,
                 target,
                 job,
+                ..
             } => {
                 if !self.uploads.preparations.is_waiting_to_be_prepared(job) {
                     return;
@@ -338,6 +340,7 @@ impl State {
             include_sidecar: send.include_sidecar,
             codes: send.codes.clone(),
             target: send.target.clone(),
+            sent_as: None,
         };
         match self.uploads.plan_photo(to_plan, send.check.clone()) {
             Ok(()) => self.uploads.marks.mark_sending(photo),
@@ -377,6 +380,7 @@ impl State {
             files,
             target,
             copy_folder,
+            ..
         } = planned;
         let uploads = files
             .into_iter()

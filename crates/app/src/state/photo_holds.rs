@@ -7,6 +7,7 @@ use super::capture_time_shift::SHIFT_RUNNING_NOTICE;
 use super::photos::renames_by_origin;
 use super::{BatchJobId, State};
 use crate::file_ops::MovedFile;
+use crate::metadata::SaveCheck;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum HoldingWork {
@@ -72,6 +73,9 @@ impl State {
         );
         self.postpone_reading_the_folder_again();
         self.metadata.hold_saves(files.clone());
+        if matches!(work, HoldingWork::FileOperation | HoldingWork::Delete) {
+            self.uploads.hold(&files);
+        }
         self.holds.held = Some(PhotoHold { work, job, files });
     }
 
@@ -90,7 +94,18 @@ impl State {
         let renamed = moves.iter().map(|one| (one.from.clone(), one.to.clone()));
         self.metadata.release_saves(renamed.collect(), deleted);
         self.uploads.marks.carry_marks_along(moves);
+        self.uploads.follow_the_moves(moves);
+        self.resume_the_held_uploads();
         self.adopt_moved_paths(&held_files, moves);
+    }
+
+    fn resume_the_held_uploads(&mut self) {
+        let check = match self.uploads.preparations.has_parked_work() {
+            true => self.metadata.retry_unsaved_then_check(),
+            false => SaveCheck::not_needed(),
+        };
+        self.uploads.release(check);
+        self.uploads.save_the_queue_if_changed();
     }
 
     fn adopt_moved_paths(&mut self, held_files: &[PathBuf], moves: &[MovedFile]) {

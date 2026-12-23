@@ -12,6 +12,7 @@ use photorig_preview::{RgbaImage, decode_jpeg, encode_jpeg};
 use photorig_transfer::{Credential, Protocol, ResolvedDestination, keychain};
 use rune::TextEdit;
 
+use super::background_file_operations::{hold_the_file_operation, release_the_file_operation};
 use super::ftp_server::{ScriptedFtpServer, ServerBehavior};
 use super::*;
 use crate::facts::tests::exif_tiff;
@@ -343,4 +344,33 @@ fn an_upload_sends_the_photo_it_was_made_for_when_another_takes_its_name() {
             check_one_case(moment, kind, change, before_send, after_send);
         }
     }
+}
+
+#[test]
+fn a_send_pressed_while_a_rename_runs_waits_for_it_and_keeps_the_names_it_showed() {
+    let folder = marked_folder();
+    let server_root = tempfile::tempdir().unwrap();
+    let server = ScriptedFtpServer::spawn(server_root.path(), ServerBehavior::default());
+    let mut app = open(&folder);
+    keychain::store_password(ACCOUNT, PASSWORD).unwrap();
+    hold_the_file_operation(&mut app);
+    app.command_key('a');
+    rename_the_selection(&mut app, "{seqn}");
+    let at_send = photos_by_name(folder.path());
+
+    send_every_photo(&mut app, &server, SendOptions::default());
+    assert!(app.state().uploads.preparations.has_parked_work());
+    release_the_file_operation(&mut app);
+    app.wait_until("every job ends", |state| {
+        state.batch_jobs.is_idle() && state.uploads.unfinished_count() == 0
+    });
+
+    assert_sent_as_it_was_when_send_was_pressed(
+        &app,
+        "sent during a rename",
+        Kind::Original,
+        &at_send,
+        &server_root.path().join("incoming"),
+        folder.path(),
+    );
 }
