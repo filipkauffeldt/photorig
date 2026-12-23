@@ -31,7 +31,7 @@ impl Uploads {
         for job in self.preparations.release() {
             self.submit_again(job, check.clone());
         }
-        self.find_the_waiting_photos();
+        self.mark_the_photos_of_the_jobs();
     }
 
     // What the saved queue would get wrong if the app closed before `release`.
@@ -58,7 +58,6 @@ impl Uploads {
             from: from.to_owned(),
             to: to.to_owned(),
         }]);
-        self.find_the_waiting_photos();
     }
 
     pub(crate) fn has_lost_its_file(&self, job: JobId) -> bool {

@@ -180,6 +180,7 @@ impl Uploads {
             let job_id = self.restore_job(saved.clone(), codes);
             self.saved_queue.keep_the_row_of(job_id, key, saved);
         }
+        self.mark_the_photos_of_the_jobs();
     }
 
     fn restore_job(&mut self, saved: SavedJob, codes: &Arc<CodeReplacementSet>) -> JobId {

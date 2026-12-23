@@ -44,7 +44,7 @@ impl State {
             self.apply_upload_notice(notice, transaction);
         }
         if changed {
-            self.uploads.find_the_waiting_photos();
+            self.uploads.mark_the_photos_of_the_jobs();
             self.refresh_after_upload_change(transaction);
             self.drop_quit_confirmation_once_work_ends();
         }
@@ -316,6 +316,7 @@ impl State {
             self.send_photo(&photo_send);
         }
         self.remember_next_sequence(destination_name, options.next_sequence, photos.len());
+        self.uploads.mark_the_photos_of_the_jobs();
         self.uploads.save_the_queue_if_changed();
     }
 
@@ -643,7 +644,7 @@ impl State {
                 self.uploads.clear_sending_mark_of(job);
             }
         }
-        self.uploads.find_the_waiting_photos();
+        self.uploads.mark_the_photos_of_the_jobs();
         self.drop_quit_confirmation_once_work_ends();
         self.uploads.clear_failed_uploads_if_the_queue_is_empty();
     }
@@ -676,6 +677,7 @@ impl State {
                 Err(reason) => not_started.push(upload_not_started(&self.uploads, job, reason)),
             }
         }
+        self.uploads.mark_the_photos_of_the_jobs();
         if !not_started.is_empty() {
             self.notices
                 .show_failure(upload_failures_problem(&not_started));
