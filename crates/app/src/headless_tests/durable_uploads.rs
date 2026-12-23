@@ -14,7 +14,6 @@ use super::*;
 use crate::problem::Problem;
 use crate::send::{SendOptions, Transmit};
 use crate::state::{QueuedUpload, UploadMark, UploadPhase};
-use crate::upload::queue_file;
 
 pub(super) const PASSWORD: &str = "correct horse";
 const QUEUE_FILE: &str = "upload-queue.toml";
@@ -97,17 +96,31 @@ fn enqueue_as_it_is(
     enqueued.unwrap()
 }
 
-fn queue_file_of(app: &Harness) -> PathBuf {
-    app.config_file(QUEUE_FILE)
+fn queue_text(database: &Path) -> String {
+    let queued = crate::saved_state::saved_in(database).upload_queue;
+    queued
+        .iter()
+        .map(|(_, job)| toml::to_string(job).unwrap())
+        .collect()
 }
 
-fn wait_until_the_queue_file_lists(app: &mut Harness, names: &[&str]) {
-    let path = queue_file_of(app);
+fn wait_until_the_queue_lists(app: &mut Harness, names: &[&str]) {
+    let database = app.config_file("state.sqlite");
     let names: Vec<String> = names.iter().map(|name| (*name).to_owned()).collect();
-    app.wait_until("the queue file lists the jobs", move |_| {
-        let text = std::fs::read_to_string(&path).unwrap_or_default();
+    app.wait_until("the saved queue lists the jobs", move |_| {
+        let text = queue_text(&database);
         names.iter().all(|name| text.contains(name.as_str()))
     });
+}
+
+fn assert_the_database_does_not_hold(app: &Harness, secret: &str) {
+    for name in ["state.sqlite", "state.sqlite-wal"] {
+        let bytes = std::fs::read(app.config_file(name)).unwrap_or_default();
+        let holds_it = bytes
+            .windows(secret.len())
+            .any(|window| window == secret.as_bytes());
+        assert!(!holds_it, "{name} holds the secret");
+    }
 }
 
 fn restart_after(app: Harness, between_runs: impl FnOnce()) -> Harness {
@@ -165,7 +178,7 @@ fn a_queued_job_survives_a_restart_and_is_sent() {
     let address = address_nobody_listens_on();
     let mut app = open(&folder);
     enqueue_as_it_is(&mut app, folder.path(), "a.jpg", (address, account));
-    wait_until_the_queue_file_lists(&mut app, &["a.jpg", "agency"]);
+    wait_until_the_queue_lists(&mut app, &["a.jpg", "agency"]);
 
     let mut reopened = restart_after(app, || {
         server_that_wants_the_password(server_root.path(), address);
@@ -177,8 +190,7 @@ fn a_queued_job_survives_a_restart_and_is_sent() {
         std::fs::read(server_root.path().join("incoming/a.jpg")).unwrap(),
         std::fs::read(folder.path().join("a.jpg")).unwrap()
     );
-    let saved = std::fs::read_to_string(queue_file_of(&reopened)).unwrap();
-    assert!(!saved.contains(PASSWORD), "{saved}");
+    assert_the_database_does_not_hold(&reopened, PASSWORD);
 }
 
 #[test]
@@ -250,9 +262,8 @@ fn a_missing_temporary_file_is_prepared_again_from_the_source_photo() {
             false,
         );
     });
-    wait_until_the_queue_file_lists(&mut app, &["is_temporary = true"]);
-    let saved = queue_file::load(&queue_file_of(&app)).unwrap().unwrap();
-    let temporary_file = saved.jobs[0].local_path.clone();
+    wait_until_the_queue_lists(&mut app, &["is_temporary = true"]);
+    let temporary_file = app.queued_uploads()[0].local_path.clone();
     assert!(temporary_file.is_file());
 
     let mut reopened = restart_after(app, || {
@@ -284,7 +295,7 @@ fn a_job_waiting_for_the_server_says_why_and_is_taken_up_again_after_a_restart()
     assert!(app.shows(&format!("job{}-retry", job.0)));
     assert!(app.shows(&format!("job{}-cancel", job.0)));
     assert_eq!(app.state().uploads.unfinished_count(), 1);
-    wait_until_the_queue_file_lists(&mut app, &["phase = \"retrying\""]);
+    wait_until_the_queue_lists(&mut app, &["phase = \"retrying\""]);
 
     let server_root = tempfile::tempdir().unwrap();
     let mut reopened = restart_after(app, || {
@@ -302,7 +313,7 @@ fn an_upload_restored_for_a_destination_that_moved_meanwhile_fails_without_signi
     let address = address_nobody_listens_on();
     let mut app = open(&folder);
     enqueue_as_it_is(&mut app, folder.path(), "a.jpg", (address, account));
-    wait_until_the_queue_file_lists(&mut app, &["a.jpg"]);
+    wait_until_the_queue_lists(&mut app, &["a.jpg"]);
     let presets_file = app.config_file("upload-presets.toml");
     let server_root = tempfile::tempdir().unwrap();
     let mut old_server = None;
@@ -341,7 +352,7 @@ fn a_job_whose_source_photo_is_gone_comes_back_failed_with_the_reason() {
     let address = address_nobody_listens_on();
     let mut app = open(&folder);
     enqueue_as_it_is(&mut app, folder.path(), "a.jpg", (address, account));
-    wait_until_the_queue_file_lists(&mut app, &["a.jpg"]);
+    wait_until_the_queue_lists(&mut app, &["a.jpg"]);
 
     let reopened = restart_after(app, || {
         std::fs::remove_file(folder.path().join("a.jpg")).unwrap();
@@ -405,7 +416,7 @@ fn marks_come_back_after_a_restart_including_sent() {
             .iter()
             .any(|job| job.file_name == "c.jpg" && job.phase == UploadPhase::Failed)
     });
-    wait_until_the_queue_file_lists(&mut app, &["b.jpg", "c.jpg", "login refused"]);
+    wait_until_the_queue_lists(&mut app, &["b.jpg", "c.jpg", "login refused"]);
 
     let reopened = restart_after(app, || {});
 
@@ -434,7 +445,7 @@ fn cancelling_one_job_after_a_restart_leaves_the_others_queued() {
     for name in ["a.jpg", "b.jpg", "c.jpg"] {
         enqueue_as_it_is(&mut app, folder.path(), name, (address, account));
     }
-    wait_until_the_queue_file_lists(&mut app, &["a.jpg", "b.jpg", "c.jpg"]);
+    wait_until_the_queue_lists(&mut app, &["a.jpg", "b.jpg", "c.jpg"]);
     let mut reopened = restart_after(app, || {});
     assert_eq!(listed_names(&reopened), ["a.jpg", "b.jpg", "c.jpg"]);
 
@@ -451,15 +462,15 @@ fn cancelling_one_job_after_a_restart_leaves_the_others_queued() {
     for name in ["a.jpg", "c.jpg"] {
         assert!(!job_named(&reopened, name).phase.is_finished(), "{name}");
     }
-    let path = queue_file_of(&reopened);
-    reopened.wait_until("the queue file drops b", move |_| {
-        let text = std::fs::read_to_string(&path).unwrap_or_default();
+    let database = reopened.config_file("state.sqlite");
+    reopened.wait_until("the saved queue drops b", move |_| {
+        let text = queue_text(&database);
         text.contains("a.jpg") && text.contains("c.jpg") && !text.contains("b.jpg")
     });
 }
 
 #[test]
-fn finished_jobs_are_not_restored_and_sent_marks_stay_capped() {
+fn finished_jobs_are_not_restored() {
     let account = "finished-jobs-are-not";
     keychain::store_password(account, PASSWORD).unwrap();
     let folder = photos();
@@ -472,12 +483,7 @@ fn finished_jobs_are_not_restored_and_sent_marks_stay_capped() {
     let reopened = restart_after(app, || {});
 
     assert!(reopened.state().uploads.jobs().is_empty());
-    let saved = queue_file::load(&queue_file_of(&reopened))
-        .unwrap()
-        .unwrap();
-    assert!(saved.jobs.is_empty());
-    assert_eq!(saved.sent.len(), 1);
-    assert_eq!(saved.sent[0].destination, "agency");
+    assert!(reopened.queued_uploads().is_empty());
 }
 
 #[test]
@@ -512,14 +518,11 @@ fn closing_right_after_a_change_has_the_newest_queue_on_disk() {
     let folder = photos();
     let mut app = open(&folder);
     let server = silent_server();
-    let job = enqueue_a_send_to(&mut app, folder.path(), &server);
-    app.runtime
-        .update(|state, _| state.uploads.record_sent(job));
+    enqueue_a_send_to(&mut app, folder.path(), &server);
 
     assert_eq!(app.runtime.request_close(), CloseResponse::Close);
 
-    let saved = queue_file::load(&queue_file_of(&app)).unwrap().unwrap();
-    assert_eq!(saved.sent.len(), 1);
+    assert_eq!(app.queued_uploads().len(), 1);
 }
 
 #[test]
@@ -527,8 +530,13 @@ fn closing_after_a_failed_save_saves_the_queue_again() {
     let folder = photos();
     let mut app = open(&folder);
     let server = silent_server();
-    let queue_path = queue_file_of(&app);
-    std::fs::create_dir(&queue_path).unwrap();
+    let refusing = rusqlite::Connection::open(app.config_file("state.sqlite")).unwrap();
+    refusing
+        .execute_batch(
+            "CREATE TRIGGER full BEFORE INSERT ON upload_queue
+             BEGIN SELECT RAISE(ABORT, 'no room'); END",
+        )
+        .unwrap();
     let job = enqueue_a_send_to(&mut app, folder.path(), &server);
     app.wait_until("the send is under way and its save has failed", |state| {
         let phase = state.uploads.view_of(job).map(|view| view.phase);
@@ -538,17 +546,17 @@ fn closing_after_a_failed_save_saves_the_queue_again() {
     assert!(app.shows_text("Upload queue not saved"));
     app.runtime
         .update(|state, _| state.uploads.save_the_queue_and_wait());
-    std::fs::remove_dir(&queue_path).unwrap();
+    refusing.execute_batch("DROP TRIGGER full").unwrap();
     app.settle();
+    let database = app.config_file("state.sqlite");
     assert!(
-        !queue_path.exists(),
+        queue_text(&database).is_empty(),
         "nothing changed, so nothing is retried"
     );
 
     assert_eq!(app.runtime.request_close(), CloseResponse::Close);
 
-    let saved = queue_file::load(&queue_path).unwrap().unwrap();
-    assert_eq!(saved.jobs.len(), 1);
+    assert_eq!(app.queued_uploads().len(), 1);
 }
 
 #[test]

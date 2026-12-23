@@ -1,14 +1,15 @@
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use photorig_state::QueuedUploadKey;
 use photorig_transfer::{Credential, IfExists, KeyPassphrase, Protocol, ResolvedDestination};
 use serde::{Deserialize, Serialize};
 
-use crate::config_files;
 use crate::send::SavedPlannedFile;
 
-pub(crate) const KEPT_SENT_RECORDS: usize = 10_000;
-
 const FORMAT_VERSION: u32 = 1;
+
+pub(crate) type ChangedJobs = BTreeMap<QueuedUploadKey, Option<SavedJob>>;
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum QueueFileError {
@@ -27,16 +28,9 @@ pub(crate) enum QueueFileError {
         photorig_core::path::display_path(path)
     )]
     FromANewerVersion { path: PathBuf, found: u32 },
-    #[error("cannot write {}: {source}", photorig_core::path::display_path(path))]
-    Unwritable {
-        path: PathBuf,
-        source: std::io::Error,
-    },
-    #[error("cannot encode the queue: {message}")]
-    Unencodable { message: String },
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Deserialize)]
 pub(crate) struct QueueFile {
     #[serde(default = "current_version")]
     version: u32,
@@ -52,16 +46,6 @@ fn current_version() -> u32 {
 
 fn taken_to_have_sent_bytes() -> bool {
     true
-}
-
-impl QueueFile {
-    pub(crate) fn new(jobs: Vec<SavedJob>, sent: Vec<SentRecord>) -> Self {
-        Self {
-            version: FORMAT_VERSION,
-            jobs,
-            sent,
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -140,9 +124,8 @@ enum SavedCredential {
     SshAgent,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Deserialize)]
 pub(crate) struct SentRecord {
-    pub(crate) destination: String,
     #[serde(with = "crate::saved_path")]
     pub(crate) photo: PathBuf,
 }
@@ -227,16 +210,6 @@ pub(crate) fn load(path: &Path) -> Result<Option<QueueFile>, QueueFileError> {
     }
 }
 
-pub(crate) fn save(path: &Path, file: &QueueFile) -> Result<(), QueueFileError> {
-    let text = toml::to_string(file).map_err(|failure| QueueFileError::Unencodable {
-        message: failure.to_string(),
-    })?;
-    config_files::replace_file(path, &text).map_err(|source| QueueFileError::Unwritable {
-        path: path.to_owned(),
-        source,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -280,39 +253,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_saved_queue_reads_back_the_same() {
-        let folder = tempfile::tempdir().unwrap();
-        let path = folder.path().join("upload-queue.toml");
-        let file = QueueFile::new(
-            vec![
-                a_saved_job(SavedPhase::Queued),
-                a_saved_job(SavedPhase::Failed),
-            ],
-            vec![SentRecord {
-                destination: "agency".into(),
-                photo: PathBuf::from("/photos/b.NEF"),
-            }],
-        );
-
-        save(&path, &file).unwrap();
-
-        assert_eq!(load(&path).unwrap(), Some(file));
-        assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 1);
-    }
-
-    #[test]
-    fn a_failed_save_names_the_queue_file() {
-        let folder = tempfile::tempdir().unwrap();
-        let path = folder.path().join("upload-queue.toml");
-        std::fs::create_dir(&path).unwrap();
-
-        let failure = save(&path, &QueueFile::new(Vec::new(), Vec::new()));
-
-        assert!(
-            matches!(&failure, Err(QueueFileError::Unwritable { path: named, .. }) if *named == path),
-            "{failure:?}"
-        );
+    fn read_back(job: &SavedJob) -> SavedJob {
+        toml::from_str(&toml::to_string(job).unwrap()).unwrap()
     }
 
     #[cfg(unix)]
@@ -324,32 +266,19 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_queue_with_photos_that_are_not_utf8_reads_back_with_the_same_bytes() {
-        let folder = tempfile::tempdir().unwrap();
-        let path = folder.path().join("upload-queue.toml");
+    fn a_job_with_paths_that_are_not_utf8_reads_back_with_the_same_bytes() {
         let awkward = a_path_that_is_not_utf8(b"caf\xe9/\xffa.NEF");
         let mut job = a_saved_job(SavedPhase::Retrying);
         job.photo = awkward.clone();
         job.local_path = awkward.clone();
         job.copy_folder = Some(awkward.clone());
-        job.log_folder = Some(awkward.clone());
-        let file = QueueFile::new(
-            vec![job],
-            vec![SentRecord {
-                destination: "agency".into(),
-                photo: awkward,
-            }],
-        );
+        job.log_folder = Some(awkward);
 
-        save(&path, &file).unwrap();
-
-        assert_eq!(load(&path).unwrap(), Some(file));
+        assert_eq!(read_back(&job), job);
     }
 
     #[test]
-    fn a_queue_with_an_enormous_size_limit_still_saves() {
-        let folder = tempfile::tempdir().unwrap();
-        let path = folder.path().join("upload-queue.toml");
+    fn a_job_with_an_enormous_size_limit_still_saves() {
         let options = crate::send::SendOptions {
             size_limit_megabytes: Some(1e30),
             ..crate::send::SendOptions::default()
@@ -373,25 +302,14 @@ mod tests {
         };
         let mut job = a_saved_job(SavedPhase::Queued);
         job.planned = save_planned_file(&planned);
-        let file = QueueFile::new(vec![job], Vec::new());
 
-        save(&path, &file).unwrap();
-
-        assert_eq!(load(&path).unwrap(), Some(file));
+        assert_eq!(read_back(&job), job);
     }
 
     #[test]
-    fn a_saved_queue_holds_no_password() {
-        let folder = tempfile::tempdir().unwrap();
-        let path = folder.path().join("upload-queue.toml");
+    fn a_saved_job_holds_no_password() {
+        let text = toml::to_string(&a_saved_job(SavedPhase::Queued)).unwrap();
 
-        save(
-            &path,
-            &QueueFile::new(vec![a_saved_job(SavedPhase::Queued)], Vec::new()),
-        )
-        .unwrap();
-
-        let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("account = \"agency-id\""), "{text}");
         assert!(!text.to_lowercase().contains("password"), "{text}");
     }
@@ -413,9 +331,7 @@ mod tests {
     }
 
     #[test]
-    fn a_key_file_or_agent_sign_in_comes_back_from_the_queue_file_without_a_passphrase() {
-        let folder = tempfile::tempdir().unwrap();
-        let path = folder.path().join("upload-queue.toml");
+    fn a_key_file_or_agent_sign_in_comes_back_from_the_queue_without_a_passphrase() {
         let signing_in_with = |credential| ResolvedDestination {
             credential,
             ..a_saved_job(SavedPhase::Queued).destination.resolve()
@@ -438,11 +354,8 @@ mod tests {
                 destination: SavedDestination::of(&destination).unwrap(),
                 ..a_saved_job(SavedPhase::Queued)
             };
-            save(&path, &QueueFile::new(vec![job], Vec::new())).unwrap();
 
-            let mut loaded = load(&path).unwrap().unwrap();
-
-            assert_eq!(loaded.jobs.remove(0).destination.resolve(), destination);
+            assert_eq!(read_back(&job).destination.resolve(), destination);
         }
         let typed = signing_in_with(key_file(KeyPassphrase::Typed("secret".into())));
         assert_eq!(SavedDestination::of(&typed), None);
@@ -452,7 +365,7 @@ mod tests {
     fn a_missing_file_is_an_empty_queue_and_a_broken_one_is_an_error() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("upload-queue.toml");
-        assert_eq!(load(&path).unwrap(), None);
+        assert!(load(&path).unwrap().is_none());
 
         std::fs::write(&path, "job = [ this is not toml").unwrap();
 

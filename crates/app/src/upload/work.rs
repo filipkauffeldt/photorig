@@ -28,7 +28,6 @@ use crate::send::{
 };
 use crate::state::BatchJobHandle;
 use crate::upload::connection_test::TestOutcome;
-use crate::upload::queue_file::QueueFileError;
 use crate::view_text::{counted, counted_noun};
 
 const RESIZED_JPEG_QUALITY: u8 = 90;
@@ -108,7 +107,6 @@ pub(crate) enum WorkNotice {
     ExportFailed {
         reason: String,
     },
-    QueueNotSaved(QueueFileError),
 }
 
 impl WorkNotice {

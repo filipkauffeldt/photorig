@@ -133,9 +133,6 @@ impl State {
                 self.notices
                     .show_failure(Problem::new("Export failed", reason));
             }
-            WorkNotice::QueueNotSaved(failure) => {
-                self.report_the_unsaved_upload_queue(&failure);
-            }
         }
         transaction.instant();
     }
@@ -176,7 +173,6 @@ impl State {
             Some(outcome) => self.uploads.record_the_send_of(job, outcome),
         }
         if outcome == Some(KeptMark::Sent) {
-            self.uploads.record_sent(job);
             self.uploads.clear_failed_uploads();
         }
     }

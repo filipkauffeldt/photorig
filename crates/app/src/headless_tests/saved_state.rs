@@ -4,8 +4,9 @@ use crate::ingest::IngestOptions;
 use crate::metadata::FoldedGroup;
 use crate::panels::PanelEdge;
 use crate::saved_state::{OldData, StateAtStart};
-use crate::state::{IngestPath, canonical};
+use crate::state::{IngestPath, UploadMark, canonical};
 use crate::thumbnails_per_row::ThumbnailsPerRow;
+use std::path::Path;
 
 const SETTINGS: &str = "settings.toml";
 const DATABASE: &str = "state.sqlite";
@@ -13,6 +14,9 @@ const PHOTOS: &[(&str, &str, &str)] = &[
     ("a.jpg", "NIKON Z 6", "2026:12:01 10:00:00"),
     ("b.jpg", "NIKON Z 6", "2026:12:01 10:00:01"),
 ];
+
+const QUEUE: &str = "upload-queue.toml";
+const MARKS: &str = "upload-marks.txt";
 
 const JOB_CHOICES: &str = "metadata_template = \"/templates/match.toml\"\n\
     [general]\nthumbnails_per_row = 3.0\n\
@@ -157,6 +161,7 @@ fn the_old_state_files_are_imported_once_and_their_stale_copies_ignored_from_the
 }
 
 fn as_the_version_without_job_choices_left_it(database: &std::path::Path) {
+    as_the_version_without_saved_uploads_left_it(database);
     let database = rusqlite::Connection::open(database).unwrap();
     database
         .execute_batch(
@@ -342,8 +347,16 @@ fn a_database_from_a_newer_photorig_is_left_alone_and_the_old_keys_stay_in_the_s
     drop(newer);
     let as_the_newer_one_left_it = std::fs::read(&database).unwrap();
 
+    std::fs::write(
+        config.path().join(QUEUE),
+        old_queue_of(Path::new("/photos/a.jpg")),
+    )
+    .unwrap();
+    std::fs::write(config.path().join(MARKS), "cull upload marks 2\n").unwrap();
+
     let mut app = launch_with_config(Options::default(), config);
     assert_eq!(toast_message(&app).as_deref(), Some("State not saved"));
+    assert!(app.state().uploads.jobs().is_empty());
     app.runtime
         .update(|state, transaction| state.toggle_sidebar(transaction));
     change_a_setting(&mut app);
@@ -359,8 +372,120 @@ fn a_database_from_a_newer_photorig_is_left_alone_and_the_old_keys_stay_in_the_s
     ] {
         assert!(saved.contains(kept), "{kept} is missing from {saved}");
     }
-    assert!(app.config_file("folder-views.toml").exists());
+    for kept in ["folder-views.toml", QUEUE, MARKS] {
+        assert!(app.config_file(kept).exists(), "{kept} is gone");
+    }
     assert_eq!(std::fs::read(&database).unwrap(), as_the_newer_one_left_it);
+}
+
+fn old_queue_of(photo: &Path) -> String {
+    let sent = photo.with_file_name("b.jpg");
+    format!(
+        r#"version = 1
+
+[[job]]
+photo = {photo:?}
+destination_name = "agency"
+if_exists = "skip"
+local_path = {photo:?}
+phase = "failed"
+failure = "login refused"
+
+[job.planned]
+source = {photo:?}
+remote_file_name = "a.jpg"
+content = {{ kind = "original" }}
+
+[job.destination]
+protocol = "ftp"
+host = "127.0.0.1"
+port = 1
+username = "photographer"
+remote_directory = ""
+passive_mode = true
+credential = {{ type = "keychain", account = "an-old-queue" }}
+
+[[sent]]
+destination = "agency"
+photo = {sent:?}
+"#
+    )
+}
+
+fn as_the_version_without_saved_uploads_left_it(database: &Path) {
+    let database = rusqlite::Connection::open(database).unwrap();
+    database
+        .execute_batch(
+            "DELETE FROM imported_sources WHERE source LIKE 'upload-%';
+             DROP TABLE upload_queue;
+             DROP TABLE upload_marks;
+             PRAGMA user_version = 2;",
+        )
+        .unwrap();
+}
+
+fn queued_names(app: &Harness) -> Vec<String> {
+    (app.state().uploads.jobs().iter())
+        .map(|job| job.file_name.clone())
+        .collect()
+}
+
+fn marks_of(app: &Harness, folder: &TempDir) -> [Option<UploadMark>; 2] {
+    let folder = canonical(folder.path());
+    ["a.jpg", "b.jpg"].map(|name| app.state().uploads.marks.mark_of(&folder.join(name)))
+}
+
+#[test]
+fn an_old_queue_and_marks_are_imported_once_and_a_queue_written_again_is_ignored() {
+    let folder = photo_folder(PHOTOS);
+    let Harness { runtime, config } = open(&folder);
+    drop(runtime);
+    as_the_version_without_saved_uploads_left_it(&config.path().join(DATABASE));
+    let [a, b] = ["a.jpg", "b.jpg"].map(|name| canonical(folder.path()).join(name));
+    std::fs::write(config.path().join(QUEUE), old_queue_of(&a)).unwrap();
+    let marks = format!("cull upload marks 1\nfailed {}\n", b.display());
+    std::fs::write(config.path().join(MARKS), marks).unwrap();
+
+    let app = start_with(config);
+
+    assert_eq!(queued_names(&app), ["a.jpg"]);
+    let expected = [Some(UploadMark::Failed), Some(UploadMark::Failed)];
+    assert_eq!(marks_of(&app, &folder), expected);
+    assert!(!app.config_file(QUEUE).exists());
+    assert!(!app.config_file(MARKS).exists());
+    let written_again = old_queue_of(&b);
+    std::fs::write(app.config_file(QUEUE), &written_again).unwrap();
+
+    let app = restart(app);
+
+    assert_eq!(queued_names(&app), ["a.jpg"]);
+    assert_eq!(marks_of(&app, &folder), expected);
+    assert_eq!(
+        std::fs::read_to_string(app.config_file(QUEUE)).unwrap(),
+        written_again
+    );
+}
+
+#[test]
+fn photos_sent_before_marks_could_be_read_are_marked_sent() {
+    let folder = photo_folder(PHOTOS);
+    let config = tempfile::tempdir().unwrap();
+    let [a, _] = ["a.jpg", "b.jpg"].map(|name| canonical(folder.path()).join(name));
+    std::fs::write(config.path().join(QUEUE), old_queue_of(&a)).unwrap();
+    std::fs::write(config.path().join(MARKS), "not marks").unwrap();
+    let options = Options {
+        folder: Some(folder.path().to_owned()),
+        ..Options::default()
+    };
+
+    let mut app = launch_with_config(options, config);
+    app.wait_until_the_folder_is_shown();
+
+    assert!(app.config_file("upload-marks.txt.bad").exists());
+    let expected = [Some(UploadMark::Failed), Some(UploadMark::Sent)];
+    assert_eq!(marks_of(&app, &folder), expected);
+    let app = restart(app);
+    assert_eq!(marks_of(&app, &folder), expected);
 }
 
 #[test]

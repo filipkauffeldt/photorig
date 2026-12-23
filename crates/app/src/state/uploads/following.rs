@@ -53,7 +53,7 @@ impl Uploads {
                 to.clone_into(&mut recipe.upload.photo);
             }
         }
-        self.saved_queue.follow_sent_photo(from, to);
+        self.saved_queue.note_a_change();
         self.marks.carry_marks_along(&[MovedFile {
             from: from.to_owned(),
             to: to.to_owned(),

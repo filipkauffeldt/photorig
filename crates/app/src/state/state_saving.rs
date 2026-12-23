@@ -1,8 +1,12 @@
+use std::sync::Arc;
+
+use photorig_state::QueuedUploadKey;
 use rune::Waker;
 
 use super::State;
 use crate::metadata::FoldedGroup;
-use crate::saved_state::{Change, SavedState, StateWriter};
+use crate::saved_state::{Change, NotSaved, SavedState, StateWriter};
+use crate::upload::queue_file::SavedJob;
 
 impl State {
     pub(crate) fn restore_the_saved_state(&mut self, saved: SavedState, writer: StateWriter) {
@@ -17,7 +21,17 @@ impl State {
         self.metadata_tools.active_template_file = saved.active_template;
         self.browsing
             .set_thumbnails_per_row(saved.thumbnails_per_row);
+        self.uploads
+            .keep_saved_by(writer.clone(), saved.upload_marks);
         self.state_writer = writer;
+    }
+
+    pub(crate) fn restore_the_upload_queue(&mut self, queued: Vec<(QueuedUploadKey, SavedJob)>) {
+        if queued.is_empty() {
+            return;
+        }
+        let codes = Arc::new(self.metadata_tools.codes().set().clone());
+        self.uploads.restore(queued, &codes);
     }
 
     pub(crate) fn save_folder_history(&self) {
@@ -75,7 +89,11 @@ impl State {
         let failures = self.state_writer.take_failures();
         let failed = !failures.is_empty();
         for failure in failures {
-            self.notices.report_problem("State not saved", &failure);
+            let (summary, error) = match &failure {
+                NotSaved::UploadQueue(error) => ("Upload queue not saved", error),
+                NotSaved::State(error) => ("State not saved", error),
+            };
+            self.notices.report_problem(summary, error);
         }
         failed
     }

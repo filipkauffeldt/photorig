@@ -508,6 +508,11 @@ impl Harness {
         crate::saved_state::saved_in(&self.config_file("state.sqlite"))
     }
 
+    fn queued_uploads(&self) -> Vec<crate::upload::queue_file::SavedJob> {
+        let queued = self.saved_state().upload_queue.into_iter();
+        queued.map(|(_, job)| job).collect()
+    }
+
     fn saved_settings(&self) -> String {
         self.wait_for_the_settings_to_be_written();
         std::fs::read_to_string(self.config_file("settings.toml")).unwrap_or_default()

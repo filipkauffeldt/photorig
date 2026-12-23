@@ -137,8 +137,7 @@ fn a_photo_without_sends_has_no_card() {
 fn a_mark_saved_by_an_older_cull_shows_only_sent() {
     let folder = photo_folder(&[("a.jpg", "NIKON Z 6", "2026:12:01 10:00:00")]);
     let photo: PathBuf = canonical(folder.path()).join("a.jpg");
-    let Harness { runtime, config } = open(&folder);
-    drop(runtime);
+    let config = tempfile::tempdir().unwrap();
     std::fs::write(
         config.path().join("upload-marks.txt"),
         format!("cull upload marks 1\nsent {}\n", photo.display()),
