@@ -29,7 +29,7 @@ PhotoRig is built around the same folder-based ingest, culling, captioning, and 
 If your workflow depends on any of the following, keep them in mind before switching completely:
 
 - **Live Ingest** (automatically watching hot folders for incoming tethered or FTP shots)
-- **Video playback and HEVC pictures** (videos are listed but not played, and HEIF files and raws shot in HDR PQ show a tile)
+- **Video playback and HEVC pictures** (videos are listed with the JPEG the camera stored with them, if any, but not played, and HEIF files and raws shot in HDR PQ show a tile)
 - **Structured keywords** (flat keyword lists are supported today)
 - **GPS / map view**
 - **Contact sheet PDFs, web galleries, and slideshows**

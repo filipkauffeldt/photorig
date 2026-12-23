@@ -23,7 +23,7 @@ static UNREADABLE: Icon = Icon {
     body: r#"<path d="M2.5 3.5H13.5V12.5H2.5Z" stroke-linejoin="round" stroke="currentColor"/><path d="M2.5 10.5L6 7L8.5 9.5L10.5 7.5L13.5 10.5" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor"/><path d="M3 2.5L13 13.5" stroke-linecap="round" stroke="currentColor"/>"#,
 };
 
-static VIDEO: Icon = Icon {
+pub(super) static VIDEO: Icon = Icon {
     name: "video",
     view: 16.0,
     body: r#"<path d="M2.5 4H10.5V12H2.5Z" stroke-linejoin="round" stroke="currentColor"/><path d="M10.5 7L13.5 5V11L10.5 9" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor"/>"#,
@@ -136,7 +136,7 @@ fn file_type_of(pictures: PictureSources, index: usize) -> Option<String> {
     Some(photorig_meta::extension_of(&record.path).to_uppercase())
 }
 
-fn clock_text(length: Duration) -> String {
+pub(super) fn clock_text(length: Duration) -> String {
     let seconds = length.as_secs();
     let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
     match hours {

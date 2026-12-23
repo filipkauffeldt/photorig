@@ -30,7 +30,7 @@ While the switcher is open, press <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</
 
 The footer counts files in the open folders that PhotoRig does not show (such as GIF or AVIF files), naming their types on hover, and an empty grid repeats the count and file types below "No images".
 
-Videos are listed with the photos and can be rated, captioned, renamed, copied and uploaded like them. PhotoRig does not play them: each shows a tile with its type and, where the file states it, its length.
+Videos are listed with the photos and can be rated, captioned, renamed, copied and uploaded like them. PhotoRig does not play them. Where the camera stored a JPEG of the clip in the movie file, it is shown with a video mark and the length, never larger than the camera made it; no frame of the clip itself is decoded. Other videos show a tile with their type and, where the file states it, their length. The JPEG beside a clip as a `.THM` file is not read. A video has no histogram, focus points, 100% zoom, rotate or crop.
 
 TIFF, PNG and Photoshop files (`.tif`, `.tiff`, `.png`, `.psd`, `.psb`) are listed as photos of their own, also beside a raw or JPEG of the same name. A Photoshop file is shown by the merged picture saved in it with **Maximize Compatibility** on. A file PhotoRig can't open, such as a CMYK one, shows a tile, and Single and Compare say why. Ratings, labels and captions are saved in a sidecar: metadata inside these files is neither read nor written.
 

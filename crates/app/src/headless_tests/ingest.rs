@@ -12,8 +12,9 @@ use photorig_meta::{PhotoMetadata, read_photo_metadata, write_photo_metadata};
 use rune::{CloseResponse, Key};
 
 use super::problem_details::shown_details;
-use super::videos::{label_of, movie_of};
+use super::videos::movie_of;
 use super::*;
+use crate::clip_picture::tests::{grey_jpeg, movie_with_picture};
 use crate::facts::tests::{exif_tiff, nef_rated_in_camera};
 use crate::ingest::{CardOrigin, CardStatus, IngestMessage, Media, WriterWrapper};
 use crate::metadata::Field;
@@ -1125,10 +1126,11 @@ fn a_photo_mechanic_template_reaches_the_sidecars_and_the_grid_while_ingesting()
 }
 
 #[test]
-fn a_video_on_the_card_lands_as_a_tile_with_the_template_in_its_own_sidecar() {
+fn a_video_on_the_card_lands_with_its_picture_and_the_template_in_its_own_sidecar() {
     let shoot = Shoot::new();
     let card = shoot.card("A", &[("a1.NEF", 1)]);
-    std::fs::write(card.join("DCIM/100NCZ_6/a2.MOV"), movie_of(75)).unwrap();
+    let clip = movie_with_picture(75, &grey_jpeg(160, 90));
+    std::fs::write(card.join("DCIM/100NCZ_6/a2.MOV"), clip).unwrap();
     let gate = Gate::default();
     let mut app = ready_to_ingest(&shoot, &[&card], &gate);
     let template = shoot.template(LEIPZIG_TEMPLATE);
@@ -1144,16 +1146,13 @@ fn a_video_on_the_card_lands_as_a_tile_with_the_template_in_its_own_sidecar() {
     wait_until_idle(&mut app);
     wait_for_photos(&mut app, 2);
     let video = index_of(app.state(), "a2.MOV");
-    app.wait_until("the length of the video", |state| {
-        state.loader.video_length(video).is_some()
+    app.wait_until("the picture of the video", |state| {
+        state.loader.video_picture_size(video).is_some()
     });
     app.settle();
 
     assert_eq!(app.visible_names(), ["a1.NEF", "a2.MOV"]);
-    assert_eq!(
-        label_of(&app, &format!("unreadable{video}")).as_deref(),
-        Some("MOV · 1:15")
-    );
+    assert!(app.shows(&format!("video{video}-length")));
     assert!(app.shows_text("1 card · 2 copied"));
     let path = app.state().photos.records()[video].path.clone();
     assert!(path.with_extension("MOV.xmp").is_file());

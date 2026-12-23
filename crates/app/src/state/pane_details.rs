@@ -91,7 +91,7 @@ fn detail_to_hold(
     frame: &ZoomFrame,
     display_scale: f32,
 ) -> Option<Region> {
-    let level = browsing.zoomed_level()?;
+    let level = (browsing.zoomed_level()).filter(|_| !photos.has_no_full_picture(frame.index))?;
     let spot = browsing.frame_spots().get(position).copied()?;
     let quarters = photos.turns_of(frame.index).clockwise_quarters();
     let shown = match frame.picture_at_actual_size {

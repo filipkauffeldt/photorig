@@ -9,6 +9,7 @@ use photorig_preview::{
     is_readable_raw, orient,
 };
 
+use crate::clip_picture::decode_clip_picture;
 use crate::display_color::DisplayColors;
 use crate::error::AppError;
 use crate::facts::{is_jpeg, jpeg_exif};
@@ -84,6 +85,10 @@ impl Item {
         matches!(self, Item::File { path, .. } if is_picture_path(path))
     }
 
+    pub(crate) fn is_heif(&self) -> bool {
+        matches!(self, Item::File { path, .. } if is_heif_path(path))
+    }
+
     pub(crate) fn has_no_full_picture(&self) -> bool {
         matches!(self, Item::File { path, .. } if has_no_full_picture(path))
     }
@@ -138,6 +143,9 @@ impl Item {
             Item::File { path, .. } if is_picture_path(path) => {
                 decode_upright_picture(path, Some(longest_edge), is_wanted).map(|(image, _)| image)
             }
+            Item::File { path, .. } if is_video_path(path) => {
+                decode_clip_picture(path, longest_edge).map(|(image, _)| image)
+            }
             Item::File { path, .. } => RawFile::open(path)
                 .and_then(|mut file| file.render(longest_edge))
                 .map_err(|source| preview_error(path, source)),
@@ -154,6 +162,9 @@ impl Item {
             Item::File { path, .. } if is_picture_path(path) => {
                 decode_upright_picture(path, Some(longest_edge), is_wanted)
             }
+            Item::File { path, .. } if is_video_path(path) => {
+                decode_clip_picture(path, longest_edge)
+            }
             _ => Ok((self.thumbnail(longest_edge)?, DisplayColors::of(self))),
         }
     }
@@ -161,7 +172,11 @@ impl Item {
     pub(crate) fn preview(&self) -> Result<Option<RgbaImage>, AppError> {
         match self {
             Item::Synthetic(index) => Ok(Some(synthetic_photo(*index, synthetic::PREVIEW_EDGES))),
-            Item::File { path, .. } if is_jpeg(path) || is_picture_path(path) => Ok(None),
+            Item::File { path, .. }
+                if is_jpeg(path) || is_picture_path(path) || is_video_path(path) =>
+            {
+                Ok(None)
+            }
             Item::File { path, .. } => {
                 read_screen_preview(path).map_err(|source| preview_error(path, source))
             }
@@ -300,7 +315,8 @@ pub(crate) fn lists(folder: &Path, file: &Path) -> bool {
     file.parent() == Some(folder)
 }
 
-// Nothing of a video is decoded, and of a HEIF only the small stamp beside its picture.
+// No frame of a video is decoded, only a JPEG the camera stored beside them, and of a HEIF only the
+// small stamp beside its picture.
 pub(crate) fn has_no_full_picture(path: &Path) -> bool {
     is_video_path(path) || is_heif_path(path)
 }

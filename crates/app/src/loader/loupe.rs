@@ -328,7 +328,7 @@ fn compare_turn(shared: &Shared, lane: Lane) -> Option<MutexGuard<'_, ()>> {
 
 fn decode_in_lane(shared: &Shared, asked: Asked, request: &LoupeRequest, lane: Lane) {
     let index = request.index;
-    let Some(item) = (shared.item(index)).filter(|item| !item.has_no_full_picture()) else {
+    let Some(item) = (shared.item(index)).filter(|item| !item.is_heif()) else {
         return;
     };
     match request.resolution {
@@ -366,6 +366,8 @@ fn publish_outcome(shared: &Shared, asked: Asked, item: &Item, outcome: Result<S
         Ok(Shown::Preview) => shared.publish(LoaderEvent::PictureShapeChanged),
         // Given up on half way, which says nothing about the file.
         Err(_) if item.is_picture() && !shared.loupe.still_wants(index) => {}
+        // A clip with no picture, or a damaged one, keeps its tile.
+        Err(_) if item.is_video() => {}
         Err(error) => shared.report_a_failed_decode(asked, &error),
     }
 }

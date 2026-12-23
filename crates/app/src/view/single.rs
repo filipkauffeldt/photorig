@@ -9,6 +9,7 @@ use super::peaking::peaking_overlay;
 use super::photo_name::photo_accessible_name;
 use super::picture::turned_picture;
 use super::resize_handle::resize_handle;
+use super::video::video_tile;
 use crate::loader::ThumbnailCache;
 use crate::settings::PanelEdge;
 use crate::state::{PictureSources, QuarterTurns, State, ZoomedDetail, ZoomedPicture};
@@ -40,11 +41,12 @@ fn stage(state: &State, zoomed: bool, display_scale: f32) -> El {
                 state.settings.general.show_crop,
                 show_focus_point,
                 !zoomed,
+                display_scale,
             )
         });
-    let without_picture = pictures
-        .has_nothing_to_show_of(cursor)
-        .then(|| no_picture::spoken_state(pictures, cursor));
+    let without_picture = (pictures.has_nothing_to_show_of(cursor)
+        || pictures.photos.is_video(cursor))
+    .then(|| no_picture::spoken_state(pictures, cursor));
     let stage = el()
         .key("stage")
         .w_full()
@@ -125,6 +127,7 @@ fn fitted_picture(
     show_crop: bool,
     show_focus_point: bool,
     draggable_out: bool,
+    display_scale: f32,
 ) -> El {
     let fitted = fitted_area(stage_size);
     let ([left, top], [width, height]) = (fitted.origin, fitted.size);
@@ -145,7 +148,7 @@ fn fitted_picture(
             height,
             "stage-unreadable".to_owned(),
         )),
-        false => photo_layers(pictures, index, area, width, height)
+        false => photo_layers(pictures, index, area, [width, height], display_scale)
             .children(outline)
             .children(focus_frames(
                 show_focus_point,
@@ -166,9 +169,13 @@ pub(super) fn photo_layers(
     pictures: PictureSources,
     index: usize,
     area: El,
-    width: f32,
-    height: f32,
+    [width, height]: [f32; 2],
+    display_scale: f32,
 ) -> El {
+    if pictures.photos.is_video(index) {
+        let video = video_layers(pictures, index, [width, height], display_scale);
+        return area.child(video);
+    }
     let turns = pictures.photos.turns_of(index);
     match pictures.loupe.images.get(&index) {
         Some(image) => {
@@ -193,6 +200,35 @@ pub(super) fn photo_layers(
             height,
         )),
     }
+}
+
+fn video_layers(pictures: PictureSources, index: usize, frame: [f32; 2], display_scale: f32) -> El {
+    let unturned = QuarterTurns::default();
+    video_tile(
+        pictures,
+        index,
+        frame,
+        display_scale,
+        format!("large-video{index}"),
+        |area, [width, height]| match pictures.loupe.images.get(&index) {
+            Some(image) => layered_picture(
+                pictures.thumbnails,
+                unturned,
+                index,
+                &image.textures.screen,
+                area,
+                width,
+                height,
+            ),
+            None => area.children(thumbnail_underlay(
+                pictures.thumbnails,
+                unturned,
+                index,
+                width,
+                height,
+            )),
+        },
+    )
 }
 
 pub(super) fn layered_picture(

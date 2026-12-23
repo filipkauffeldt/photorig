@@ -51,6 +51,7 @@ mod update_question;
 pub(crate) mod update_status;
 mod upload_dialog;
 mod uploads_list;
+mod video;
 mod watermark_control;
 
 use rune::{El, Tx, col, el, row, spacer, text};

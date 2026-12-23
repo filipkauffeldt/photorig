@@ -10,7 +10,7 @@ use rune::Pixels;
 use super::thumbnails::BASE_THUMBNAIL_EDGE;
 use crate::contained_panic::contain_a_panic;
 use crate::error::{AppError, describe};
-use crate::facts::read_capture_facts;
+use crate::facts::{read_capture_facts, read_movie_info};
 use crate::library::{self, Item};
 use crate::settings::Sorting;
 use crate::state::compare_in_sort_order;
@@ -262,10 +262,7 @@ fn first_photos_in_sort_order(
 ) -> Result<Vec<Item>, AppError> {
     let mut photos = Vec::new();
     let listed = library::items_in_folder(folder)?.items;
-    for photo in listed
-        .into_iter()
-        .filter(|item| !item.has_no_full_picture())
-    {
+    for photo in listed.into_iter().filter(|item| !item.is_heif()) {
         if is_cancelled() {
             return Ok(Vec::new());
         }
@@ -287,9 +284,15 @@ fn first_photos_in_sort_order(
     );
     Ok(photos
         .into_iter()
-        .take(TILES_PER_COVER)
         .map(|(_, _, photo)| photo)
+        .filter(has_a_picture_for_a_tile)
+        .take(TILES_PER_COVER)
         .collect())
+}
+
+fn has_a_picture_for_a_tile(photo: &Item) -> bool {
+    !photo.is_video()
+        || read_movie_info(&photo.path()).is_some_and(|movie| !movie.pictures.is_empty())
 }
 
 fn capture_time_of(path: &Path, known_capture_times: &KnownCaptureTimes) -> Option<NaiveDateTime> {
@@ -316,6 +319,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::*;
+    use crate::clip_picture::tests::{grey_jpeg, movie_with_picture};
     use crate::display_color::tests::{adobe_rgb_photo_in, assert_shows_adobe_rgb_in_srgb};
     use crate::facts::tests::jpeg_taken_with;
     use crate::settings::SortOrder;
@@ -341,6 +345,8 @@ mod tests {
     fn a_cover_is_made_of_the_files_that_have_a_picture() {
         let folder = folder_of(&[("b.jpg", 1)]);
         std::fs::write(folder.path().join("a.MOV"), b"").unwrap();
+        let clip = movie_with_picture(1, &grey_jpeg(160, 90));
+        std::fs::write(folder.path().join("c.MOV"), clip).unwrap();
 
         let items = first_photos_in_sort_order(
             folder.path(),
@@ -351,7 +357,7 @@ mod tests {
         .unwrap();
 
         let names: Vec<String> = items.iter().map(Item::name).collect();
-        assert_eq!(names, ["b.jpg"]);
+        assert_eq!(names, ["b.jpg", "c.MOV"]);
     }
 
     fn forward(sort: SortOrder) -> Sorting {

@@ -10,6 +10,7 @@ use super::marks::{cover, picture_opacity, rejected_mark, speaker_mark, upload_m
 use super::no_picture;
 use super::photo_name::photo_accessible_name;
 use super::picture::{ASSUMED_ASPECT, shown_aspect, turned_picture};
+use super::video::video_tile;
 use crate::loader::Loader;
 use crate::settings::{PanelEdge, Settings};
 use crate::state::{Browsing, FILMSTRIP, PictureSources, State, UploadMarks, filmstrip_frame_key};
@@ -29,6 +30,7 @@ struct StripParts<'a> {
     loader: &'a Loader,
     browsing: &'a Browsing,
     show_crop: bool,
+    display_scale: f32,
 }
 
 impl<'a> StripParts<'a> {
@@ -40,6 +42,7 @@ impl<'a> StripParts<'a> {
             loader: &state.loader,
             browsing: &state.browsing,
             show_crop: state.settings.general.show_crop,
+            display_scale: state.window.display_scale(),
         }
     }
 }
@@ -179,7 +182,7 @@ fn filmstrip_frame(parts: &StripParts, index: usize, record: &ImageRecord) -> El
         .label(photo_accessible_name(
             record,
             parts.upload_marks,
-            (parts.pictures.has_no_thumbnail_of(index))
+            (parts.pictures.has_no_thumbnail_of(index) || parts.pictures.photos.is_video(index))
                 .then(|| no_picture::spoken_state(parts.pictures, index)),
         ))
         .a11y_selected(parts.browsing.selection().contains(index))
@@ -202,6 +205,17 @@ fn filmstrip_picture(parts: &StripParts, index: usize, width: f32) -> El {
         ));
     }
     let texture = parts.pictures.thumbnails.any_texture(index, parts.loader);
+    if parts.pictures.photos.is_video(index) {
+        let video = video_tile(
+            parts.pictures,
+            index,
+            [width, frame_height],
+            parts.display_scale,
+            format!("strip-video{index}"),
+            |area, _| area.child(cover().pixels_fit(&texture, SurfaceFit::Fit)),
+        );
+        return frame.child(video.opacity(picture_opacity(parts.pictures.photos, index)));
+    }
     let turns = parts.pictures.photos.turns_of(index);
     let picture = match texture.size() {
         (0, 0) => cover().pixels_fit(&texture, SurfaceFit::Fit),

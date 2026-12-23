@@ -2,6 +2,7 @@ use photorig_core::Action;
 use rune::{Key, Tx};
 
 use super::*;
+use crate::clip_picture::tests::{grey_jpeg, movie_with_picture};
 
 const SECONDS: u32 = 75;
 
@@ -73,6 +74,118 @@ fn a_video_stands_as_a_tile_with_its_type_and_length_in_every_view() {
     );
     assert!(!app.state().loader.is_unreadable(video));
     assert!(!app.shows_text("Unreadable"));
+}
+
+fn folder_with_a_photo_and_a_clip_holding(picture: &[u8]) -> TempDir {
+    let folder = photo_folder(&[("a.jpg", "NIKON Z 6", "2026:12:01 10:00:00")]);
+    let clip = movie_with_picture(SECONDS, picture);
+    std::fs::write(folder.path().join("clip.MOV"), clip).unwrap();
+    folder
+}
+
+fn text_of_length(app: &Harness, key: &str) -> Option<String> {
+    let length = format!("{key}-length");
+    app.shows(&length).then(|| text_of(app, &length))
+}
+
+#[test]
+fn a_video_shows_the_picture_stored_with_it_and_its_length_in_every_view() {
+    let folder = folder_with_a_photo_and_a_clip_holding(&grey_jpeg(640, 360));
+    let mut app = open_listed_folder(&folder, 2);
+    let (photo, video) = (index_of(&app, "a.jpg"), index_of(&app, "clip.MOV"));
+    app.wait_until("the picture of the video", |state| {
+        state.loader.video_picture_size(video).is_some()
+    });
+    app.settle();
+
+    let grid = format!("video{video}");
+    assert_eq!(text_of_length(&app, &grid).as_deref(), Some("1:15"));
+    assert!(!app.shows(&format!("unreadable{video}")));
+
+    app.click(&format!("c{video}"));
+    app.type_text("e");
+    app.wait_until("the large picture", |state| {
+        (state.loupe.images.get(&video))
+            .is_some_and(|image| image.textures.screen.size() == (640, 360))
+    });
+    app.settle();
+    assert_eq!(
+        text_of_length(&app, &format!("large-video{video}")).as_deref(),
+        Some("1:15")
+    );
+    assert!(app.shows(&format!("strip-video{video}")));
+
+    app.type_text("g");
+    app.click(&format!("c{photo}"));
+    app.click_holding(&format!("c{video}"), command());
+    app.type_text("v");
+    app.settle();
+    assert!(app.shows(&format!("large-video{video}")));
+    assert!(!app.shows_text("Unreadable"));
+}
+
+#[test]
+fn a_small_picture_of_a_video_is_not_drawn_above_its_own_size() {
+    let folder = folder_with_a_photo_and_a_clip_holding(&grey_jpeg(160, 90));
+    let mut app = open_listed_folder(&folder, 2);
+    let video = index_of(&app, "clip.MOV");
+    app.wait_until("the picture of the video", |state| {
+        state.loader.video_picture_size(video).is_some()
+    });
+
+    app.click(&format!("c{video}"));
+    app.type_text("e");
+    app.wait_until("the large picture", |state| {
+        (state.loupe.images.get(&video)).is_some_and(|image| image.textures.screen.size().0 > 0)
+    });
+    app.settle();
+
+    let [.., width, height] = rect_of(&app, "picture");
+    let scale = app.state().window.display_scale();
+    assert_eq!((width * scale, height * scale), (160.0, 90.0));
+}
+
+#[test]
+fn zooming_in_on_a_video_asks_for_no_full_picture_and_keeps_its_large_one() {
+    let folder = folder_with_a_photo_and_a_clip_holding(&grey_jpeg(1920, 1080));
+    let mut app = open_listed_folder(&folder, 2);
+    let video = index_of(&app, "clip.MOV");
+    app.click(&format!("c{video}"));
+    app.type_text("e");
+    app.settle();
+
+    for action in [Action::ZoomActualSize, Action::ZoomIn] {
+        app.runtime.update(move |state, _| {
+            state.apply(action, &mut Tx::default());
+        });
+        app.settle();
+    }
+
+    assert!(app.state().browsing.zoomed_level().is_some());
+    let image = &app.state().loupe.images[&video];
+    assert!(app.state().current_photo_holds_what_it_asked_for());
+    assert_eq!(image.textures.screen.size(), (1920, 1080));
+}
+
+#[test]
+fn a_video_whose_picture_cannot_be_decoded_keeps_its_tile() {
+    // Cut off before its picture data, so that its size still reads.
+    let picture = grey_jpeg(640, 360);
+    let start_of_scan = (picture.windows(2))
+        .position(|marker| marker == [0xff, 0xda])
+        .unwrap();
+    let folder = folder_with_a_photo_and_a_clip_holding(&picture[..start_of_scan]);
+    let mut app = open_listed_folder(&folder, 2);
+    let video = index_of(&app, "clip.MOV");
+    app.wait_until("the length of the video", |state| {
+        state.loader.video_length(video).is_some()
+    });
+    app.settle();
+
+    let grid = format!("unreadable{video}");
+    assert_eq!(label_of(&app, &grid).as_deref(), Some("MOV · 1:15"));
+    assert!(!app.state().loader.is_unreadable(video));
+    assert!(app.state().loader.video_picture_size(video).is_none());
 }
 
 #[test]
