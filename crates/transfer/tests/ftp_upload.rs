@@ -34,10 +34,12 @@ struct ServerBehavior {
     delay_before_confirmation: Duration,
     delay_before_renaming_part_files: Duration,
     hold_at: Option<HoldAt>,
+    control_idle_limit: Option<Duration>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum HoldAt {
+    Login,
     Data,
     Confirmation,
 }
@@ -128,7 +130,11 @@ impl ScriptedFtpServer {
     fn handle_control_connection(&self, control: TcpStream) {
         let mut control = control;
         control
-            .set_read_timeout(Some(Duration::from_secs(30)))
+            .set_read_timeout(Some(
+                self.behavior
+                    .control_idle_limit
+                    .unwrap_or(Duration::from_secs(30)),
+            ))
             .expect("setting the control read timeout");
         if self.behavior.silent_at == Some(SilentAt::Greeting) {
             stay_silent(&control);
@@ -171,6 +177,9 @@ impl ScriptedFtpServer {
                     return;
                 }
                 "PASS" => {
+                    if self.behavior.hold_at == Some(HoldAt::Login) {
+                        self.shared.hold_until_released();
+                    }
                     if self.behavior.refuse_login {
                         let _ = self.reply(&mut control, "530 login refused");
                     } else {
@@ -2517,6 +2526,36 @@ fn a_file_renamed_while_it_is_being_sent_arrives_whole() {
         std::fs::read(server_root.join("incoming/a.jpg")).unwrap(),
         contents
     );
+}
+
+#[test]
+fn a_job_held_longer_than_the_server_waits_connects_again_without_a_retry() {
+    let temp = tempfile::tempdir().unwrap();
+    let server_root = temp.path().join("remote");
+    std::fs::create_dir(&server_root).unwrap();
+    let idle_limit = Duration::from_millis(500);
+    let behavior = ServerBehavior {
+        hold_at: Some(HoldAt::Login),
+        control_idle_limit: Some(idle_limit),
+        ..ServerBehavior::default()
+    };
+    let (address, server) = ScriptedFtpServer::spawn(&server_root, behavior);
+    let source = write_generated_file(temp.path(), "a.jpg", 5_000);
+    let (events, event_receiver) = std::sync::mpsc::channel();
+    let queue = UploadQueue::start_with(events, quick_options());
+    let job = queue.enqueue(upload_job(&source, ftp_destination(address, "/incoming")));
+    server.wait_until_holding();
+
+    queue.hold_source(job);
+    server.release();
+    std::thread::sleep(idle_limit * 3);
+    queue.release_source(job, SourceNow::Unchanged);
+
+    let collected = collect_events_until_settled(&event_receiver, 1);
+    queue.shutdown();
+    assert_succeeded(&collected, job);
+    let was_retried = (collected.iter()).any(|event| matches!(event, UploadEvent::Retrying { .. }));
+    assert!(!was_retried, "{collected:?}");
 }
 
 #[test]

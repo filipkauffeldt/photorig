@@ -890,6 +890,10 @@ fn attempt_upload(
     )?;
     transport.ensure_remote_directory(&destination.remote_directory)?;
     settle_old_file_moved_aside(transport.as_mut(), unsettled)?;
+    // A file may be held for longer than a server keeps a quiet connection.
+    if input.sources.is_held(input.job_id) {
+        return Ok(Attempted::SourceChanged);
+    }
     let mut source = read_source(input.open_source(unsettled)?)?;
     if drops.start_over_if_the_contents_changed(&source.fingerprint) {
         unsettled.forget_unanswered_rename();
