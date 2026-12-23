@@ -264,7 +264,7 @@ impl State {
         }
     }
 
-    fn retry_thumbnail(&mut self, index: usize) {
+    pub(super) fn retry_thumbnail(&mut self, index: usize) {
         self.thumbnails.forget(index);
         self.loader.forget_unreadable(index);
         self.loupe.images.remove(&index);

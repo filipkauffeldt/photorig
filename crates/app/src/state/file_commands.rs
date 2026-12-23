@@ -251,6 +251,9 @@ impl State {
             self.metadata
                 .follow_rename(record.id, &record.path, companion);
             self.loader.replace(index, item_of(record));
+            if self.loader.is_unreadable(index) {
+                self.retry_thumbnail(index);
+            }
         }
     }
 

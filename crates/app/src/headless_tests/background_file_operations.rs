@@ -79,6 +79,65 @@ fn open_with_every_photo_selected(folder: &TempDir) -> Harness {
     app
 }
 
+fn start_renaming_every_photo(app: &mut Harness) {
+    app.command_key('a');
+    start_rename(app, "new-{filename}");
+}
+
+fn ask_again_for_the_first_thumbnail(app: &mut Harness) {
+    app.runtime.update(|state, _| state.thumbnails.forget(0));
+    app.settle();
+}
+
+fn wait_for_the_first_thumbnail(app: &mut Harness) {
+    app.wait_until("the thumbnail from the new name", |state| {
+        state.loader.thumbnails_outstanding() == 0
+            && !state.loader.is_unreadable(0)
+            && (state.thumbnails.decoded(0)).is_some()
+    });
+}
+
+#[test]
+fn a_thumbnail_read_before_the_loader_heard_of_the_rename_is_read_again() {
+    let folder = photo_folder(THREE_PHOTOS);
+    let mut app = open(&folder);
+    app.runtime
+        .update(|state, _| state.file_operations.hold_workers_after(1));
+    start_renaming_every_photo(&mut app);
+    let first = folder.path().join("a.jpg");
+    app.wait_until("the first photo renamed on disk", move |_| !first.exists());
+
+    ask_again_for_the_first_thumbnail(&mut app);
+    app.wait_until("the failed thumbnail", |state| {
+        state.loader.is_unreadable(0)
+    });
+    release_the_file_operation(&mut app);
+    app.wait_for_the_file_operation();
+
+    wait_for_the_first_thumbnail(&mut app);
+}
+
+#[test]
+fn a_thumbnail_that_fails_after_the_loader_heard_of_the_rename_is_read_again() {
+    let folder = photo_folder(THREE_PHOTOS);
+    let mut app = open(&folder);
+    app.wait_for_the_decoded_thumbnails();
+    let asked_before = app.state().loader.thumbnail_decodes_arrived();
+    app.runtime
+        .update(|state, _| state.loader.hold_thumbnail_decodes());
+    ask_again_for_the_first_thumbnail(&mut app);
+    app.wait_until("the decode to know the old name", |state| {
+        state.loader.thumbnail_decodes_arrived() > asked_before
+    });
+
+    start_renaming_every_photo(&mut app);
+    app.wait_for_the_file_operation();
+    app.runtime
+        .update(|state, _| state.loader.release_thumbnail_decodes());
+
+    wait_for_the_first_thumbnail(&mut app);
+}
+
 #[test]
 fn a_copy_shows_its_progress_in_the_footer_and_leaves_the_originals_alone() {
     let folder = photo_folder(THREE_PHOTOS);

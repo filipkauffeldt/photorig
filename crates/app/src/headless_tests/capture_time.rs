@@ -90,6 +90,40 @@ fn select_by_name(app: &mut Harness, name: &str) {
 }
 
 #[test]
+fn a_shift_made_while_capture_times_are_still_being_read_keeps_the_shifted_time() {
+    let elsewhere = three_nefs_ten_seconds_apart();
+    let folder = three_nefs_ten_seconds_apart();
+    let mut app = open(&elsewhere);
+    let scanned_before = app.state().facts_gate.arrivals();
+    app.runtime.update(|state, transaction| {
+        state.facts_gate.hold_after(1);
+        state.open_folder(folder.path(), transaction);
+    });
+    app.wait_until("one file read and the next one held", |state| {
+        state.facts_gate.arrivals() == scanned_before + 2
+    });
+    select_by_name(&mut app, "a.NEF");
+
+    open_the_shift_dialog_for_half_a_minute(&mut app);
+    app.click("confirm-shift");
+    wait_for_the_shift(&mut app);
+    app.runtime.update(|state, _| state.facts_gate.release());
+    app.wait_until("every capture fact", |state| {
+        state.photos.has_read_every_capture_fact()
+    });
+
+    let records = app.state().photos.records();
+    let shifted = records[0].capture_time.map(|time| time.to_string());
+    assert_eq!(shifted.as_deref(), Some(SHIFTED_TIME));
+    assert_eq!(records[0].camera.model.as_deref(), Some("NIKON Z 6"));
+    let size = std::fs::metadata(folder.path().join("a.NEF"))
+        .unwrap()
+        .len();
+    assert_eq!(records[0].file_size, size);
+    assert!(records[1].capture_time.is_some());
+}
+
+#[test]
 fn a_shifted_photo_keeps_its_corrected_time_after_it_is_selected() {
     let folder = three_nefs_ten_seconds_apart();
     let mut app = open(&folder);

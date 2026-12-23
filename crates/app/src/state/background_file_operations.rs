@@ -70,6 +70,11 @@ impl FileOperations {
     }
 
     #[cfg(test)]
+    pub(crate) fn hold_workers_after(&self, more_photos: usize) {
+        self.gate.hold_after(more_photos);
+    }
+
+    #[cfg(test)]
     pub(crate) fn release_workers(&self) {
         self.gate.release();
     }
