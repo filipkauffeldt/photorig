@@ -82,11 +82,13 @@ fn initial_state(options: &Options, items: &Arc<[Item]>) -> State {
         .ingest
         .use_timing_log_folder(config.ingest_log_folder());
     state.ingest.watches_volumes = options.watches_for_cards && !is_headless_run;
+    state
+        .uploads
+        .use_trusted_host_keys(config.trusted_host_keys());
     state.config = config;
     state.note_the_keymap_file_as_seen();
     state.settings = settings;
     state.restore_the_saved_state(restored.saved, restored.writer);
-    state.restore_the_upload_presets();
     state.loupe.prefetch = options.loupe_prefetch;
     if is_headless_run {
         state.voice_memos.speaker = Speaker::Silent;
@@ -304,7 +306,7 @@ fn apply_pending_events(state: &mut State, now: f64, transaction: &mut Tx) -> bo
     let view_restored = state.apply_pending_view_once_loaded(transaction);
     let uploads_changed = state.apply_upload_events(transaction);
     let settings_write_failed = state.apply_settings_write_failures();
-    let state_write_failed = state.apply_state_write_failures();
+    let state_write_reported = state.apply_state_write_reports();
     let ingest_changed = state.apply_ingest_messages(transaction);
     let capture_time_shifted = state.apply_capture_time_shift_events(transaction);
     let metadata_saves_shown = state.show_metadata_saves_when_slow(now, transaction);
@@ -330,7 +332,7 @@ fn apply_pending_events(state: &mut State, now: f64, transaction: &mut Tx) -> bo
         || view_restored
         || uploads_changed
         || settings_write_failed
-        || state_write_failed
+        || state_write_reported
         || ingest_changed
         || capture_time_shifted
         || metadata_saves_shown

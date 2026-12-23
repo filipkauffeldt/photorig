@@ -287,22 +287,22 @@ fn switching_protocol_keeps_a_port_the_user_chose() {
 
 fn app_editing_a_pinned_ftps_destination() -> Harness {
     let mut app = synthetic(5);
+    app.keep_destinations(vec![DestinationPreset {
+        id: "agency-id".into(),
+        name: "agency".into(),
+        protocol: Protocol::Ftps,
+        host: "127.0.0.1".into(),
+        port: Some(9),
+        user: "photographer".into(),
+        remote_directory: String::new(),
+        passive_mode: true,
+        auth: AuthMethod::Password,
+        pinned_certificate: None,
+        auto_send_tagged: false,
+        include_xmp_sidecar: false,
+        default_destination: false,
+    }]);
     app.runtime.update(|state, _| {
-        state.uploads_ui.stage_presets(vec![DestinationPreset {
-            id: "agency-id".into(),
-            name: "agency".into(),
-            protocol: Protocol::Ftps,
-            host: "127.0.0.1".into(),
-            port: Some(9),
-            user: "photographer".into(),
-            remote_directory: String::new(),
-            passive_mode: true,
-            auth: AuthMethod::Password,
-            pinned_certificate: None,
-            auto_send_tagged: false,
-            include_xmp_sidecar: false,
-            default_destination: false,
-        }]);
         state.open_settings(crate::state::SettingsTab::Upload);
         state.start_editing_preset(0);
     });
@@ -340,6 +340,28 @@ fn an_untrusted_certificate_shows_its_fingerprint_names_and_a_trust_button() {
 }
 
 #[test]
+fn a_certificate_is_not_shown_as_pinned_when_the_destination_names_another_server_by_now() {
+    let mut app = app_editing_a_pinned_ftps_destination();
+    app.database()
+        .write::<photorig_state::StateError>(|writing| {
+            writing
+                .change_destination("agency-id", |preset| preset.host = "moved.example".into())?;
+            Ok(())
+        })
+        .unwrap();
+    app.runtime.update(|state, _| {
+        state.preset_draft_mut().unwrap().test =
+            certificate_prompt(TrustProblem::CertificateNotTrusted);
+        state.trust_the_shown_identity();
+    });
+    app.settle();
+
+    assert!(app.shows_text("Upload destinations not saved"));
+    let shown = &app.state().uploads_ui.presets().presets[0];
+    assert_eq!(shown.pinned_certificate, None);
+}
+
+#[test]
 fn trusting_pins_the_certificate_to_the_saved_preset_and_tests_again() {
     let mut app = app_editing_a_pinned_ftps_destination();
     app.runtime.update(|state, _| {
@@ -351,10 +373,10 @@ fn trusting_pins_the_certificate_to_the_saved_preset_and_tests_again() {
 
     app.click("preset-trust");
 
-    let saved = std::fs::read_to_string(app.config_file("upload-presets.toml")).unwrap();
-    assert!(
-        saved.contains(&format!("pinned-certificate = \"{SHOWN_FINGERPRINT}\"")),
-        "{saved}"
+    let saved = app.saved_state().destinations;
+    assert_eq!(
+        saved[0].0.pinned_certificate.as_deref(),
+        Some(SHOWN_FINGERPRINT)
     );
     assert_eq!(
         app.state().uploads_ui.presets().presets[0]
@@ -405,10 +427,29 @@ fn a_certificate_that_changed_offers_the_same_trust_button() {
     assert!(app.runtime.find("preset-trust").is_some());
 }
 
+fn remember_the_host_key(app: &Harness, port: u16, key: &str) {
+    app.database()
+        .write::<photorig_state::StateError>(|writing| {
+            writing.trust_host_key("127.0.0.1", port, key, None)
+        })
+        .unwrap();
+}
+
+fn remembered_host_keys(app: &Harness) -> String {
+    app.database().known_hosts().unwrap()
+}
+
+fn fingerprint_of_the_remembered_key(app: &Harness, port: u16) -> String {
+    let trusted = photorig_state::trusted_host_keys(app.config_file("state.sqlite"), None);
+    trusted.fingerprint_for("127.0.0.1", port).unwrap().unwrap()
+}
+
 #[test]
 fn trusting_a_changed_host_key_replaces_the_remembered_one() {
-    let mut app = app_editing_a_pinned_ftps_destination();
-    let known_hosts = app.config_file("known_hosts");
+    let server = HostKeyOnlySshServer::spawn();
+    let mut app = app_shown_the_host_key_of(&server);
+    remember_the_host_key(&app, server.port, OPENSSH_KEY);
+    let replaced = fingerprint_of_the_remembered_key(&app, server.port);
     app.runtime.update(|state, _| {
         state.set_preset_protocol(Protocol::Sftp);
         state.preset_draft_mut().unwrap().test = ConnectionTest::Untrusted(TrustPrompt {
@@ -420,8 +461,9 @@ fn trusting_a_changed_host_key_replaces_the_remembered_one() {
             },
             action: TrustAction::ReplaceHostKey {
                 host: "127.0.0.1".to_owned(),
-                port: 22,
-                key: OPENSSH_KEY.to_owned(),
+                port: server.port,
+                key: server.host_key_in_openssh_form.clone(),
+                replaced_fingerprint: replaced,
             },
         });
     });
@@ -429,9 +471,15 @@ fn trusting_a_changed_host_key_replaces_the_remembered_one() {
     scroll_to_the_bottom_of_the_upload_settings(&mut app);
 
     app.click("preset-trust");
+    wait_for_the_test_to_finish(&mut app);
 
-    let remembered = std::fs::read_to_string(known_hosts).unwrap();
-    assert!(remembered.contains("127.0.0.1 ssh-ed25519"), "{remembered}");
+    assert_eq!(
+        remembered_host_keys(&app),
+        format!(
+            "[127.0.0.1]:{} {}",
+            server.port, server.host_key_in_openssh_form
+        )
+    );
 }
 
 fn app_editing_an_sftp_destination_on_an_unknown_host() -> Harness {
@@ -470,11 +518,10 @@ fn an_unknown_sftp_host_key_shows_its_fingerprint_and_a_trust_button() {
 #[test]
 fn trusting_an_unknown_sftp_host_key_remembers_it_and_tests_again() {
     let mut app = app_editing_an_sftp_destination_on_an_unknown_host();
-    let known_hosts = app.config_file("known_hosts");
 
     app.click("preset-trust");
 
-    let remembered = std::fs::read_to_string(known_hosts).unwrap();
+    let remembered = remembered_host_keys(&app);
     assert!(remembered.contains("127.0.0.1 ssh-ed25519"), "{remembered}");
     assert_ne!(test_result(&app), ConnectionTest::Idle);
     wait_for_the_test_to_finish(&mut app);
@@ -515,17 +562,13 @@ fn app_shown_the_host_key_of(server: &HostKeyOnlySshServer) -> Harness {
 fn trusting_a_key_that_is_already_stored_leaves_one_line_and_reports_no_problem() {
     let server = HostKeyOnlySshServer::spawn();
     let mut app = app_shown_the_host_key_of(&server);
-    let known_hosts = app.config_file("known_hosts");
-    let stored_line = format!(
-        "[127.0.0.1]:{} {}\n",
-        server.port, server.host_key_in_openssh_form
-    );
-    std::fs::write(&known_hosts, &stored_line).unwrap();
+    remember_the_host_key(&app, server.port, &server.host_key_in_openssh_form);
+    let stored_line = remembered_host_keys(&app);
 
     app.click("preset-trust");
     wait_for_the_test_to_finish(&mut app);
 
-    assert_eq!(std::fs::read_to_string(known_hosts).unwrap(), stored_line);
+    assert_eq!(remembered_host_keys(&app), stored_line);
     assert!(!app.shows("toast"));
 }
 
@@ -533,14 +576,14 @@ fn trusting_a_key_that_is_already_stored_leaves_one_line_and_reports_no_problem(
 fn trusting_a_key_when_another_is_stored_keeps_the_stored_one_and_shows_the_changed_key() {
     let server = HostKeyOnlySshServer::spawn();
     let mut app = app_shown_the_host_key_of(&server);
-    let known_hosts = app.config_file("known_hosts");
-    let stored_line = format!("[127.0.0.1]:{} {OPENSSH_KEY}\n", server.port);
-    std::fs::write(&known_hosts, &stored_line).unwrap();
+    remember_the_host_key(&app, server.port, OPENSSH_KEY);
+    let stored_line = remembered_host_keys(&app);
+    let remembered_fingerprint = fingerprint_of_the_remembered_key(&app, server.port);
 
     app.click("preset-trust");
     wait_for_the_test_to_finish(&mut app);
 
-    assert_eq!(std::fs::read_to_string(known_hosts).unwrap(), stored_line);
+    assert_eq!(remembered_host_keys(&app), stored_line);
     assert!(!app.shows("toast"));
     let ConnectionTest::Untrusted(prompt) = test_result(&app) else {
         panic!("expected the changed host key, got {:?}", test_result(&app));
@@ -552,6 +595,7 @@ fn trusting_a_key_when_another_is_stored_keeps_the_stored_one_and_shows_the_chan
             host: "127.0.0.1".to_owned(),
             port: server.port,
             key: server.host_key_in_openssh_form.clone(),
+            replaced_fingerprint: remembered_fingerprint,
         }
     );
 }
@@ -851,8 +895,8 @@ fn a_retry_after_trust_connects_with_the_certificate_that_was_pinned() {
     };
     keychain::store_password(&preset.id, PASSWORD).unwrap();
     let destination = preset.resolve().unwrap();
+    app.keep_destinations(vec![preset]);
     app.runtime.update(move |state, _| {
-        state.uploads_ui.stage_presets(vec![preset]);
         state.send_selection(destination, "agency", SendOptions::default(), false);
     });
     app.wait_until("the review of the certificate", |state| {
@@ -966,8 +1010,12 @@ fn a_key_file_passphrase_is_kept_in_the_keychain_and_in_no_file() {
 
     assert_eq!(kept_passphrase(&id).as_deref(), Some("open sesame"));
     assert!(keychain::password(&id).is_err());
-    let presets = std::fs::read_to_string(app.config_file("upload-presets.toml")).unwrap();
-    assert!(!presets.contains("open sesame"), "{presets}");
+    assert_eq!(app.saved_state().destinations[0].0.id, id);
+    for file in ["state.sqlite", "state.sqlite-wal"] {
+        let written = std::fs::read(app.config_file(file)).unwrap_or_default();
+        let written = String::from_utf8_lossy(&written);
+        assert!(!written.contains("open sesame"), "{file}");
+    }
     let closed_draft = &app.state().overlay.settings_window().unwrap().upload.draft;
     assert_eq!(closed_draft.passphrase.text, "");
 
@@ -1091,4 +1139,72 @@ fn enqueue_to_the_saved_preset(app: &mut Harness, photo: &Path) -> JobId {
 
 fn phase_of(state: &State, job: JobId) -> Option<UploadPhase> {
     state.uploads.view_of(job).map(|view| view.phase)
+}
+
+const OLD_PRESETS: &str = r#"
+    [[preset]]
+    id = "agency-id"
+    name = "agency"
+    protocol = "ftp"
+    host = "ftp.agency.example"
+    user = "photographer"
+
+    [[preset]]
+    id = "wire-id"
+    name = "wire"
+    protocol = "ftp"
+    host = "ftp.wire.example"
+    user = "photographer"
+"#;
+
+#[test]
+fn send_options_follow_destinations_the_tool_imported_and_then_renamed_or_deleted() {
+    let config = tempfile::tempdir().unwrap();
+    let old_presets = config.path().join("upload-presets.toml");
+    std::fs::write(&old_presets, OLD_PRESETS).unwrap();
+    std::fs::write(
+        config.path().join("settings.toml"),
+        "[uploads.options.agency]\nnext_sequence = 7\n[uploads.options.wire]\nnext_sequence = 9\n",
+    )
+    .unwrap();
+    let tool_database = config.path().join("state.sqlite");
+    let opened = photorig_state::open_or_start_over(&tool_database);
+    let mut tool = opened.unwrap().database;
+    tool.import_destinations(Some(&old_presets)).unwrap();
+    let added_again = DestinationPreset {
+        id: "another-wire-id".into(),
+        ..tool.destinations().unwrap()[1].preset.clone()
+    };
+    tool.write::<photorig_state::StateError>(|writing| {
+        writing.change_destination("agency-id", |preset| preset.name = "desk".into())?;
+        writing.remove_destination("wire-id")?;
+        writing.save_destination(&added_again, None)
+    })
+    .unwrap();
+    drop(tool);
+
+    let app = restart(synthetic_with_config(5, config));
+
+    let saved: Vec<(String, u32)> = (app.saved_state().destinations.into_iter())
+        .map(|(preset, options)| (preset.name, options.next_sequence))
+        .collect();
+    let unused = SendOptions::default().next_sequence;
+    assert_eq!(saved, [("desk".into(), 7), ("wire".into(), unused)]);
+    let used = app.state().uploads_ui.send_options_for(Some("desk"));
+    assert_eq!(used.next_sequence, 7);
+}
+
+#[test]
+fn saving_an_edit_of_a_destination_another_program_removed_does_not_bring_it_back() {
+    let mut app = app_editing_a_pinned_ftps_destination();
+    app.database()
+        .write::<photorig_state::StateError>(|writing| writing.remove_destination("agency-id"))
+        .unwrap();
+
+    app.runtime.update(|state, _| state.save_preset_draft());
+    app.settle();
+
+    assert!(app.saved_state().destinations.is_empty());
+    assert!(app.shows_text("Upload destinations not saved"));
+    assert!(app.state().preset_draft().is_some());
 }

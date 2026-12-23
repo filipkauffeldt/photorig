@@ -14,6 +14,7 @@ use crate::commit::{
 };
 use crate::fingerprint::SourceFingerprint;
 use crate::job::{JobId, UploadEvent, UploadJob};
+use crate::known_hosts::TrustedHostKeys;
 use crate::placement::{Placement, choose_placement, placement_named};
 use crate::server_wait::{
     CANCEL_POLL_INTERVAL, DestinationWatch, NamedHosts, ServerWait, Timeouts,
@@ -45,7 +46,8 @@ pub struct QueueOptions {
     pub idle_timeout: Duration,
     /// Longest wait for the server to confirm a file after its last byte was sent.
     pub completion_timeout: Duration,
-    pub known_hosts_path: Option<PathBuf>,
+    /// Without them no SFTP connection is made.
+    pub trusted_host_keys: Option<TrustedHostKeys>,
 }
 
 impl Default for QueueOptions {
@@ -57,7 +59,7 @@ impl Default for QueueOptions {
             connect_timeout: Duration::from_secs(30),
             idle_timeout: IDLE_TIMEOUT,
             completion_timeout: COMPLETION_TIMEOUT,
-            known_hosts_path: None,
+            trusted_host_keys: None,
         }
     }
 }
@@ -886,7 +888,7 @@ fn attempt_upload(
     let mut transport = connect_transport(
         destination,
         server_wait,
-        input.options.known_hosts_path.as_deref(),
+        input.options.trusted_host_keys.as_ref(),
     )?;
     transport.ensure_remote_directory(&destination.remote_directory)?;
     settle_old_file_moved_aside(transport.as_mut(), unsettled)?;

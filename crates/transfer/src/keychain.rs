@@ -88,15 +88,10 @@ pub fn delete_passphrase(account: &str) -> Result<()> {
     delete_entry(PASSPHRASE_SERVICE, account)
 }
 
-pub fn move_password(from_account: &str, to_account: &str) -> Result<()> {
-    if from_account == to_account {
-        return Ok(());
-    }
+/// Does nothing when there is no password to copy.
+pub fn copy_password(from_account: &str, to_account: &str) -> Result<()> {
     match stored_secret(from_account) {
-        Ok(moved) => {
-            store_secret(to_account, &moved)?;
-            delete_password(from_account)
-        }
+        Ok(copied) => store_secret(to_account, &copied),
         Err(TransferError::KeychainPasswordMissing { .. }) => Ok(()),
         Err(failure) => Err(failure),
     }
@@ -191,24 +186,15 @@ mod tests {
     }
 
     #[test]
-    fn moving_a_password_leaves_it_only_under_the_new_account() {
+    fn copying_a_password_leaves_it_under_both_accounts() {
         use_in_memory_store();
         store_password("old-name", "secret").unwrap();
 
-        move_password("old-name", "preset-id").unwrap();
+        copy_password("old-name", "preset-id").unwrap();
+        copy_password("nothing-here", "preset-id").unwrap();
 
         assert_eq!(password("preset-id").unwrap(), "secret");
-        assert!(matches!(
-            password("old-name"),
-            Err(TransferError::KeychainPasswordMissing { .. })
-        ));
-    }
-
-    #[test]
-    fn moving_a_password_that_was_never_stored_is_not_an_error() {
-        use_in_memory_store();
-
-        assert!(move_password("nothing-here", "preset-id").is_ok());
+        assert_eq!(password("old-name").unwrap(), "secret");
     }
 
     #[test]

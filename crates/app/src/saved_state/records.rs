@@ -5,6 +5,7 @@ use photorig_state::{
     FolderHistoryRows, FolderViewRow, QueuedUploadKey, SendRow, StateDatabase, StateError,
     TemplateRows, Writing,
 };
+use photorig_transfer::DestinationPreset;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -14,6 +15,7 @@ use crate::ingest::IngestOptions;
 use crate::panels::Panels;
 use crate::recent_templates::RecentTemplates;
 use crate::saved_folder_view::SavedFolderView;
+use crate::send::SendOptions;
 use crate::sidebar_layout::SidebarLayout;
 use crate::state::{DialogFolders, KEPT_FOLDER_VIEWS};
 use crate::thumbnails_per_row::ThumbnailsPerRow;
@@ -33,6 +35,10 @@ pub(crate) enum SaveError {
     NoWriter(std::io::Error),
     #[error("the writer stopped unexpectedly")]
     WriterStopped,
+    #[error("another program removed or changed the destination")]
+    DestinationRemovedOrChanged,
+    #[error("{0}")]
+    NothingCanBeSaved(String),
 }
 
 #[derive(Debug, Default)]
@@ -49,6 +55,7 @@ pub(crate) struct SavedState {
     pub(crate) thumbnails_per_row: ThumbnailsPerRow,
     pub(crate) upload_queue: Vec<(QueuedUploadKey, SavedJob)>,
     pub(crate) upload_marks: Vec<(PathBuf, SendAttempt)>,
+    pub(crate) destinations: Vec<(DestinationPreset, SendOptions)>,
 }
 
 #[derive(Debug)]
@@ -65,6 +72,30 @@ pub(crate) enum Change {
     ThumbnailsPerRow(ThumbnailsPerRow),
     UploadQueue(ChangedJobs),
     UploadMarks(Vec<MarkWrite>),
+    SendOptions(Vec<(String, SendOptions)>),
+    ImportedSendOptions(Vec<(String, SendOptions)>),
+    ByTheUser(Box<UserSave>),
+}
+
+#[derive(Debug)]
+pub(crate) enum UserSave {
+    Destination {
+        preset: DestinationPreset,
+        options: SendOptions,
+        is_new: bool,
+    },
+    RemovedDestination(DestinationPreset),
+    PinnedCertificate {
+        id: String,
+        host: String,
+        certificate: Option<String>,
+    },
+    HostKey {
+        host: String,
+        port: u16,
+        key: String,
+        replaced_fingerprint: Option<String>,
+    },
 }
 
 #[derive(Default)]
@@ -92,6 +123,10 @@ impl Change {
             (Change::UploadMarks(mut marks), Change::UploadMarks(newer)) => {
                 marks.extend(newer);
                 Change::UploadMarks(marks)
+            }
+            (Change::SendOptions(mut options), Change::SendOptions(newer)) => {
+                options.extend(newer);
+                Change::SendOptions(options)
             }
             (_, newer) => newer,
         }
@@ -135,6 +170,9 @@ impl Records {
                 .into_iter())
             .map(photo_and_attempt_of)
             .collect(),
+            destinations: (database.destinations()?.into_iter())
+                .map(|row| (row.preset, send_options_of(row.send_options)))
+                .collect(),
         };
         Ok((Self { database, known }, saved))
     }
@@ -182,8 +220,62 @@ pub(super) fn write(
         Change::ThumbnailsPerRow(per_row) => writing.set_thumbnails_per_row(per_row.count())?,
         Change::UploadQueue(jobs) => write_changed_jobs(writing, jobs)?,
         Change::UploadMarks(marks) => write_marks(writing, marks)?,
+        Change::SendOptions(options) => {
+            for (id, options) in options {
+                writing.set_send_options(id, &toml::to_string(options)?)?;
+            }
+        }
+        Change::ImportedSendOptions(options) => {
+            for (old_name, options) in options {
+                writing.set_send_options_of_imported(old_name, &toml::to_string(options)?)?;
+            }
+        }
+        Change::ByTheUser(save) => write_for_the_user(writing, save)?,
     }
     Ok(())
+}
+
+fn write_for_the_user(writing: &Writing<'_>, save: &UserSave) -> Result<(), SaveError> {
+    match save {
+        UserSave::Destination {
+            preset,
+            options,
+            is_new,
+        } => {
+            if !is_new && !writing.has_destination(&preset.id)? {
+                return Err(SaveError::DestinationRemovedOrChanged);
+            }
+            writing.save_destination(preset, Some(&toml::to_string(options)?))?;
+        }
+        UserSave::RemovedDestination(preset) => writing.remove_destination(&preset.id)?,
+        UserSave::PinnedCertificate {
+            id,
+            host,
+            certificate,
+        } => {
+            let mut is_pinned = false;
+            writing.change_destination(id, |saved| {
+                if saved.host == *host || certificate.is_none() {
+                    saved.pinned_certificate.clone_from(certificate);
+                    is_pinned = true;
+                }
+            })?;
+            if !is_pinned {
+                return Err(SaveError::DestinationRemovedOrChanged);
+            }
+        }
+        UserSave::HostKey {
+            host,
+            port,
+            key,
+            replaced_fingerprint,
+        } => writing.trust_host_key(host, *port, key, replaced_fingerprint.as_deref())?,
+    }
+    Ok(())
+}
+
+fn send_options_of(encoded: Option<String>) -> SendOptions {
+    decoded_or_default::<SendOptions>(encoded).with_size_limit_in_range()
 }
 
 fn write_changed_jobs(writing: &Writing<'_>, jobs: &ChangedJobs) -> Result<(), SaveError> {
@@ -309,4 +401,27 @@ fn decoded<Record: DeserializeOwned>(text: &str) -> Option<Record> {
 
 fn decoded_or_default<Record: DeserializeOwned + Default>(text: Option<String>) -> Record {
     text.and_then(|text| decoded(&text)).unwrap_or_default()
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+
+    use super::*;
+
+    #[test]
+    fn stored_send_options_keep_a_path_that_is_not_utf8_and_come_back_in_range() {
+        let folder = PathBuf::from(OsString::from_vec(b"logs\xe9".to_vec()));
+        let options = SendOptions {
+            upload_log_folder: Some(folder.clone()),
+            size_limit_megabytes: Some(1e30),
+            ..SendOptions::default()
+        };
+
+        let loaded = send_options_of(Some(toml::to_string(&options).unwrap()));
+
+        assert_eq!(loaded.upload_log_folder, Some(folder));
+        assert_eq!(loaded.size_limit_megabytes, Some(100.0));
+    }
 }

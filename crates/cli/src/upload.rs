@@ -5,6 +5,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
+use photorig_state::{StateDatabase, StateError};
 use photorig_transfer::{
     AuthMethod, Credential, DestinationPreset, IfExists, JobId, KeyPassphrase, PresetFile,
     Protocol, QueueOptions, ResolvedDestination, TransferError, UploadEvent, UploadJob,
@@ -116,6 +117,10 @@ impl ProtocolArg {
     }
 }
 
+// Where earlier versions kept the presets and the trusted host keys.
+const OLD_PRESETS_FILE: &str = "upload-presets.toml";
+const OLD_KNOWN_HOSTS_FILE: &str = "known_hosts";
+
 pub fn run(arguments: Args) -> Result<()> {
     match arguments.command {
         Some(Command::Presets { action }) => run_preset_command(action),
@@ -132,6 +137,9 @@ fn run_upload(arguments: Args) -> Result<()> {
     let (events, event_receiver) = mpsc::channel();
     let options = QueueOptions {
         parallel_uploads_per_destination: arguments.parallel.unwrap_or(2),
+        trusted_host_keys: photorig_state::default_path().map(|database| {
+            photorig_state::trusted_host_keys(database, old_file(OLD_KNOWN_HOSTS_FILE))
+        }),
         ..QueueOptions::default()
     };
     let queue = UploadQueue::start_with(events, options);
@@ -185,9 +193,8 @@ fn credential_from_arguments(arguments: &Args) -> std::result::Result<Credential
 }
 
 fn resolve_preset(name: &str) -> Result<ResolvedDestination> {
-    let path = presets_path()?;
-    let file = PresetFile::load(&path)?;
-    let preset = file
+    let SavedPresets { saved, .. } = open_saved_presets()?;
+    let preset = saved
         .find(name)
         .ok_or_else(|| anyhow!(TransferError::PresetNotFound { name: name.into() }))?;
     preset
@@ -347,18 +354,61 @@ fn run_preset_command(command: PresetsCommand) -> Result<()> {
     }
 }
 
-fn presets_path() -> Result<PathBuf> {
-    PresetFile::in_config_directory().context("cannot find the user config directory")
+struct SavedPresets {
+    database_path: PathBuf,
+    database: StateDatabase,
+    saved: PresetFile,
+}
+
+fn open_saved_presets() -> Result<SavedPresets> {
+    let database_path =
+        photorig_state::default_path().context("cannot find the user data directory")?;
+    let opened = photorig_state::open_or_start_over(&database_path)?;
+    if let Some(kept) = opened.damaged_one_kept_as {
+        eprintln!(
+            "warning: the saved state was damaged and was kept as {}; saved presets and trusted \
+             servers are not restored",
+            kept.display()
+        );
+    }
+    let mut database = opened.database;
+    let old_presets = old_file(OLD_PRESETS_FILE);
+    for not_moved in database.import_destinations(old_presets.as_deref())? {
+        eprintln!(
+            "warning: the password of preset {} was not moved: {}",
+            not_moved.destination, not_moved.failure
+        );
+    }
+    // A file that cannot be read is left for the connection that needs it to report.
+    database
+        .import_known_hosts(old_file(OLD_KNOWN_HOSTS_FILE).as_deref())
+        .ok();
+    let rows = database.destinations()?;
+    let saved = PresetFile {
+        presets: rows.into_iter().map(|row| row.preset).collect(),
+    };
+    Ok(SavedPresets {
+        database_path,
+        database,
+        saved,
+    })
+}
+
+fn old_file(name: &str) -> Option<PathBuf> {
+    dirs::config_dir().map(|config| config.join("photorig").join(name))
 }
 
 fn list_presets() -> Result<()> {
-    let path = presets_path()?;
-    let file = PresetFile::load(&path)?;
-    if file.presets.is_empty() {
-        println!("no presets in {}", path.display());
+    let SavedPresets {
+        database_path,
+        saved,
+        ..
+    } = open_saved_presets()?;
+    if saved.presets.is_empty() {
+        println!("no presets in {}", database_path.display());
         return Ok(());
     }
-    for preset in &file.presets {
+    for preset in &saved.presets {
         let resolved = preset
             .resolve()
             .with_context(|| format!("preset {:?} is incomplete", preset.name))?;
@@ -404,9 +454,12 @@ fn add_preset(name: &str, preset: DestinationPreset) -> Result<()> {
     preset
         .validate()
         .with_context(|| format!("adding preset {name:?}"))?;
-    let path = presets_path()?;
-    let mut file = PresetFile::load(&path)?;
-    let existing = file.find(name);
+    let SavedPresets {
+        database_path,
+        mut database,
+        saved,
+    } = open_saved_presets()?;
+    let existing = saved.find(name);
     let preset = DestinationPreset {
         id: existing.map_or_else(fresh_preset_id, |existing| existing.id.clone()),
         pinned_certificate: existing
@@ -419,20 +472,21 @@ fn add_preset(name: &str, preset: DestinationPreset) -> Result<()> {
         keychain::store_password_for_host(&preset.id, &preset.resolve()?.host, &password)
             .context("storing the password in the OS keychain")?;
     }
-    file.upsert(preset);
-    file.save(&path)?;
-    println!("saved preset {name} in {}", path.display());
+    database.write::<StateError>(|writing| writing.save_destination(&preset, None))?;
+    println!("saved preset {name} in {}", database_path.display());
     Ok(())
 }
 
 fn remove_preset(name: &str) -> Result<()> {
-    let path = presets_path()?;
-    let mut file = PresetFile::load(&path)?;
-    let Some(preset) = file.find(name).cloned() else {
-        bail!("no preset named {name:?} in {}", path.display());
+    let SavedPresets {
+        database_path,
+        mut database,
+        saved,
+    } = open_saved_presets()?;
+    let Some(preset) = saved.find(name) else {
+        bail!("no preset named {name:?} in {}", database_path.display());
     };
-    file.remove(name);
-    file.save(&path)?;
+    database.write::<StateError>(|writing| writing.remove_destination(&preset.id))?;
     if let Err(failure) = keychain::delete_password(preset.keychain_account()) {
         println!("note: the keychain password was not deleted: {failure}");
     }
@@ -444,12 +498,14 @@ fn remove_preset(name: &str) -> Result<()> {
 }
 
 fn trust_preset(name: &str) -> Result<()> {
-    let path = presets_path()?;
-    let mut file = PresetFile::load(&path)?;
-    let preset = file
+    let SavedPresets {
+        mut database,
+        saved,
+        ..
+    } = open_saved_presets()?;
+    let preset = saved
         .find(name)
-        .ok_or_else(|| anyhow!(TransferError::PresetNotFound { name: name.into() }))?
-        .clone();
+        .ok_or_else(|| anyhow!(TransferError::PresetNotFound { name: name.into() }))?;
     if preset.protocol != Protocol::Ftps {
         bail!("preset {name:?} is not an FTPS destination; only FTPS presets pin a certificate");
     }
@@ -466,10 +522,19 @@ fn trust_preset(name: &str) -> Result<()> {
         println!("not pinned");
         return Ok(());
     }
-    let mut trusted = preset;
-    trusted.pinned_certificate = Some(fingerprint);
-    file.upsert(trusted);
-    file.save(&path)?;
+    let mut is_pinned = false;
+    database.write::<StateError>(|writing| {
+        writing.change_destination(&preset.id, |saved| {
+            if saved.host == preset.host {
+                saved.pinned_certificate = Some(fingerprint);
+                is_pinned = true;
+            }
+        })?;
+        Ok(())
+    })?;
+    if !is_pinned {
+        bail!("preset {name:?} was removed or changed meanwhile; the certificate is not pinned");
+    }
     println!("pinned the certificate of preset {name}");
     Ok(())
 }

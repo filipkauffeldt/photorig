@@ -1,8 +1,7 @@
-use std::path::Path;
 use std::time::Duration;
 
 use photorig_transfer::{
-    Protocol, ResolvedDestination, ServerIdentity, TransferError, TrustProblem, known_hosts,
+    Protocol, ResolvedDestination, ServerIdentity, TransferError, TrustProblem, TrustedHostKeys,
     test_connection_with_known_hosts,
 };
 
@@ -20,6 +19,7 @@ pub(crate) enum TrustAction {
         host: String,
         port: u16,
         key: String,
+        replaced_fingerprint: String,
     },
 }
 
@@ -40,11 +40,11 @@ pub(crate) enum TestOutcome {
 pub(crate) fn run_connection_test(
     destination: &ResolvedDestination,
     timeout: Duration,
-    known_hosts_store: Option<&Path>,
+    trusted_host_keys: Option<&TrustedHostKeys>,
 ) -> TestOutcome {
-    match test_connection_with_known_hosts(destination, timeout, known_hosts_store) {
+    match test_connection_with_known_hosts(destination, timeout, trusted_host_keys) {
         Ok(()) => TestOutcome::Connected {
-            host_key: trusted_host_key_of(destination, known_hosts_store),
+            host_key: trusted_host_key_of(destination, trusted_host_keys),
         },
         Err(error) => outcome_of_failure(&error, destination, || {
             let unpinned = ResolvedDestination {
@@ -80,6 +80,7 @@ pub(crate) fn outcome_of_failure(
             },
         )),
         TransferError::HostKeyChanged {
+            remembered_fingerprint,
             presented_fingerprint,
             presented_key,
             ..
@@ -90,6 +91,7 @@ pub(crate) fn outcome_of_failure(
                 host: destination.host.clone(),
                 port: destination.port,
                 key: presented_key.clone(),
+                replaced_fingerprint: remembered_fingerprint.clone(),
             },
         )),
         _ => match fetch_certificate() {
@@ -149,14 +151,14 @@ fn failure_summary(error: &TransferError) -> &'static str {
 
 fn trusted_host_key_of(
     destination: &ResolvedDestination,
-    known_hosts_store: Option<&Path>,
+    trusted_host_keys: Option<&TrustedHostKeys>,
 ) -> Option<ServerIdentity> {
     if destination.protocol != Protocol::Sftp {
         return None;
     }
-    let fingerprint =
-        known_hosts::trusted_fingerprint(known_hosts_store, &destination.host, destination.port)
-            .ok()??;
+    let fingerprint = trusted_host_keys?
+        .fingerprint_for(&destination.host, destination.port)
+        .ok()??;
     Some(ServerIdentity {
         fingerprint,
         subject: None,
@@ -282,6 +284,7 @@ mod tests {
                 host: "sftp.example".into(),
                 port: 22,
                 key: "ssh-ed25519 AAAA".into(),
+                replaced_fingerprint: "SHA256:old".into(),
             }
         );
     }

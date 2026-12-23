@@ -1,6 +1,5 @@
 use std::fs::File;
 use std::io::Read as _;
-use std::path::Path;
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
@@ -11,10 +10,11 @@ use russh_sftp::protocol::{OpenFlags, StatusCode};
 use tokio::io::{AsyncSeekExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
 
+use crate::known_hosts::{self, TrustedHostKeys};
 use crate::server_wait::ServerWait;
 use crate::sign_in::sign_in;
 use crate::transport::Transport;
-use crate::{ResolvedDestination, Result, TransferError, known_hosts};
+use crate::{ResolvedDestination, Result, TransferError};
 
 const CHUNK_SIZE: usize = 64 * 1024;
 // `ServerWait` times every request. The library's own limit counts from when a request is queued
@@ -87,15 +87,13 @@ impl SftpTransport {
     pub(crate) fn connect(
         destination: &ResolvedDestination,
         server_wait: ServerWait,
-        known_hosts_store: Option<&Path>,
+        trusted_host_keys: Option<&TrustedHostKeys>,
     ) -> Result<Self> {
         let host = destination.host.clone();
         let port = destination.port;
-        let store = known_hosts_store
-            .map(Path::to_path_buf)
-            .or_else(known_hosts::path_in_config_directory)
-            .ok_or(TransferError::KnownHostsStoreUnavailable)?;
-        let remembered = known_hosts::remembered_keys(&store, &host, port)?;
+        let remembered = trusted_host_keys
+            .ok_or(TransferError::KnownHostsStoreUnavailable)?
+            .keys_for(&host, port)?;
         let outcome = Arc::new(StdMutex::new(HostKeyCheck::Pending));
         let handler = HostKeyCheckingHandler {
             remembered,

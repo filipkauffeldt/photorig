@@ -280,6 +280,10 @@ impl Harness {
 
     fn settle(&mut self) {
         self.run_three_frames();
+        if self.state().overlay.settings_window().is_some() {
+            self.state().wait_for_the_state_to_be_written();
+            self.run_three_frames();
+        }
         for _ in 0..2_000 {
             if !self.state().folder_listing.is_listing() {
                 return;
@@ -506,6 +510,22 @@ impl Harness {
     fn saved_state(&self) -> crate::saved_state::SavedState {
         self.state().wait_for_the_state_to_be_written();
         crate::saved_state::saved_in(&self.config_file("state.sqlite"))
+    }
+
+    fn database(&self) -> photorig_state::StateDatabase {
+        self.state().wait_for_the_state_to_be_written();
+        let opened = photorig_state::open_or_start_over(&self.config_file("state.sqlite"));
+        opened.unwrap().database
+    }
+
+    fn keep_destinations(&mut self, presets: Vec<photorig_transfer::DestinationPreset>) {
+        self.database()
+            .write::<photorig_state::StateError>(|writing| {
+                (presets.iter()).try_for_each(|preset| writing.save_destination(preset, None))
+            })
+            .unwrap();
+        self.runtime
+            .update(|state, _| state.uploads_ui.stage_presets(presets));
     }
 
     fn queued_uploads(&self) -> Vec<crate::upload::queue_file::SavedJob> {

@@ -99,6 +99,7 @@ mod updates;
 mod upload_commands;
 pub(crate) mod uploads;
 mod uploads_ui;
+mod user_saves;
 mod voice_memo;
 mod watched_folders;
 mod watermark_choice;

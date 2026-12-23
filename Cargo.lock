@@ -2207,11 +2207,13 @@ version = "0.0.0-dev"
 dependencies = [
  "anyhow",
  "clap",
+ "dirs",
  "libc",
  "photorig-core",
  "photorig-ingest",
  "photorig-meta",
  "photorig-preview",
+ "photorig-state",
  "photorig-transfer",
  "rpassword",
  "toml 0.8.23",
@@ -2288,9 +2290,11 @@ version = "0.0.0-dev"
 dependencies = [
  "dirs",
  "photorig-core",
+ "photorig-transfer",
  "rusqlite",
  "tempfile",
  "thiserror 2.0.21",
+ "toml 0.8.23",
 ]
 
 [[package]]

@@ -543,7 +543,7 @@ fn quick_options() -> QueueOptions {
         connect_timeout: Duration::from_secs(5),
         idle_timeout: Duration::from_secs(5),
         completion_timeout: Duration::from_secs(10),
-        known_hosts_path: None,
+        trusted_host_keys: None,
     }
 }
 

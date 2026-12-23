@@ -2,7 +2,7 @@ use std::net::{SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
 
 use photorig_transfer::{
-    Credential, IfExists, JobId, PresetFile, Protocol, ResolvedDestination, UploadJob, keychain,
+    Credential, IfExists, JobId, Protocol, ResolvedDestination, UploadJob, keychain,
 };
 
 use rune::CloseResponse;
@@ -314,7 +314,7 @@ fn an_upload_restored_for_a_destination_that_moved_meanwhile_fails_without_signi
     let mut app = open(&folder);
     enqueue_as_it_is(&mut app, folder.path(), "a.jpg", (address, account));
     wait_until_the_queue_lists(&mut app, &["a.jpg"]);
-    let presets_file = app.config_file("upload-presets.toml");
+    let database = app.config_file("state.sqlite");
     let server_root = tempfile::tempdir().unwrap();
     let mut old_server = None;
 
@@ -326,11 +326,12 @@ fn an_upload_restored_for_a_destination_that_moved_meanwhile_fails_without_signi
             false,
             false,
         );
-        PresetFile {
-            presets: vec![moved],
-        }
-        .save(&presets_file)
-        .unwrap();
+        let opened = photorig_state::open_or_start_over(&database);
+        opened
+            .unwrap()
+            .database
+            .write::<photorig_state::StateError>(|writing| writing.save_destination(&moved, None))
+            .unwrap();
         old_server = Some(server_that_wants_the_password(server_root.path(), address));
     });
 

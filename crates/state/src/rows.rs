@@ -319,7 +319,10 @@ impl Writing<'_> {
     }
 }
 
-fn is_imported(connection: &rusqlite::Connection, source: &str) -> Result<bool, StateError> {
+pub(crate) fn is_imported(
+    connection: &rusqlite::Connection,
+    source: &str,
+) -> Result<bool, StateError> {
     let recorded = connection
         .query_row(
             "SELECT 1 FROM imported_sources WHERE source = ?1",

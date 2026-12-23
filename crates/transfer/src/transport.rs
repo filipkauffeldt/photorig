@@ -1,8 +1,8 @@
 use std::fs::File;
-use std::path::Path;
 use std::time::Duration;
 
 use crate::ftp::FtpTransport;
+use crate::known_hosts::TrustedHostKeys;
 use crate::server_wait::ServerWait;
 use crate::sftp::SftpTransport;
 use crate::{Protocol, ResolvedDestination, Result};
@@ -33,7 +33,7 @@ pub(crate) trait Transport {
 pub(crate) fn connect_transport(
     destination: &ResolvedDestination,
     server_wait: ServerWait,
-    known_hosts_store: Option<&Path>,
+    trusted_host_keys: Option<&TrustedHostKeys>,
 ) -> Result<Box<dyn Transport>> {
     match destination.protocol {
         Protocol::Ftp | Protocol::Ftps => {
@@ -42,7 +42,7 @@ pub(crate) fn connect_transport(
         Protocol::Sftp => Ok(Box::new(SftpTransport::connect(
             destination,
             server_wait,
-            known_hosts_store,
+            trusted_host_keys,
         )?)),
     }
 }
@@ -54,10 +54,10 @@ pub fn test_connection(destination: &ResolvedDestination, connect_timeout: Durat
 pub fn test_connection_with_known_hosts(
     destination: &ResolvedDestination,
     connect_timeout: Duration,
-    known_hosts_store: Option<&Path>,
+    trusted_host_keys: Option<&TrustedHostKeys>,
 ) -> Result<()> {
     let server_wait = ServerWait::not_cancelable(&destination.host, connect_timeout);
-    let mut transport = connect_transport(destination, server_wait, known_hosts_store)?;
+    let mut transport = connect_transport(destination, server_wait, trusted_host_keys)?;
     transport.ensure_remote_directory(&destination.remote_directory)?;
     transport.verify_data_channel(&destination.remote_directory)
 }
