@@ -5,7 +5,7 @@ use crate::metadata::Field;
 use crate::state::SettingsTab;
 
 const CAPTION: &str = "goal {seqn} =ab= [player] wrnog";
-const HOT_CODES: &str = "//##\tplayer\nbackup\tSam Spare\n";
+const HOT_CODES: &str = "//##\tplayer\nbackup\tSam Spare\nln\tLinus Nordqvist\n";
 
 fn marks_every_word(text: &str) -> Vec<(usize, usize)> {
     text.split(|character: char| !character.is_alphabetic())
@@ -80,6 +80,37 @@ fn a_misspelled_caption_word_can_be_added_but_our_syntax_is_not_marked() {
         ("seqn", false),
         ("ab", false),
         ("player", false),
+    ] {
+        let menu = open_menu_at(&mut app, Field::Description, word);
+
+        assert_eq!(offers(&menu, &format!("add-word:{word}")), marked, "{word}");
+    }
+}
+
+#[test]
+fn names_in_the_loaded_code_lists_are_not_marked() {
+    let _checker = rune::spell::with_test_misspelled(marks_every_word);
+    let mut app = captioning();
+    app.click("field-description");
+    app.command_key('a');
+    for character in "=ln= passes Spare's wrnog".chars() {
+        app.type_text(&character.to_string());
+    }
+
+    let text = app
+        .state()
+        .inspector
+        .editor(Field::Description)
+        .text
+        .text
+        .clone();
+    assert_eq!(text, "Linus Nordqvist passes Spare's wrnog");
+    for (word, marked) in [
+        ("Linus", false),
+        ("Nordqvist", false),
+        ("Spare", false),
+        ("passes", true),
+        ("wrnog", true),
     ] {
         let menu = open_menu_at(&mut app, Field::Description, word);
 

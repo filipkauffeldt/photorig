@@ -1,10 +1,10 @@
 use std::ops::Range;
 use std::rc::Rc;
 
-use photorig_meta::{CodeReplacementSet, token_ranges};
+use photorig_meta::token_ranges;
 use rune::{El, FieldMenuContext, PopupEntry, PopupMenu, Tx};
 
-use crate::metadata::Field;
+use crate::metadata::{CodeTables, Field};
 use crate::settings::General;
 use crate::state::State;
 
@@ -14,7 +14,7 @@ const ADD_WORD_ITEM: &str = "add-word:";
 #[derive(Clone, Copy)]
 pub(crate) struct SpellCheck<'state> {
     pub(crate) on: bool,
-    pub(crate) codes: &'state CodeReplacementSet,
+    pub(crate) codes: &'state CodeTables,
 }
 
 impl SpellCheck<'_> {
@@ -24,7 +24,7 @@ impl SpellCheck<'_> {
         }
         let on = self.on;
         let ours = if on {
-            token_ranges(text, self.codes)
+            self.not_to_be_marked(text)
         } else {
             Vec::new()
         };
@@ -36,6 +36,12 @@ impl SpellCheck<'_> {
             .on_spellcheck_languages(|state: &mut State, languages, _: &mut Tx| {
                 state.keep_spelling_languages(languages);
             })
+    }
+
+    fn not_to_be_marked(self, text: &str) -> Vec<Range<usize>> {
+        let mut ranges = token_ranges(text, self.codes.set());
+        ranges.extend(self.codes.known_words().ranges_in(text));
+        ranges
     }
 }
 

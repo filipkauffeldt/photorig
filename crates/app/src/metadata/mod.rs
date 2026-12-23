@@ -16,6 +16,7 @@ mod halves;
 mod history;
 mod in_camera_rating;
 mod keywords;
+mod known_words;
 mod mark_scan;
 #[cfg(test)]
 mod pair_tests;

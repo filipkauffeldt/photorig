@@ -76,7 +76,7 @@ impl<'a> InspectorParts<'a> {
             file_name_truncation: state.settings.general.truncation_of(NameKind::File),
             spelling: SpellCheck {
                 on: state.settings.general.check_spelling,
-                codes: state.metadata_tools.codes().set(),
+                codes: state.metadata_tools.codes(),
             },
         }
     }

@@ -105,7 +105,7 @@ fn value_box(
     }
     let spelling = SpellCheck {
         on: state.settings.general.check_spelling,
-        codes: state.metadata_tools.codes().set(),
+        codes: state.metadata_tools.codes(),
     };
     let input = match (field.takes_a_list(), is_multiline(field)) {
         (true, _) => list_input(&state.metadata_tools, field, row),

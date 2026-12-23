@@ -7,6 +7,8 @@ use photorig_meta::{
     CodeReplacementSet, CodeReplacementTable, MetaError, load_code_replacement_file,
 };
 
+use super::known_words::KnownWords;
+
 pub(crate) struct CodeFile {
     pub(crate) name: String,
     pub(crate) table: CodeReplacementTable,
@@ -24,6 +26,7 @@ pub(crate) struct CodeTables {
     modified_when_read: Option<Vec<Option<SystemTime>>>,
     loaded: Vec<CodeFile>,
     set: Arc<CodeReplacementSet>,
+    known_words: KnownWords,
 }
 
 impl Default for CodeTables {
@@ -40,6 +43,7 @@ impl CodeTables {
             modified_when_read: None,
             loaded: Vec::new(),
             set: Arc::new(CodeReplacementSet::empty(None)),
+            known_words: KnownWords::default(),
         }
     }
 
@@ -52,6 +56,7 @@ impl CodeTables {
             modified_when_read: Some(Vec::new()),
             loaded,
             set: Arc::new(CodeReplacementSet::merged(&tables, None, None)),
+            known_words: KnownWords::in_replacements(&tables),
         }
     }
 
@@ -62,6 +67,7 @@ impl CodeTables {
             modified_when_read: Some(Vec::new()),
             loaded: Vec::new(),
             set: Arc::new(set),
+            known_words: KnownWords::default(),
         }
     }
 
@@ -79,6 +85,10 @@ impl CodeTables {
 
     pub(crate) fn shared_set(&self) -> Arc<CodeReplacementSet> {
         self.set.clone()
+    }
+
+    pub(crate) fn known_words(&self) -> &KnownWords {
+        &self.known_words
     }
 
     pub(crate) fn reload_if_changed(&mut self) -> Vec<MetaError> {
@@ -101,6 +111,7 @@ impl CodeTables {
         let tables: Vec<CodeReplacementTable> =
             loaded.iter().map(|file| file.table.clone()).collect();
         self.set = Arc::new(CodeReplacementSet::merged(&tables, None, None));
+        self.known_words = KnownWords::in_replacements(&tables);
         self.loaded = loaded;
         self.revision = fresh_revision();
         unreadable
