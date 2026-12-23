@@ -60,6 +60,7 @@ mod shooting_info;
 mod sidebar_layout;
 #[cfg(test)]
 mod sidebar_tests;
+mod spelling;
 mod state;
 mod stop_geometry;
 mod strip_geometry;

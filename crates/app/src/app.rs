@@ -17,7 +17,7 @@ use crate::settings::{Settings, SettingsError};
 use crate::state::{Folder, Overlay, State};
 use crate::update_source::update_source_for_this_run;
 use crate::voice_memo::Speaker;
-use crate::{scenes, theme, view};
+use crate::{scenes, spelling, theme, view};
 
 pub(crate) const WINDOW: (f32, f32) = (1440.0, 900.0);
 const WINDOW_TITLE: &str = "PhotoRig";
@@ -75,6 +75,7 @@ fn initial_state(options: &Options, items: &Arc<[Item]>) -> State {
     if restored.has_taken_the_settings_state {
         settings.state_once_kept_here.clear();
     }
+    spelling::hand_to_the_checker(&settings.general);
     let loader = Arc::new(Loader::new(items.clone(), is_headless_run));
     let mut state = State::new(items, loader, load_keys(&config), WINDOW.0);
     state.ingest.use_ledger(config.ingest_ledger.clone());

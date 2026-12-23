@@ -40,6 +40,12 @@ You can caption a run of photos without touching the mouse:
 5. Press <kbd data-windows="Alt" data-mac="⌥">Alt</kbd> <kbd data-windows="→" data-mac="→">→</kbd> or <kbd data-windows="Alt" data-mac="⌥">Alt</kbd> <kbd data-windows="←" data-mac="←">←</kbd> to save, expand any remaining codes or [variables](/docs/variables), move to the next or previous photo, and focus the same field ready to type.
 6. Press <kbd data-windows="Esc" data-mac="Esc">Esc</kbd> to leave the field and return to culling shortcuts.
 
+## Spelling
+
+PhotoRig marks misspelled words with a red line in Caption, Headline, Object name, Instructions, Alt text and Extended description, in the metadata panel and the template editor. `{variables}` and `=codes=` are left alone. Right-click a marked word for corrections, or to add it to the dictionary. Turn checking off under **Settings → General → Check spelling**.
+
+Windows and macOS use the system's spell checker. Linux uses the installed Hunspell dictionaries, so install a package such as `hunspell-en-us` if none is there. Words added on Linux are kept with PhotoRig's settings.
+
 ## Keywords
 
 Press <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="K" data-mac="K">K</kbd> to focus the inline keyword input. Press <kbd data-windows="Enter" data-mac="↵">Enter</kbd> or leave the input to add a keyword chip without duplicates. Press <kbd data-windows="Backspace" data-mac="⌫">Backspace</kbd> in an empty input to remove the last chip, or click **✕** on any chip.

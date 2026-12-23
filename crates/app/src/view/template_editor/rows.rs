@@ -5,6 +5,7 @@ use rune_kit::{Checkbox, Select, TextArea, TextInput};
 use super::editor_row;
 use super::tokens::token_underlines;
 use crate::metadata::{Field, field_label, field_slug, full_field_label, is_multiline};
+use crate::spelling::SpellCheck;
 use crate::state::{MetadataTools, State, TemplateEditor};
 use crate::template_draft::DraftRow;
 use crate::theme::{colors, field_kit, kit, quiet_kit, size, space, type_};
@@ -102,11 +103,16 @@ fn value_box(
             State::choose_template_source_type,
         ));
     }
-    match (field.takes_a_list(), is_multiline(field)) {
-        (true, _) => boxed.child(list_input(&state.metadata_tools, field, row)),
-        (false, true) => boxed.child(multi_line_input(&state.metadata_tools, field, row)),
-        (false, false) => boxed.child(single_line_input(&state.metadata_tools, field, row)),
-    }
+    let spelling = SpellCheck {
+        on: state.settings.general.check_spelling,
+        codes: state.metadata_tools.codes().set(),
+    };
+    let input = match (field.takes_a_list(), is_multiline(field)) {
+        (true, _) => list_input(&state.metadata_tools, field, row),
+        (false, true) => multi_line_input(&state.metadata_tools, field, row),
+        (false, false) => single_line_input(&state.metadata_tools, field, row),
+    };
+    boxed.child(spelling.apply(field, &row.input.text, input))
 }
 
 fn list_input(metadata_tools: &MetadataTools, field: Field, row: &DraftRow) -> El {

@@ -74,6 +74,7 @@ mod settings_keys;
 mod sidebar_marks;
 mod small_previews;
 mod sort;
+mod spelling;
 mod ssh_server;
 mod startup;
 mod steady_order;
