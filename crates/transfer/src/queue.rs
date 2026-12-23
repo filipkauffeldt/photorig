@@ -21,6 +21,7 @@ use crate::server_wait::{
 };
 use crate::source_hold::{SourceNow, Sources};
 use crate::transport::{Transport, connect_transport};
+use crate::withdrawal::Claims;
 use crate::{Result, TransferError};
 
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(200);
@@ -71,6 +72,7 @@ pub struct UploadQueue {
     dispatcher_thread: Arc<Mutex<Option<JoinHandle<()>>>>,
     named_hosts: NamedHosts,
     sources: Sources,
+    claims: Claims,
 }
 
 enum Command {
@@ -132,24 +134,26 @@ impl UploadQueue {
     fn start_uploading_with(events: Sender<UploadEvent>, uploading: Uploading) -> Self {
         let (commands, command_receiver) = mpsc::channel();
         let (completions, completion_receiver) = mpsc::channel::<Completion>();
-        let events_for_dispatcher = events.clone();
         let named_hosts = NamedHosts::default();
-        let hosts_for_dispatcher = named_hosts.clone();
         let sources = Sources::default();
-        let sources_for_dispatcher = sources.clone();
+        let claims = Claims::default();
+        let dispatcher = Dispatcher {
+            uploading,
+            entries: HashMap::new(),
+            pending: VecDeque::new(),
+            running_counts: HashMap::new(),
+            running_remote_targets: HashSet::new(),
+            running_jobs: HashMap::new(),
+            worker_threads: Vec::new(),
+            events,
+            completions,
+            named_hosts: named_hosts.clone(),
+            sources: sources.clone(),
+            claims: claims.clone(),
+        };
         let dispatcher_thread = std::thread::Builder::new()
             .name("upload-queue".into())
-            .spawn(move || {
-                dispatch_commands(
-                    command_receiver,
-                    completion_receiver,
-                    completions,
-                    events_for_dispatcher,
-                    uploading,
-                    hosts_for_dispatcher,
-                    sources_for_dispatcher,
-                )
-            })
+            .spawn(move || dispatch_commands(command_receiver, completion_receiver, dispatcher))
             .expect("the upload queue can spawn its dispatcher thread");
         Self {
             commands,
@@ -157,6 +161,7 @@ impl UploadQueue {
             dispatcher_thread: Arc::new(Mutex::new(Some(dispatcher_thread))),
             named_hosts,
             sources,
+            claims,
         }
     }
 
@@ -184,6 +189,16 @@ impl UploadQueue {
 
     pub fn cancel(&self, job_id: JobId) {
         let _ = self.commands.send(Command::Cancel(job_id));
+    }
+
+    /// Cancels job `job_id` only if it is not sending and nothing of it can be on the server under
+    /// its final name. When this says `true`, neither will happen from now on.
+    pub fn withdraw_if_nothing_has_arrived(&self, job_id: JobId) -> bool {
+        let withdrawn = self.claims.withdraw(job_id);
+        if withdrawn {
+            self.cancel(job_id);
+        }
+        withdrawn
     }
 
     pub fn retry(&self, job_id: JobId) {
@@ -252,6 +267,7 @@ struct Dispatcher {
     completions: Sender<Completion>,
     named_hosts: NamedHosts,
     sources: Sources,
+    claims: Claims,
 }
 
 #[derive(Clone, Default)]
@@ -263,6 +279,7 @@ struct JobSignals {
     ending: Arc<Mutex<()>>,
     destination: DestinationWatch,
     sources: Sources,
+    claims: Claims,
 }
 
 struct RunningJob {
@@ -313,25 +330,8 @@ impl RunningJob {
 fn dispatch_commands(
     commands: Receiver<Command>,
     completions: Receiver<Completion>,
-    completion_sender: Sender<Completion>,
-    events: Sender<UploadEvent>,
-    uploading: Uploading,
-    named_hosts: NamedHosts,
-    sources: Sources,
+    mut dispatcher: Dispatcher,
 ) {
-    let mut dispatcher = Dispatcher {
-        uploading,
-        entries: HashMap::new(),
-        pending: VecDeque::new(),
-        running_counts: HashMap::new(),
-        running_remote_targets: HashSet::new(),
-        running_jobs: HashMap::new(),
-        worker_threads: Vec::new(),
-        events,
-        completions: completion_sender,
-        named_hosts,
-        sources,
-    };
     loop {
         let received = commands.recv_timeout(COMPLETION_POLL_INTERVAL);
         while let Ok(Completion(job_id, outcome)) = completions.try_recv() {
@@ -519,6 +519,7 @@ impl Dispatcher {
                 job_host: job.destination.host.clone(),
             },
             sources: self.sources.clone(),
+            claims: self.claims.clone(),
             ..JobSignals::default()
         };
         let running = RunningJob {
@@ -688,6 +689,7 @@ fn upload_with_retries(
         cancel_flag: &signals.cancel,
         superseded: &signals.superseded,
         destination: &signals.destination,
+        claims: &signals.claims,
         options,
     };
     let mut unsettled = Unsettled::default();
@@ -705,6 +707,7 @@ fn upload_with_retries(
             &mut unsettled,
             &mut drops,
         );
+        signals.claims.stop_sending(job_id);
         let failure = match attempted {
             Ok(Attempted::Delivered(delivery)) => break Ok(delivery),
             Ok(Attempted::SourceChanged) => continue,
@@ -764,6 +767,7 @@ struct AttemptInput<'a> {
     cancel_flag: &'a Arc<AtomicBool>,
     superseded: &'a Arc<AtomicBool>,
     destination: &'a DestinationWatch,
+    claims: &'a Claims,
     options: &'a QueueOptions,
 }
 
@@ -922,8 +926,10 @@ fn attempt_upload(
         &source.fingerprint,
     )?;
     let Some(placement) = placement else {
+        claim_or_give_up(input.claims.claim_the_final_name(input.job_id))?;
         return Ok(Attempted::Delivered(Delivery::Skipped));
     };
+    claim_or_give_up(input.claims.claim_sending(input.job_id))?;
     send_into_part_file(
         input,
         transport.as_mut(),
@@ -937,10 +943,19 @@ fn attempt_upload(
         return Ok(Attempted::SourceChanged);
     }
     drop(source);
+    claim_or_give_up(input.claims.claim_the_final_name(input.job_id))?;
     move_part_file_into_place(transport.as_mut(), &placement, unsettled)?;
     Ok(Attempted::Delivered(Delivery::Sent {
         remote_file_name: placement.file_name,
     }))
+}
+
+// A claim is refused only for a job its owner has withdrawn.
+fn claim_or_give_up(claimed: bool) -> Result<()> {
+    match claimed {
+        true => Ok(()),
+        false => Err(TransferError::Canceled),
+    }
 }
 
 fn send_into_part_file(

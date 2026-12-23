@@ -19,6 +19,7 @@ mod sftp;
 mod sign_in;
 mod source_hold;
 mod transport;
+mod withdrawal;
 
 pub use destination::{Credential, KeyPassphrase, ResolvedDestination};
 pub use error::{Result, TransferError};
