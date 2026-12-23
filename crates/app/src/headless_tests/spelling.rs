@@ -194,3 +194,31 @@ fn added_words_and_chosen_languages_are_kept_and_given_to_the_checker_again() {
     let handed_over = rune::spell::thread_learn_count() - learned_before;
     assert_eq!(handed_over, u64::from(cfg!(target_os = "linux")));
 }
+
+#[test]
+fn spelling_settings_survive_moving_the_app_state_out_of_the_settings_file() {
+    let _checker = rune::spell::with_test_misspelled(marks_every_word);
+    let config = tempfile::tempdir().unwrap();
+    let folder = photo_folder(&[("a.jpg", "NIKON Z 6", "2026:12:01 10:00:00")]);
+    let settings = config.path().join("settings.toml");
+    let before_the_move = format!(
+        "recent_folders = [{:?}]\n\
+         [general]\n\
+         check_spelling = false\n\
+         spelling_languages = [\"sv-SE\"]\n\
+         added_words = [\"wrnog\"]\n",
+        folder.path()
+    );
+    std::fs::write(&settings, before_the_move).unwrap();
+    let mut app = synthetic_with_config(2, config);
+    app.runtime.update(|state, _| state.toggle_auto_advance());
+
+    let app = restart_synthetic(app);
+
+    let general = &app.state().settings.general;
+    assert!(!general.check_spelling);
+    assert_eq!(general.spelling_languages, ["sv-SE"]);
+    assert_eq!(general.added_words, ["wrnog"]);
+    let written = std::fs::read_to_string(settings).unwrap();
+    assert!(!written.contains("recent_folders"), "{written}");
+}
