@@ -70,6 +70,7 @@ pub(super) struct AwaitedListing {
     target: ListingTarget,
     recency: Option<RecencyToKeep>,
     failures: Vec<AppError>,
+    replaces_gone_folders: bool,
 }
 
 pub(crate) struct FolderListing {
@@ -125,12 +126,23 @@ impl FolderListing {
         }
     }
 
-    pub(super) fn stop_awaiting_listings_that_involve(&mut self, closed: &[PathBuf]) {
+    pub(super) fn awaits_a_wanted_view(&self) -> bool {
+        (self.awaited.as_ref()).is_some_and(|awaited| !awaited.replaces_gone_folders)
+    }
+
+    pub(super) fn mark_the_awaited_as_a_replacement(&mut self) {
+        if let Some(awaited) = &mut self.awaited {
+            awaited.replaces_gone_folders = true;
+        }
+    }
+
+    pub(super) fn stop_awaiting_listings_that_involve(&mut self, closed: &[PathBuf]) -> bool {
         let involved =
             (self.awaited.as_ref()).is_some_and(|awaited| awaited.target.involves(closed));
         if involved {
             self.awaited = None;
         }
+        involved
     }
 
     fn begin(&mut self, target: ListingTarget, recency: Option<RecencyToKeep>) -> ListingRequest {
@@ -142,6 +154,7 @@ impl FolderListing {
             target: target.clone(),
             recency,
             failures,
+            replaces_gone_folders: false,
         });
         ListingRequest { token, target }
     }
@@ -243,7 +256,11 @@ impl State {
             Err(error) => {
                 failures.push(error);
                 self.save_settings();
-                self.refresh_recent_folders();
+                self.probe_and_refresh_recent_folders();
+                // A replacement that fails is not replaced again, which could go on for ever.
+                if !awaited.replaces_gone_folders {
+                    self.leave_the_shown_view_if_any_of_it_is_gone(transaction);
+                }
             }
         }
         self.report_failed_folders(&failures);
