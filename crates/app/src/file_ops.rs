@@ -469,8 +469,9 @@ pub(crate) fn undo_photos(
 }
 
 fn undo_one_photo(placed: &PlacedPhoto) -> Result<PlacedPhoto, FileOpError> {
+    let files = files_to_put_back(placed);
     let mut put_back = Vec::new();
-    for one in files_to_put_back(placed).iter().rev() {
+    for one in files.iter().rev() {
         if let Err(failure) = move_file(&one.to, &one.from) {
             return Err(after_rolling_back(failure, &put_back, move_file));
         }
@@ -479,7 +480,10 @@ fn undo_one_photo(placed: &PlacedPhoto) -> Result<PlacedPhoto, FileOpError> {
             to: one.from.clone(),
         });
     }
-    Ok(placed.clone())
+    Ok(PlacedPhoto {
+        photo: placed.photo.clone(),
+        files,
+    })
 }
 
 fn files_to_put_back(placed: &PlacedPhoto) -> Vec<MovedFile> {
@@ -1502,8 +1506,13 @@ mod tests {
         );
         rate(&destination.path().join("a.MOV"));
 
-        undo_photos(&moved.placed, never_cancelled);
+        let undone = undo_photos(&moved.placed, never_cancelled);
 
+        let sidecar_written_since = MovedFile {
+            from: folder.path().join("a.MOV.xmp"),
+            to: destination.path().join("a.xmp"),
+        };
+        assert!(undone.moves().contains(&sidecar_written_since));
         assert_eq!(
             sorted_names(folder.path()),
             ["a.MOV", "a.MOV.xmp", "a.NEF", "a.xmp"]
