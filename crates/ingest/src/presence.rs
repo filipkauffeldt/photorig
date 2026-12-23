@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use crate::IngestError;
 use crate::claim::candidate_stems;
+use crate::destination::file_path;
 use crate::filters::IngestFilters;
 use crate::ledger::{FileKey, IngestedFile, Ledger};
 use crate::listing::{FileKind, Shot, SourceFile};
@@ -202,7 +203,10 @@ impl<'a> CopyCheck<'a> {
             .strip_prefix(destination)
             .ok()?;
         let mut name = below.file_name()?.to_string_lossy().into_owned();
-        let extension = file.source.extension().to_lowercase();
+        let extension = file
+            .shot
+            .extension_in_destination(file.source)
+            .to_lowercase();
         // A streamed file's stem already ends in its extension.
         if file.shot.is_photo() && !extension.is_empty() {
             name = format!("{name}.{extension}");
@@ -216,14 +220,18 @@ impl<'a> CopyCheck<'a> {
         file: &IngestedCardFile,
         place: &Path,
     ) -> Result<Option<PathBuf>, IngestError> {
-        let stem = place.file_stem().unwrap_or_default().to_string_lossy();
+        let extension = file
+            .shot
+            .extension_in_destination(file.source)
+            .to_lowercase();
+        // A picture's sidecar keeps both its extensions behind the suffix.
+        let stem = extension.split('.').fold(place.as_os_str(), |name, _| {
+            Path::new(name).file_stem().unwrap_or_default()
+        });
+        let stem = stem.to_string_lossy();
+        let folder = place.parent().unwrap_or(Path::new(""));
         for candidate in candidate_stems(&stem) {
-            let mut name = OsString::from(candidate);
-            if let Some(extension) = place.extension() {
-                name.push(".");
-                name.push(extension);
-            }
-            let candidate_place = place.with_file_name(name);
+            let candidate_place = file_path(folder, &candidate, &extension);
             let found = self.find_copy(file, BACKUP, &candidate_place)?;
             if found.is_some() {
                 return Ok(found);

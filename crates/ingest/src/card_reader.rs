@@ -40,7 +40,7 @@ pub(crate) fn read_in_filename_order<'a>(
         if job.cancellation.is_requested() {
             return CardOutcome::Cancelled;
         }
-        let read = match (pending.writes_anything(), pending.shot.is_photo()) {
+        let read = match (pending.writes_anything(), pending.shot.is_read_whole()) {
             (false, _) => stage(&staged_shots, StagedShot::NothingToCopy(pending)),
             (true, true) => read_photo(pending, &staged_shots),
             (true, false) => stream_file(job, pending, &staged_shots),

@@ -4,7 +4,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use photorig_core::{HEIF_EXTENSIONS, VIDEO_EXTENSIONS};
+use photorig_core::{HEIF_EXTENSIONS, PICTURE_EXTENSIONS, VIDEO_EXTENSIONS};
 
 use crate::IngestError;
 
@@ -12,9 +12,10 @@ pub(crate) const RAW_EXTENSIONS: &[&str] = &[
     "arw", "cr2", "cr3", "dng", "nef", "nrw", "orf", "pef", "raf", "rw2", "srw",
 ];
 const JPEG_EXTENSIONS: &[&str] = &["jpg", "jpeg"];
-const OTHER_PHOTO_EXTENSIONS: &[&str] = &["tif", "tiff"];
 const VOICE_MEMO_EXTENSIONS: &[&str] = &["wav"];
 const CARD_SIDECAR_EXTENSIONS: &[&str] = &["xmp"];
+// A TIFF, PNG or Photoshop file larger than this is copied in chunks. A PSB can be many gigabytes.
+const LARGEST_PICTURE_READ_WHOLE: u64 = 256 << 20;
 const PHOTO_KINDS_IN_PRIMARY_ORDER: [FileKind; 4] = [
     FileKind::Raw,
     FileKind::Jpeg,
@@ -106,6 +107,28 @@ impl Shot {
         self.primary.kind == FileKind::Raw && file.kind == FileKind::Heif
     }
 
+    // A raw or JPEG of the same name owns `name.xmp`, so these name theirs after the whole file.
+    pub(crate) fn sidecar_extension(&self, sidecar: &str) -> String {
+        match self.primary.kind {
+            FileKind::OtherPhoto | FileKind::Video => {
+                format!("{}.{sidecar}", self.primary.extension())
+            }
+            _ => sidecar.to_owned(),
+        }
+    }
+
+    pub(crate) fn extension_in_destination(&self, file: &SourceFile) -> String {
+        match file.kind {
+            FileKind::CardSidecar => self.sidecar_extension(&file.extension()),
+            _ => file.extension(),
+        }
+    }
+
+    // A sidecar already there before its picture is another file's.
+    pub(crate) fn own_sidecar_extension(&self) -> Option<String> {
+        (self.primary.kind == FileKind::OtherPhoto).then(|| self.sidecar_extension("xmp"))
+    }
+
     pub(crate) fn total_bytes(&self) -> u64 {
         self.files().map(|file| file.size).sum()
     }
@@ -116,6 +139,12 @@ impl Shot {
 
     pub(crate) fn lands_as_a_record(&self) -> bool {
         self.primary.kind.lands_as_a_record()
+    }
+
+    pub(crate) fn is_read_whole(&self) -> bool {
+        let is_large_picture = self.primary.kind == FileKind::OtherPhoto
+            && self.primary.size > LARGEST_PICTURE_READ_WHOLE;
+        self.is_photo() && !is_large_picture
     }
 }
 
@@ -229,7 +258,7 @@ fn kind_of(path: &Path) -> FileKind {
         (RAW_EXTENSIONS, FileKind::Raw),
         (JPEG_EXTENSIONS, FileKind::Jpeg),
         (&HEIF_EXTENSIONS, FileKind::Heif),
-        (OTHER_PHOTO_EXTENSIONS, FileKind::OtherPhoto),
+        (&PICTURE_EXTENSIONS, FileKind::OtherPhoto),
         (VOICE_MEMO_EXTENSIONS, FileKind::VoiceMemo),
         (CARD_SIDECAR_EXTENSIONS, FileKind::CardSidecar),
         (&VIDEO_EXTENSIONS, FileKind::Video),

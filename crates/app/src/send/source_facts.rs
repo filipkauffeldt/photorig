@@ -4,6 +4,7 @@ use std::io::{BufReader, Read};
 use std::path::Path;
 
 use chrono::NaiveDateTime;
+use photorig_core::is_picture_path;
 use photorig_meta::{
     ExifByteOrder, ExifColorSpace, ExifFacts, encode_exif_tiff, read_jpeg_segments,
     sidecar_capture_time, srgb_compatible_profile,
@@ -13,9 +14,11 @@ use photorig_preview::{CameraColorSpace, Preview, PreviewFormat, RawFile, RawInf
 use super::error::SendError;
 use crate::build_info::VERSION;
 use crate::display_color::{
-    UnusableProfile, convert_pixels_to_srgb, icc_profile_is_srgb, source_profile,
+    UnusableProfile, convert_pixels_to_srgb, icc_profile_is_grey, icc_profile_is_srgb,
+    source_profile,
 };
 use crate::facts::is_jpeg;
+use crate::picture_file;
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct SourceFacts {
@@ -33,10 +36,31 @@ pub(crate) enum UnknownColors {
 }
 
 pub(crate) fn read_source_facts(source: &Path) -> Result<SourceFacts, SendError> {
-    match is_jpeg(source) {
-        true => read_jpeg_source_facts(source),
-        false => read_raw_source_facts(source),
+    match (is_jpeg(source), is_picture_path(source)) {
+        (true, _) => read_jpeg_source_facts(source),
+        (_, true) => read_picture_source_facts(source),
+        (false, false) => read_raw_source_facts(source),
     }
+}
+
+fn read_picture_source_facts(source: &Path) -> Result<SourceFacts, SendError> {
+    let header = picture_file::header_of(source)
+        .map_err(|failure| SendError::undecodable(source, failure))?;
+    // Without a profile the picture is sRGB, whatever its EXIF colour space says.
+    let info = RawInfo {
+        color_space: None,
+        ..header.exif
+    };
+    Ok(SourceFacts {
+        capture_time: sidecar_capture_time(source).or(info.capture_time),
+        info,
+        icc_profile: header.icc_profile,
+    })
+}
+
+// A grey profile does not describe the RGB pixels of a JPEG.
+pub(crate) fn has_grey_profile(facts: &SourceFacts) -> bool {
+    (facts.icc_profile.as_deref()).is_some_and(icc_profile_is_grey)
 }
 
 fn read_jpeg_source_facts(source: &Path) -> Result<SourceFacts, SendError> {

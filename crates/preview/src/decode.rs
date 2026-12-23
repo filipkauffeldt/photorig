@@ -84,6 +84,7 @@ impl Backend {
 
 const MAX_DECODED_EDGE: usize = 1 << 14;
 const MAX_DECODED_PIXELS: usize = 200_000_000;
+pub(crate) const MAX_DECODED_BYTES: usize = MAX_DECODED_PIXELS * RGBA_CHANNELS;
 
 pub fn decode_jpeg(jpeg: &[u8], max_edge: Option<u32>) -> Result<RgbaImage> {
     decode_jpeg_with(Backend::preferred(), jpeg, max_edge)
@@ -193,7 +194,7 @@ fn decode_failure(failure: impl Display) -> Error {
     Error::Decode(failure.to_string())
 }
 
-fn reject_oversized_image(width: usize, height: usize) -> Result<()> {
+pub(crate) fn reject_oversized_image(width: usize, height: usize) -> Result<()> {
     let too_wide_or_tall = width.max(height) > MAX_DECODED_EDGE;
     let too_many_pixels = width.saturating_mul(height) > MAX_DECODED_PIXELS;
     if too_wide_or_tall || too_many_pixels {

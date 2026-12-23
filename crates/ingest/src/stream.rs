@@ -6,10 +6,12 @@ use std::time::Duration;
 use photorig_core::FileTiming;
 use xxhash_rust::xxh3::Xxh3Default;
 
-use crate::capture::CaptureFacts;
+use crate::capture::{CaptureFacts, read_header_facts};
 use crate::claim::{StemState, claim_free_stem, retry_while_name_is_taken, stem_key};
 use crate::copy::{CopyContext, CopyMeasures, DestinationName, PendingShot, destination_name};
-use crate::destination::{Content, PartFiles, WritePhases, inspect_file_name};
+use crate::destination::{
+    Content, PartFiles, WritePhases, inspect_file_name, inspect_related_files,
+};
 use crate::ledger::WrittenFile;
 use crate::presence::{BACKUP, DESTINATION};
 use crate::{Card, IngestError};
@@ -25,6 +27,9 @@ pub(crate) type Chunks = Receiver<Chunk>;
 pub(crate) struct StreamedCopy {
     pub(crate) folder: PathBuf,
     pub(crate) stem: String,
+    pub(crate) claim_key: String,
+    pub(crate) facts: CaptureFacts,
+    pub(crate) read: Duration,
     // Whether what stands under the name may hold someone's edits of an earlier ingest.
     pub(crate) keeps_existing_sidecar: bool,
     pub(crate) measures: CopyMeasures,
@@ -36,7 +41,8 @@ pub(crate) fn copy_streamed_file(
     pending: &PendingShot,
     chunks: Chunks,
 ) -> Result<StreamedCopy, IngestError> {
-    let name = destination_name(context, card, pending, &CaptureFacts::default());
+    let facts = read_header_facts(pending.shot.primary.kind, &pending.shot.primary.path);
+    let name = destination_name(context, card, pending, &facts);
     let roots = roots_to_write(context, pending);
     let final_file_name = format!("{}.{}", name.wanted_stem, pending.shot.primary.extension());
     let mut parts = PartFiles::create(&roots, &name.folder, &final_file_name)?;
@@ -63,6 +69,9 @@ pub(crate) fn copy_streamed_file(
     Ok(StreamedCopy {
         folder: name.folder,
         stem: published.stem,
+        claim_key: published.claim_key,
+        facts,
+        read: streamed.read,
         keeps_existing_sidecar: published.keeps_existing_sidecar,
         measures,
     })
@@ -70,6 +79,7 @@ pub(crate) fn copy_streamed_file(
 
 struct PublishedFile {
     stem: String,
+    claim_key: String,
     keeps_existing_sidecar: bool,
     phases: WritePhases,
 }
@@ -138,16 +148,26 @@ fn publish_under_a_free_name(
 ) -> Result<PublishedFile, IngestError> {
     let roots = roots_to_write(context, pending);
     let extension = pending.shot.primary.extension();
+    // A photo holds its stem for every file of its name, a video only its own file name.
+    let is_photo = pending.shot.is_photo();
     let key_for = |stem: &str| {
-        let file_name = format!("{stem}.{extension}");
+        let claimed_name = match is_photo {
+            true => stem.to_owned(),
+            false => format!("{stem}.{extension}"),
+        };
         stem_key(
             &context.settings.roots[DESTINATION],
             &name.folder,
-            &file_name,
+            &claimed_name,
         )
     };
     let claim = claim_free_stem(context, &pending.keys, &name.wanted_stem, key_for, |stem| {
-        let state = inspect_file_name(&roots, &name.folder, stem, &extension, content)?;
+        let mut state = inspect_file_name(&roots, &name.folder, stem, &extension, content)?;
+        let is_own_place = pending.check.recorded_stem == Some(key_for(stem));
+        if is_photo && !is_own_place && state == StemState::Vacant {
+            let own_sidecar = pending.shot.own_sidecar_extension();
+            state = inspect_related_files(&roots, &name.folder, stem, own_sidecar.as_deref())?;
+        }
         Ok((state, state == StemState::HoldsSameContent))
     })?;
     let published = parts
@@ -173,6 +193,7 @@ fn publish_under_a_free_name(
     published.map(|phases| PublishedFile {
         keeps_existing_sidecar: is_own_place || claim.prepared,
         stem: claim.stem,
+        claim_key: claim.key,
         phases,
     })
 }

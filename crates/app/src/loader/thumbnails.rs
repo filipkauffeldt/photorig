@@ -15,6 +15,7 @@ use crate::display_color::DisplayColors;
 use crate::error::{AppError, describe};
 use crate::facts::read_movie_info;
 use crate::library::Item;
+use crate::picture_file;
 
 pub(crate) const BASE_THUMBNAIL_EDGE: u32 = 320;
 const THUMBNAIL_EDGES: [u32; 3] = [BASE_THUMBNAIL_EDGE, 640, 1280];
@@ -35,9 +36,18 @@ struct Job {
     edge: u32,
 }
 
+#[derive(Clone, Copy)]
+enum Lane {
+    Ordinary,
+    LargePictures,
+}
+
 #[derive(Default)]
 struct Pending {
     jobs: HashMap<usize, Job>,
+    large_jobs: HashMap<usize, Job>,
+    // The large picture being decoded, and whether it has been scrolled away from since.
+    large_running: Option<(usize, bool)>,
     ranks: HashMap<usize, usize>,
     running: usize,
     closed: bool,
@@ -47,6 +57,7 @@ struct Pending {
 pub(super) struct Queue {
     pending: Mutex<Pending>,
     ready: Condvar,
+    large_ready: Condvar,
 }
 
 impl Queue {
@@ -55,28 +66,56 @@ impl Queue {
         self.ready.notify_one();
     }
 
-    fn take_most_urgent(&self) -> Option<Job> {
+    fn take_most_urgent(&self, lane: Lane) -> Option<Job> {
         let mut pending = lock(&self.pending);
         loop {
             if pending.closed {
                 return None;
             }
-            let most_urgent = pending
-                .jobs
+            let Pending {
+                jobs,
+                large_jobs,
+                ranks,
+                ..
+            } = &mut *pending;
+            let (jobs, ready) = match lane {
+                Lane::Ordinary => (jobs, &self.ready),
+                Lane::LargePictures => (large_jobs, &self.large_ready),
+            };
+            let most_urgent = jobs
                 .keys()
                 .copied()
-                .min_by_key(|index| pending.ranks.get(index).copied().unwrap_or(usize::MAX));
+                .min_by_key(|index| ranks.get(index).copied().unwrap_or(usize::MAX));
             if let Some(index) = most_urgent
-                && let Some(job) = pending.jobs.remove(&index)
+                && let Some(job) = jobs.remove(&index)
             {
                 pending.running += 1;
+                if let Lane::LargePictures = lane {
+                    pending.large_running = Some((index, false));
+                }
                 return Some(job);
             }
-            pending = self
-                .ready
+            pending = ready
                 .wait(pending)
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
         }
+    }
+
+    fn hand_over_to_the_large_lane(&self, job: Job) {
+        let index = job.asked.index;
+        let mut pending = lock(&self.pending);
+        let has_a_newer_request =
+            pending.jobs.contains_key(&index) || pending.large_jobs.contains_key(&index);
+        if !has_a_newer_request {
+            pending.large_jobs.insert(index, job);
+        }
+        drop(pending);
+        self.large_ready.notify_one();
+    }
+
+    fn still_wants_the_large_one(&self) -> bool {
+        let pending = lock(&self.pending);
+        !pending.closed && !matches!(pending.large_running, Some((_, true)))
     }
 
     fn finish_one(&self) {
@@ -90,32 +129,64 @@ impl Queue {
             .enumerate()
             .map(|(rank, &index)| (index, rank))
             .collect();
-        let Pending { jobs, ranks, .. } = &mut *pending;
+        let Pending {
+            jobs,
+            large_jobs,
+            large_running,
+            ranks,
+            ..
+        } = &mut *pending;
         jobs.retain(|index, _| ranks.contains_key(index));
+        large_jobs.retain(|index, _| ranks.contains_key(index));
+        if let Some((index, scrolled_away)) = large_running {
+            *scrolled_away |= !ranks.contains_key(index);
+        }
     }
 
     pub(super) fn outstanding(&self) -> usize {
         let pending = lock(&self.pending);
-        pending.jobs.len() + pending.running
+        pending.jobs.len() + pending.large_jobs.len() + pending.running
     }
 
     pub(super) fn close(&self) {
         lock(&self.pending).closed = true;
         self.ready.notify_all();
+        self.large_ready.notify_all();
     }
 }
 
 pub(super) fn work(shared: &Shared) {
-    while let Some(job) = shared.thumbnails.take_most_urgent() {
-        if contain_a_panic(|| decode_into(shared, &job)).is_err() {
-            shared.failed.fetch_add(1, Ordering::Relaxed);
-            shared.show_as_unreadable(job.asked);
-        }
+    while let Some(job) = shared.thumbnails.take_most_urgent(Lane::Ordinary) {
+        let asked = job.asked;
+        containing_a_panic(shared, asked, || {
+            let item = shared.item(asked.index);
+            match item.is_some_and(|item| picture_file::is_large_picture(&item.path())) {
+                true => shared.thumbnails.hand_over_to_the_large_lane(job),
+                false => decode_into(shared, &job, &|| true),
+            }
+        });
         shared.thumbnails.finish_one();
     }
 }
 
-fn decode_into(shared: &Shared, job: &Job) {
+pub(super) fn work_on_large_pictures(shared: &Shared) {
+    while let Some(job) = shared.thumbnails.take_most_urgent(Lane::LargePictures) {
+        containing_a_panic(shared, job.asked, || {
+            let is_wanted = || shared.thumbnails.still_wants_the_large_one();
+            decode_into(shared, &job, &is_wanted);
+        });
+        shared.thumbnails.finish_one();
+    }
+}
+
+fn containing_a_panic(shared: &Shared, asked: Asked, decode: impl FnOnce()) {
+    if contain_a_panic(decode).is_err() {
+        shared.failed.fetch_add(1, Ordering::Relaxed);
+        shared.show_as_unreadable(asked);
+    }
+}
+
+fn decode_into(shared: &Shared, job: &Job, is_wanted: &dyn Fn() -> bool) {
     let index = job.asked.index;
     let Some(item) = shared.item(index) else {
         return;
@@ -131,7 +202,7 @@ fn decode_into(shared: &Shared, job: &Job) {
         .and_then(|preview| decode_ingest_preview(&preview, job.edge));
     let decoded = match from_ingest {
         Some(image) => Ok((image, DisplayColors::of(&item))),
-        None => read_thumbnail_following_a_rename(shared, index, &item, job.edge),
+        None => read_thumbnail_following_a_rename(shared, index, &item, job.edge, is_wanted),
     };
     match decoded {
         Ok((image, colors)) => {
@@ -147,13 +218,19 @@ fn decode_into(shared: &Shared, job: &Job) {
             }
             shared.show_as_readable(job.asked);
         }
-        Err(error) if error.is_hevc_picture() => shared.mark_hevc_picture(job.asked),
-        Err(error) => {
-            shared.failed.fetch_add(1, Ordering::Relaxed);
-            eprintln!("thumbnail {}: {}", item.name(), describe(&error));
-            shared.show_as_unreadable(job.asked);
-        }
+        // Given up on half way, which says nothing about the file.
+        Err(_) if !is_wanted() => {}
+        Err(error) => match error.cannot_show() {
+            Some(why) => shared.mark_as_not_shown(job.asked, why),
+            None => report_an_unreadable_thumbnail(shared, job.asked, &item, &error),
+        },
     }
+}
+
+fn report_an_unreadable_thumbnail(shared: &Shared, asked: Asked, item: &Item, error: &AppError) {
+    shared.failed.fetch_add(1, Ordering::Relaxed);
+    eprintln!("thumbnail {}: {}", item.name(), describe(error));
+    shared.show_as_unreadable(asked);
 }
 
 fn read_thumbnail_following_a_rename(
@@ -161,10 +238,11 @@ fn read_thumbnail_following_a_rename(
     index: usize,
     item: &Item,
     edge: u32,
+    is_wanted: &dyn Fn() -> bool,
 ) -> Result<(RgbaImage, DisplayColors), AppError> {
-    item.thumbnail_with_colors(edge)
+    item.thumbnail_with_colors(edge, is_wanted)
         .or_else(|failure| match shared.item(index) {
-            Some(renamed) if renamed != *item => renamed.thumbnail_with_colors(edge),
+            Some(renamed) if renamed != *item => renamed.thumbnail_with_colors(edge, is_wanted),
             _ => Err(failure),
         })
 }
@@ -274,7 +352,7 @@ impl ThumbnailCache {
             edge,
         };
         if loader.decode_inline {
-            decode_into(&loader.shared, &job);
+            decode_into(&loader.shared, &job, &|| true);
         } else {
             loader.shared.thumbnails.push(index, job);
         }
@@ -293,7 +371,12 @@ mod tests {
     use crate::display_color::tests::{adobe_rgb_photo_in, assert_shows_adobe_rgb_in_srgb};
     use crate::facts::tests::jpeg_taken_with;
     use crate::loader::LoaderEvent;
+    use crate::loader::MOST_THUMBNAIL_WORKERS;
+    use crate::loader::forgettings::Forgettings;
     use crate::loader::tests::{synthetic_items, wait_until};
+    use crate::picture_file::tests::{
+        PSD_CMYK, PSD_RGB, hold_the_large_picture_turn, psd_without_pixels,
+    };
 
     #[test]
     fn workers_fill_a_requested_thumbnail() {
@@ -481,5 +564,81 @@ mod tests {
 
         wait_until("the thumbnail", || loader.thumbnails_outstanding() == 0);
         assert!(!loader.is_unreadable(0));
+    }
+
+    #[test]
+    fn large_pictures_waiting_their_turn_hold_back_no_other_thumbnail_and_are_dropped_when_left() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut items: Vec<Item> = (0..MOST_THUMBNAIL_WORKERS + 1)
+            .map(|number| {
+                let path = folder.path().join(format!("large{number}.psd"));
+                std::fs::write(&path, psd_without_pixels(5000, 5000, PSD_RGB)).unwrap();
+                Item::File {
+                    path,
+                    companion: None,
+                    voice_memo: None,
+                }
+            })
+            .collect();
+        let large = items.len();
+        items.extend(portrait_photos_in(folder.path(), 1).iter().cloned());
+        let loader = Loader::new(items.into(), false);
+        let cache = ThumbnailCache::default();
+        let turn = hold_the_large_picture_turn();
+        for index in 0..large {
+            cache.any_texture(index, &loader);
+        }
+
+        let jpeg = cache.any_texture(large, &loader);
+        wait_until("the JPEG's thumbnail", || jpeg.size() != (0, 0));
+        cache.retain_only(&[large], &loader);
+        drop(turn);
+
+        wait_until("the large pictures to be dropped", || {
+            loader.thumbnails_outstanding() == 0
+        });
+        assert!((0..large).all(|index| !loader.is_unreadable(index)));
+    }
+
+    #[test]
+    fn a_large_picture_forgotten_while_it_was_decoded_says_nothing_about_its_replacement() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("print.psd");
+        std::fs::write(&path, psd_without_pixels(5000, 5000, PSD_CMYK)).unwrap();
+        let photo = Item::File {
+            path,
+            companion: None,
+            voice_memo: None,
+        };
+        let loader = Loader::new(vec![photo].into(), false);
+        let turn = hold_the_large_picture_turn();
+        ThumbnailCache::default().any_texture(0, &loader);
+        wait_until("the large picture's thread to take it", || {
+            lock(&loader.shared.thumbnails.pending)
+                .large_running
+                .is_some()
+        });
+
+        loader.forget(0);
+        drop(turn);
+
+        wait_until("the thumbnail", || loader.thumbnails_outstanding() == 0);
+        assert!(!loader.is_unreadable(0));
+        assert_eq!(loader.cannot_show(0), None);
+    }
+
+    #[test]
+    fn a_late_hand_over_to_the_large_lane_leaves_a_newer_request_in_place() {
+        let queue = Queue::default();
+        let job = |edge| Job {
+            asked: Forgettings::default().asked_now(0),
+            texture: Pixels::new(),
+            edge,
+        };
+        queue.push(0, job(640));
+
+        queue.hand_over_to_the_large_lane(job(320));
+
+        assert!(lock(&queue.pending).large_jobs.is_empty());
     }
 }

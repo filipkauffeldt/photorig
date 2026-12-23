@@ -21,6 +21,8 @@ use crate::listing::{FileKind, Shot, SourceFile};
 use crate::naming::{Layout, NameCodes, NameValues, NamedFile};
 use crate::presence::{BACKUP, DESTINATION, FileWork, ShotCheck};
 use crate::read_back::Verification;
+use crate::source::read_whole_file;
+use crate::stream::StreamedCopy;
 use crate::{Card, FileForMetadata, IngestError, MetadataOutput, MetadataWriter};
 
 pub(crate) struct CopySettings {
@@ -181,6 +183,51 @@ pub(crate) fn copy_shot(
     })
 }
 
+// The picture itself is in place already. Its memo, its sidecar and its metadata follow it.
+pub(crate) fn copy_files_beside_a_streamed_picture(
+    context: &CopyContext,
+    card: &Card,
+    pending: &PendingShot,
+    picture: StreamedCopy,
+) -> Result<CopiedShot, IngestError> {
+    let bytes_per_file = read_all_but_the_picture(pending)?;
+    let mut shot = read_shot_facts(context, card, pending, &bytes_per_file);
+    shot.facts = picture.facts;
+    let mut prepared = prepare_outputs(&shot, &picture.folder, &picture.stem)?;
+    let the_picture = 0;
+    (prepared.outputs)
+        .retain(|planned| planned.goes_with != the_picture || planned.output.is_generated);
+    prepared.record.file_size = pending.shot.primary.size;
+    if picture.keeps_existing_sidecar {
+        keep_existing_generated_sidecars(&mut prepared.outputs);
+    }
+    let claim = Claim {
+        stem: picture.stem,
+        key: picture.claim_key,
+        prepared,
+    };
+    let written = write_claimed_name(&shot, &picture.folder, claim, picture.read)?;
+    let mut measures = picture.measures;
+    measures.timing.metadata = written.measures.timing.metadata;
+    Ok(CopiedShot {
+        record: written.record,
+        skipped_metadata: written.skipped_metadata,
+        preview_jpeg: None,
+        measures,
+    })
+}
+
+// An empty entry stands for the picture, which is never in memory as a whole.
+fn read_all_but_the_picture(pending: &PendingShot) -> Result<Vec<Vec<u8>>, IngestError> {
+    let attached = pending.shot.files().skip(1).map(|file| {
+        read_whole_file(file).map_err(|source| IngestError::ReadSource {
+            path: file.path.clone(),
+            source,
+        })
+    });
+    std::iter::once(Ok(Vec::new())).chain(attached).collect()
+}
+
 struct ShotInMemory<'a> {
     context: &'a CopyContext,
     card: &'a Card,
@@ -239,7 +286,14 @@ fn claim_name_for_shot<'a>(
             let claim_key = stem_key(&roots[DESTINATION], &name.folder, stem);
             let is_own_place = shot.pending.check.recorded_stem == Some(claim_key);
             let targets = targets_of(shot, &prepared.outputs);
-            let state = inspect_stem(&targets, &name.folder, stem, is_own_place)?;
+            let own_sidecar = shot.pending.shot.own_sidecar_extension();
+            let state = inspect_stem(
+                &targets,
+                &name.folder,
+                stem,
+                is_own_place,
+                own_sidecar.as_deref(),
+            )?;
             if is_own_place || state == StemState::HoldsSameContent {
                 keep_existing_generated_sidecars(&mut prepared.outputs);
             }
@@ -361,7 +415,11 @@ fn prepare_outputs<'a>(
         });
     }
     record.file_size = outputs[0].output.bytes.len() as u64;
-    outputs.extend(sidecar_to_write(card_sidecar, written_sidecar));
+    let mut sidecar = sidecar_to_write(card_sidecar, written_sidecar);
+    if let Some(planned) = &mut sidecar {
+        planned.output.extension = (shot.pending.shot).sidecar_extension(&planned.output.extension);
+    }
+    outputs.extend(sidecar);
     Ok(PreparedOutputs {
         record,
         outputs,

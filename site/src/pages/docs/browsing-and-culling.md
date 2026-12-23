@@ -28,9 +28,11 @@ While the switcher is open, press <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</
 | Single | <kbd data-windows="E" data-mac="E">E</kbd> or <kbd data-windows="Enter" data-mac="↵">Enter</kbd> | Full-stage preview with a filmstrip below. Scroll the mouse wheel or use mouse Back and Forward buttons to move between photos. |
 | Compare | <kbd data-windows="V" data-mac="V">V</kbd> | Shows up to four selected photos side by side, or the current photo paired with its neighbor when only one is selected. Zoom and pan stay synchronized across panes. |
 
-The footer counts files in the open folders that PhotoRig does not show (such as HEIC or PSD files), naming their types on hover, and an empty grid repeats the count and file types below "No images".
+The footer counts files in the open folders that PhotoRig does not show (such as GIF or AVIF files), naming their types on hover, and an empty grid repeats the count and file types below "No images".
 
 Videos are listed with the photos and can be rated, captioned, renamed, copied and uploaded like them. PhotoRig does not play them: each shows a tile with its type and, where the file states it, its length.
+
+TIFF, PNG and Photoshop files (`.tif`, `.tiff`, `.png`, `.psd`, `.psb`) are listed as photos of their own, also beside a raw or JPEG of the same name. A Photoshop file is shown by the merged picture saved in it with **Maximize Compatibility** on. A file PhotoRig can't open, such as a CMYK one, shows a tile, and Single and Compare say why. Ratings, labels and captions are saved in a sidecar: metadata inside these files is neither read nor written.
 
 HEIF files (`.hif`, `.heif`, `.heic`) are listed too. Their pictures are HEVC, which PhotoRig does not decode: the grid and filmstrip show the small preview the camera stored, where it stored one, and Single and Compare show a tile. A Canon raw shot in HDR PQ holds its previews as HEVC as well, so it stands as a tile in every view. A HEIF beside a raw of the same name belongs to that raw, as a paired JPEG does; with both there, the JPEG is the raw's companion and the HEIF is listed on its own.
 

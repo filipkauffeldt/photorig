@@ -9,12 +9,14 @@ use moxcms::{
     ColorProfile, DataColorSpace, Layout, ParsingOptions, RenderingIntent, ToneReprCurve,
     Transform8BitExecutor, TransformOptions, WHITE_POINT_D50, Xyzd,
 };
+use photorig_core::is_picture_path;
 use photorig_meta::{JpegSegments, adobe_rgb_1998_compatible_profile, read_jpeg_segments};
 use photorig_preview::{CameraColorSpace, Preview, PreviewFormat, RawInfo, RgbaImage};
 use rune::Pixels;
 
 use crate::facts::is_jpeg;
 use crate::library::Item;
+use crate::picture_file;
 
 const SRGB_COLORANT_TOLERANCE: f64 = 0.003;
 const SRGB_CURVE_TOLERANCE: f32 = 0.003;
@@ -45,13 +47,17 @@ pub(crate) struct DisplayColors {
 
 impl DisplayColors {
     pub(crate) fn of(item: &Item) -> Self {
-        let to_srgb = match item {
-            Item::File { path, .. } => {
-                profile_of_file(path).and_then(|profile| transform_for_display(&profile))
-            }
+        let profile = match item {
+            Item::File { path, .. } => profile_of_file(path),
             Item::Synthetic(_) => None,
         };
-        Self { to_srgb }
+        Self::of_profile(profile.as_deref())
+    }
+
+    pub(crate) fn of_profile(profile: Option<&[u8]>) -> Self {
+        Self {
+            to_srgb: profile.and_then(transform_for_display),
+        }
     }
 
     pub(crate) fn of_jpeg_header(
@@ -60,9 +66,7 @@ impl DisplayColors {
     ) -> Self {
         let embedded_profile = header.icc_profile();
         let profile = source_profile(embedded_profile.as_deref(), camera_color_space);
-        Self {
-            to_srgb: profile.and_then(|profile| transform_for_display(&profile)),
-        }
+        Self::of_profile(profile.as_deref())
     }
 
     pub(crate) fn changes_pixels(&self) -> bool {
@@ -105,9 +109,10 @@ fn transform_for_display(profile: &[u8]) -> Option<Arc<Transform8BitExecutor>> {
 }
 
 fn profile_of_file(path: &Path) -> Option<Vec<u8>> {
-    match is_jpeg(path) {
-        true => profile_of_jpeg(path),
-        false => profile_of_raw(path),
+    match (is_jpeg(path), is_picture_path(path)) {
+        (true, _) => profile_of_jpeg(path),
+        (_, true) => picture_file::header_of(path).ok()?.icc_profile,
+        (false, false) => profile_of_raw(path),
     }
 }
 
@@ -173,6 +178,10 @@ fn fingerprint_of(profile: &[u8]) -> u128 {
     })
 }
 
+pub(crate) fn icc_profile_is_grey(profile: &[u8]) -> bool {
+    parsed_profile(profile).is_some_and(|profile| profile.color_space == DataColorSpace::Gray)
+}
+
 pub(crate) fn icc_profile_is_srgb(profile: &[u8]) -> bool {
     parsed_profile(profile).is_some_and(|profile| is_srgb(&profile))
 }
@@ -233,9 +242,11 @@ fn follows_curve_of(found: Option<&ToneReprCurve>, expected: Option<&ToneReprCur
 
 fn build_transform_to_srgb(profile: &[u8]) -> SharedTransform {
     let source = parsed_profile(profile).ok_or(UnusableProfile::Damaged)?;
-    if source.color_space != DataColorSpace::Rgb {
-        return Err(UnusableProfile::NotRgb);
-    }
+    let source = match source.color_space {
+        DataColorSpace::Rgb => source,
+        DataColorSpace::Gray => rgb_with_the_grey_curve(source).ok_or(UnusableProfile::NotRgb)?,
+        _ => return Err(UnusableProfile::NotRgb),
+    };
     if is_srgb(&source) {
         return Ok(None);
     }
@@ -252,6 +263,18 @@ fn build_transform_to_srgb(profile: &[u8]) -> SharedTransform {
         )
         .map(Some)
         .map_err(|_| UnusableProfile::Unsupported)
+}
+
+// Grey pixels hold equal red, green and blue. With sRGB's primaries and the grey curve in each
+// channel they come out as that grey.
+fn rgb_with_the_grey_curve(grey: ColorProfile) -> Option<ColorProfile> {
+    let curve = grey.gray_trc?;
+    let mut rgb = ColorProfile::new_srgb();
+    rgb.red_trc = Some(curve.clone());
+    rgb.green_trc = Some(curve.clone());
+    rgb.blue_trc = Some(curve);
+    rgb.cicp = None;
+    Some(rgb)
 }
 
 fn convert_in_place(transform: &Arc<Transform8BitExecutor>, rgba: &mut [u8]) {
@@ -273,6 +296,7 @@ pub(crate) mod tests {
     };
 
     use super::*;
+    use crate::picture_file::tests::png_of;
 
     pub(crate) const STORED: [u8; 3] = [128, 64, 64];
     pub(crate) const ADOBE_RGB_STORED_SHOWN_IN_SRGB: [u8; 3] = [146, 62, 62];
@@ -583,5 +607,29 @@ pub(crate) mod tests {
             })
             .changes_pixels()
         );
+    }
+
+    #[test]
+    fn shows_a_pictures_rgb_or_grey_profile_in_srgb() {
+        let folder = tempfile::tempdir().unwrap();
+        let [red, green, blue] = STORED;
+        for (name, pixel, profile, expected) in [
+            (
+                "adobe.png",
+                &[red, green, blue][..],
+                Some(adobe_rgb_1998_compatible_profile().to_vec()),
+                ADOBE_RGB_STORED_SHOWN_IN_SRGB,
+            ),
+            ("grey.png", &[32], Some(grey_gamma_2_2_profile()), [26; 3]),
+            ("untagged.png", &[32], None, [32; 3]),
+        ] {
+            let photo = photo_at(folder.path(), name, &png_of((8, 8), pixel, profile, None));
+
+            assert_close_to(&shown(&photo), expected);
+        }
+    }
+
+    pub(crate) fn grey_gamma_2_2_profile() -> Vec<u8> {
+        ColorProfile::new_gray_with_gamma(2.2).encode().unwrap()
     }
 }

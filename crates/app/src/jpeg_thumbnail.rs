@@ -192,7 +192,9 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let photo = photo_with_preview(folder.path(), &grey_primary_turned_right(), PREVIEW_SIZE);
 
-        let (thumbnail, _) = photo.thumbnail_with_colors(PREVIEW_EDGE - 4).unwrap();
+        let (thumbnail, _) = photo
+            .thumbnail_with_colors(PREVIEW_EDGE - 4, &|| true)
+            .unwrap();
 
         let [red, _, blue] = first_pixel(&thumbnail);
         assert!(red < 60 && blue > 150, "not the blue preview");
@@ -203,7 +205,9 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let photo = photo_with_preview(folder.path(), &grey_primary_turned_right(), PREVIEW_SIZE);
 
-        let (thumbnail, _) = photo.thumbnail_with_colors(PREVIEW_EDGE - 4).unwrap();
+        let (thumbnail, _) = photo
+            .thumbnail_with_colors(PREVIEW_EDGE - 4, &|| true)
+            .unwrap();
 
         assert_eq!((thumbnail.width, thumbnail.height), (13, 20));
     }
@@ -213,7 +217,9 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let photo = photo_with_preview(folder.path(), &grey_primary_turned_right(), PREVIEW_SIZE);
 
-        let (thumbnail, _) = photo.thumbnail_with_colors(PREVIEW_EDGE + 8).unwrap();
+        let (thumbnail, _) = photo
+            .thumbnail_with_colors(PREVIEW_EDGE + 8, &|| true)
+            .unwrap();
 
         let [red, _, blue] = first_pixel(&thumbnail);
         assert!(
@@ -240,7 +246,7 @@ mod tests {
         let adobe_rgb = std::fs::read(adobe_rgb_photo_in(folder.path()).path()).unwrap();
         let photo = photo_with_preview(folder.path(), &adobe_rgb, ADOBE_PREVIEW_SIZE);
 
-        let (_, colors) = photo.thumbnail_with_colors(28).unwrap();
+        let (_, colors) = photo.thumbnail_with_colors(28, &|| true).unwrap();
 
         assert!(colors.changes_pixels());
     }

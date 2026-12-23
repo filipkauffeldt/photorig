@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use photorig_core::Orientation;
+use photorig_core::{Orientation, is_picture_path};
 use photorig_meta::{Crop, PhotoMetadata};
 use photorig_preview::{RawFile, RgbaImage, decode_jpeg, encode_jpeg, orient, resize_to_fit};
 
@@ -9,12 +9,13 @@ use super::error::SendError;
 use super::metadata::embed_in_upright_jpeg;
 use super::options::LOWEST_JPEG_QUALITY;
 use super::source_facts::{
-    SourceFacts, convert_to_srgb, facts_in_jpeg, facts_of_raw, is_jpeg_preview,
-    largest_embedded_preview,
+    SourceFacts, convert_to_srgb, facts_in_jpeg, facts_of_raw, has_grey_profile, is_jpeg_preview,
+    largest_embedded_preview, read_source_facts,
 };
 use super::watermark::{Watermark, apply_watermark};
 use crate::crop_geometry::crop_rectangle_in_picture;
 use crate::facts::is_jpeg;
+use crate::picture_file;
 
 const SHRINK_NUMERATOR: u32 = 9;
 const SHRINK_DENOMINATOR: u32 = 10;
@@ -47,10 +48,17 @@ pub(crate) fn render_jpeg(
 }
 
 fn decode_stored_pixels(source: &Path) -> Result<(RgbaImage, SourceFacts), SendError> {
-    match is_jpeg(source) {
-        true => decode_jpeg_file(source),
-        false => decode_largest_embedded_jpeg(source),
+    match (is_jpeg(source), is_picture_path(source)) {
+        (true, _) => decode_jpeg_file(source),
+        (_, true) => decode_picture_file(source),
+        (false, false) => decode_largest_embedded_jpeg(source),
     }
+}
+
+fn decode_picture_file(source: &Path) -> Result<(RgbaImage, SourceFacts), SendError> {
+    let picture = picture_file::decode_while_wanted(source, None, &|| true)
+        .map_err(|failure| SendError::undecodable(source, failure))?;
+    Ok((picture.pixels, read_source_facts(source)?))
 }
 
 fn decode_jpeg_file(source: &Path) -> Result<(RgbaImage, SourceFacts), SendError> {
@@ -109,7 +117,7 @@ fn convert_to_srgb_if_asked(
     spec: &RenderSpec,
     source: &Path,
 ) -> Result<(RgbaImage, SourceFacts), SendError> {
-    if !spec.convert_to_srgb {
+    if !spec.convert_to_srgb && !has_grey_profile(&source_facts) {
         return Ok((image, source_facts));
     }
     let converted_facts = convert_to_srgb(source, source_facts, &mut image.pixels)?;
@@ -215,14 +223,18 @@ fn encode_with_metadata(
 
 #[cfg(test)]
 mod tests {
-    use photorig_meta::{ExifColorSpace, srgb_compatible_profile};
+    use photorig_meta::{
+        ExifColorSpace, adobe_rgb_1998_compatible_profile, srgb_compatible_profile,
+    };
 
     use super::*;
     use crate::display_color::UnusableProfile;
+    use crate::display_color::tests::grey_gamma_2_2_profile;
     use crate::display_color::tests::{
         ADOBE_RGB_STORED_SHOWN_IN_SRGB, STORED, assert_color_at, assert_says_srgb, solid_jpeg,
         with_app_segment,
     };
+    use crate::picture_file::tests::png_of;
     use crate::send::source_facts::UnknownColors;
 
     fn noisy_picture(width: u32, height: u32) -> RgbaImage {
@@ -666,5 +678,34 @@ mod tests {
                 "{failure}, expected {expected}"
             );
         }
+    }
+
+    #[test]
+    fn a_pictures_profile_reaches_the_jpeg_only_while_it_describes_its_pixels() {
+        let folder = tempfile::tempdir().unwrap();
+        let grey = folder.path().join("grey.png");
+        let profile = Some(grey_gamma_2_2_profile());
+        std::fs::write(&grey, png_of((16, 16), &[32], profile, None)).unwrap();
+        let adobe = folder.path().join("adobe.png");
+        let adobe_profile = adobe_rgb_1998_compatible_profile();
+        let profile = Some(adobe_profile.to_vec());
+        std::fs::write(&adobe, png_of((16, 16), &STORED, profile, None)).unwrap();
+        let converting = RenderSpec {
+            convert_to_srgb: true,
+            ..spec()
+        };
+
+        let grey_sent = rendered(&grey, &spec());
+        assert_color_at(&grey_sent, 0, 0, [26; 3]);
+        assert_says_srgb(&grey_sent);
+
+        let adobe_sent = rendered(&adobe, &spec());
+        assert_color_at(&adobe_sent, 0, 0, STORED);
+        let header = photorig_meta::read_jpeg_segments(&adobe_sent[..]).unwrap();
+        assert_eq!(header.icc_profile(), Some(adobe_profile));
+
+        let adobe_converted = rendered(&adobe, &converting);
+        assert_color_at(&adobe_converted, 0, 0, ADOBE_RGB_STORED_SHOWN_IN_SRGB);
+        assert_says_srgb(&adobe_converted);
     }
 }

@@ -7,7 +7,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
-use photorig_core::{ImageRecord, MetadataFields, Orientation, is_video_path};
+use photorig_core::{ImageRecord, MetadataFields, Orientation, is_picture_path, is_video_path};
 use photorig_meta::{
     CodeReplacementSet, Crop, PhotoMetadata, expand_hot_codes_then_variables, read_photo_metadata,
 };
@@ -20,10 +20,11 @@ use crate::durable_copy;
 use crate::facts::is_jpeg;
 use crate::library;
 use crate::metadata::{SaveCheck, expansion_context};
+use crate::picture_file;
 use crate::send::{
     PlannedFile, PreparedFile, SendOptions, SendRequest, convert_to_srgb, copy_folder_for,
-    discard_prepared_file, embed_in_upright_jpeg, name_with_extension, plan_files, prepare_file,
-    read_source_facts, save_copy,
+    discard_prepared_file, embed_in_upright_jpeg, has_grey_profile, name_with_extension,
+    plan_files, prepare_file, read_source_facts, save_copy,
 };
 use crate::state::BatchJobHandle;
 use crate::upload::connection_test::TestOutcome;
@@ -613,7 +614,7 @@ fn resized_jpeg_with_metadata(entry: &ExportEntry, long_edge: u32) -> Result<Vec
     let metadata = metadata_of(source)?;
     let mut pixels = upright_pixels(source, entry.orientation, long_edge)?;
     let mut source_facts = read_source_facts(source).map_err(|failure| failure.to_string())?;
-    if entry.convert_to_srgb {
+    if entry.convert_to_srgb || has_grey_profile(&source_facts) {
         source_facts = convert_to_srgb(source, source_facts, &mut pixels.pixels)
             .map_err(|failure| failure.to_string())?;
     }
@@ -642,6 +643,11 @@ fn stored_pixels(source: &Path, long_edge: u32) -> Result<RgbaImage, String> {
         let bytes =
             std::fs::read(source).map_err(|failure| read_failure(source, failure.to_string()))?;
         return decode_jpeg(&bytes, Some(long_edge))
+            .map_err(|failure| read_failure(source, failure.to_string()));
+    }
+    if is_picture_path(source) {
+        return picture_file::decode_while_wanted(source, Some(long_edge), &|| true)
+            .map(|picture| picture.pixels)
             .map_err(|failure| read_failure(source, failure.to_string()));
     }
     let mut file =
@@ -718,6 +724,8 @@ pub(crate) fn save_copy_in_background(copy: PendingCopy, sink: NoticeSink) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::display_color::tests::{assert_color_at, assert_says_srgb, grey_gamma_2_2_profile};
+    use crate::picture_file::tests::png_of;
 
     fn export_everything(request: &ExportRequest) -> usize {
         let outcome =
@@ -1471,5 +1479,31 @@ mod tests {
             let entry = entry_renamed(&source, expanding_to_no_name);
             assert_eq!(exported_name(&entry).unwrap(), "a.jpg");
         }
+    }
+
+    #[test]
+    fn exporting_a_grey_png_resized_gives_an_srgb_jpeg_of_that_size() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = folder.path().join("a.png");
+        let profile = Some(grey_gamma_2_2_profile());
+        std::fs::write(&source, png_of((48, 32), &[32], profile, None)).unwrap();
+        let out = folder.path().join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        let entry = ExportEntry {
+            resize: Some(24),
+            ..copy_entry(&source)
+        };
+
+        export_entry(&entry, &out).unwrap();
+
+        let exported = std::fs::read(out.join("a.jpg")).unwrap();
+        assert_eq!(decoded_size(&exported), (24, 16));
+        assert_color_at(&exported, 0, 0, [26; 3]);
+        assert_says_srgb(&exported);
+    }
+
+    fn decoded_size(jpeg: &[u8]) -> (u32, u32) {
+        let image = decode_jpeg(jpeg, None).unwrap();
+        (image.width, image.height)
     }
 }

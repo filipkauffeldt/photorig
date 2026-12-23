@@ -4,6 +4,7 @@ use rune::{El, Icon, col, icon, text};
 
 use super::marks::cover;
 use super::picture::{fitted_size, shown_aspect};
+use crate::error::CannotShow;
 use crate::state::PictureSources;
 use crate::theme::{colors, size, space, type_};
 
@@ -32,22 +33,24 @@ enum Tile {
     Video,
     Heif,
     HevcRaw,
+    CannotShow(String),
     Unreadable,
 }
 
 fn tile_of(pictures: PictureSources, index: usize) -> Tile {
-    match () {
-        () if pictures.photos.is_video(index) => Tile::Video,
-        () if is_damaged(pictures, index) => Tile::Unreadable,
-        () if pictures.photos.is_heif(index) => Tile::Heif,
-        () if pictures.loader.is_hevc_picture(index) => Tile::HevcRaw,
-        () => Tile::Unreadable,
+    if pictures.photos.is_video(index) {
+        return Tile::Video;
     }
-}
-
-// An HEVC picture cannot be read either, and is not damaged for that.
-fn is_damaged(pictures: PictureSources, index: usize) -> bool {
-    pictures.loader.is_unreadable(index) && !pictures.loader.is_hevc_picture(index)
+    // A picture that cannot be shown cannot be read either, and is not damaged for that.
+    let why = pictures.loader.cannot_show(index);
+    let is_damaged = why.is_none() && pictures.loader.is_unreadable(index);
+    match why {
+        _ if is_damaged => Tile::Unreadable,
+        _ if pictures.photos.is_heif(index) => Tile::Heif,
+        Some(CannotShow::HevcPicture) => Tile::HevcRaw,
+        Some(CannotShow::Picture(reason)) => Tile::CannotShow(reason),
+        None => Tile::Unreadable,
+    }
 }
 
 pub(super) fn spoken_state(pictures: PictureSources, index: usize) -> &'static str {
@@ -55,6 +58,7 @@ pub(super) fn spoken_state(pictures: PictureSources, index: usize) -> &'static s
         Tile::Video => "video",
         Tile::Heif => "HEIF",
         Tile::HevcRaw => HDR_PQ_LABEL,
+        Tile::CannotShow(_) => "can't be shown",
         Tile::Unreadable => UNREADABLE_LABEL,
     }
 }
@@ -74,6 +78,7 @@ pub(super) fn placeholder(
             file_type_of(pictures, index).into_iter().collect(),
         ),
         Tile::HevcRaw => (&PICTURE, hdr_pq_labels(pictures, index)),
+        Tile::CannotShow(reason) => (&PICTURE, reason_labels(pictures, index, &reason)),
         Tile::Unreadable => (&UNREADABLE, vec![UNREADABLE_LABEL.to_owned()]),
     };
     let label = labels.into_iter().find(|label| fits(label, width, height));
@@ -117,6 +122,13 @@ fn hdr_pq_labels(pictures: PictureSources, index: usize) -> Vec<String> {
         .into_iter()
         .chain([HDR_PQ_LABEL.to_owned()])
         .collect()
+}
+
+fn reason_labels(pictures: PictureSources, index: usize, reason: &str) -> Vec<String> {
+    let Some(file_type) = file_type_of(pictures, index) else {
+        return vec![reason.to_owned()];
+    };
+    vec![format!("{file_type} · {reason}"), file_type]
 }
 
 fn file_type_of(pictures: PictureSources, index: usize) -> Option<String> {
