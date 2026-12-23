@@ -85,16 +85,17 @@ fn save_what_arrives(
     report: &Post<SaveError>,
 ) {
     let mut unsaved = Unsaved::default();
-    for work in received {
-        match work {
-            Work::Save(change) => {
-                unsaved.add(change);
-                unsaved.save_until_the_database_fails(&mut save, report);
+    while let Ok(first) = received.recv() {
+        let mut waiting = Vec::new();
+        for work in std::iter::once(first).chain(received.try_iter()) {
+            match work {
+                Work::Save(change) => unsaved.add(change),
+                Work::RetryThenAnswer(answer) => waiting.push(answer),
             }
-            Work::RetryThenAnswer(answer) => {
-                unsaved.save_until_the_database_fails(&mut save, report);
-                answer.send(()).ok();
-            }
+        }
+        unsaved.save_until_the_database_fails(&mut save, report);
+        for answer in waiting {
+            answer.send(()).ok();
         }
     }
 }
@@ -147,6 +148,8 @@ impl Unsaved {
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     use photorig_state::StateError;
 
@@ -180,18 +183,46 @@ mod tests {
     }
 
     #[test]
+    fn values_that_change_during_a_save_are_saved_once_with_the_newest() {
+        let (started, busy) = mpsc::channel();
+        let (release, released) = mpsc::channel::<()>();
+        let (saved, saves) = mpsc::channel();
+        let writer = StateWriter::start_saving_with(move |change| {
+            started.send(()).unwrap();
+            released.recv().ok();
+            saved.send(format!("{change:?}")).unwrap();
+            Ok(())
+        })
+        .unwrap();
+        writer.save(Change::LastDestination("first".into()));
+        busy.recv().unwrap();
+
+        for name in ["second", "third", "newest"] {
+            writer.save(Change::LastDestination(name.into()));
+        }
+        drop(release);
+        writer.wait_until_written();
+
+        let saves: Vec<String> = saves.try_iter().collect();
+        assert_eq!(saves.len(), 2);
+        assert!(saves[1].contains("newest"), "{saves:?}");
+    }
+
+    #[test]
     fn a_failing_save_is_reported_once_until_a_save_succeeds() {
-        let mut outcomes = [false, false, true, false].into_iter();
-        let writer = StateWriter::start_saving_with(move |_| match outcomes.next() {
-            Some(true) => Ok(()),
-            _ => Err(database_failure()),
+        let database_works = Arc::new(AtomicBool::new(false));
+        let works = database_works.clone();
+        let writer = StateWriter::start_saving_with(move |_| match works.load(Ordering::Relaxed) {
+            true => Ok(()),
+            false => Err(database_failure()),
         })
         .unwrap();
 
-        for _ in 0..4 {
+        for works in [false, false, true, false] {
+            database_works.store(works, Ordering::Relaxed);
             writer.save(Change::LastDestination("agency".into()));
+            writer.wait_until_written();
         }
-        writer.wait_until_written();
 
         assert_eq!(writer.take_failures().len(), 2);
     }
@@ -214,6 +245,7 @@ mod tests {
         };
 
         writer.save(Change::FolderViews(vec![view_of("/first")]));
+        writer.wait_until_written();
         writer.save(Change::FolderViews(vec![view_of("/second")]));
         writer.wait_until_written();
 
