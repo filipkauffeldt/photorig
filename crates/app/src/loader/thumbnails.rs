@@ -36,6 +36,7 @@ struct Job {
     asked: Asked,
     texture: Pixels,
     edge: u32,
+    retains_before: u64,
 }
 
 #[derive(Clone, Copy)]
@@ -51,6 +52,7 @@ struct Pending {
     // The large picture being decoded, and whether it has been scrolled away from since.
     large_running: Option<(usize, bool)>,
     ranks: HashMap<usize, usize>,
+    retains: u64,
     running: usize,
     closed: bool,
 }
@@ -63,8 +65,11 @@ pub(super) struct Queue {
 }
 
 impl Queue {
-    fn push(&self, index: usize, job: Job) {
-        lock(&self.pending).jobs.insert(index, job);
+    fn push(&self, index: usize, mut job: Job) {
+        let mut pending = lock(&self.pending);
+        job.retains_before = pending.retains;
+        pending.jobs.insert(index, job);
+        drop(pending);
         self.ready.notify_one();
     }
 
@@ -108,7 +113,10 @@ impl Queue {
         let mut pending = lock(&self.pending);
         let has_a_newer_request =
             pending.jobs.contains_key(&index) || pending.large_jobs.contains_key(&index);
-        if !has_a_newer_request {
+        // A worker had it in hand, so a retain since it was asked for could not remove it.
+        let was_dropped =
+            pending.retains > job.retains_before && !pending.ranks.contains_key(&index);
+        if !has_a_newer_request && !was_dropped {
             pending.large_jobs.insert(index, job);
         }
         drop(pending);
@@ -126,6 +134,7 @@ impl Queue {
 
     fn keep_only(&self, most_urgent_first: &[usize]) {
         let mut pending = lock(&self.pending);
+        pending.retains += 1;
         pending.ranks = most_urgent_first
             .iter()
             .enumerate()
@@ -392,6 +401,7 @@ impl ThumbnailCache {
             asked: loader.shared.forgettings.asked_now(index),
             texture: texture.clone(),
             edge,
+            retains_before: 0,
         };
         if loader.decode_inline {
             decode_into(&loader.shared, &job, &|| true);
@@ -675,10 +685,29 @@ mod tests {
             asked: Forgettings::default().asked_now(0),
             texture: Pixels::new(),
             edge,
+            retains_before: 0,
         };
         queue.push(0, job(640));
 
         queue.hand_over_to_the_large_lane(job(320));
+
+        assert!(lock(&queue.pending).large_jobs.is_empty());
+    }
+
+    #[test]
+    fn a_large_job_dropped_while_a_worker_read_its_header_is_not_handed_over() {
+        let queue = Queue::default();
+        let job = Job {
+            asked: Forgettings::default().asked_now(0),
+            texture: Pixels::new(),
+            edge: BASE_THUMBNAIL_EDGE,
+            retains_before: 0,
+        };
+        queue.push(0, job);
+        let in_hand = queue.take_most_urgent(Lane::Ordinary).unwrap();
+        queue.keep_only(&[1]);
+
+        queue.hand_over_to_the_large_lane(in_hand);
 
         assert!(lock(&queue.pending).large_jobs.is_empty());
     }
