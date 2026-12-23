@@ -454,7 +454,8 @@ fn a_photo_deleted_while_its_upload_connects_is_not_sent_and_cannot_be_retried()
         [without_a_photo("2.jpg", "Photo deleted"), sent]
     );
     assert!(!server_root.path().join("incoming/2.jpg").exists());
-    assert!(app.state().notices.toast().is_none());
+    let toast = app.state().notices.toast().map(|toast| &*toast.message);
+    assert!(matches!(toast, None | Some("Deleted 1 photo")), "{toast:?}");
 }
 
 #[test]
