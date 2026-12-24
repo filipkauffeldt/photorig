@@ -11,7 +11,7 @@ use rune::Pixels;
 use super::forgettings::Asked;
 use super::previews::IngestPreview;
 use super::{Loader, LoaderEvent, Shared, VideoFacts, lock};
-use crate::clip_picture::decode_picture_of_movie;
+use crate::clip_picture::{decode_picture_of_movie, picture_file_of, upright_size_of_picture_file};
 use crate::contained_panic::contain_a_panic;
 use crate::display_color::DisplayColors;
 use crate::error::{AppError, describe};
@@ -289,12 +289,15 @@ fn show_picture_of_movie(
     video: &Path,
     movie: &MovieInfo,
 ) -> Option<(u32, u32)> {
-    let largest = movie.pictures.last()?;
+    let picture_size = match movie.pictures.last() {
+        Some(largest) => movie.upright_size(largest),
+        None => upright_size_of_picture_file(&picture_file_of(video)?)?,
+    };
     let started = Instant::now();
     match decode_picture_of_movie(video, movie, job.edge) {
         Ok((image, colors)) => {
             show_thumbnail(shared, &job.texture, image, &colors, started);
-            Some(movie.upright_size(largest))
+            Some(picture_size)
         }
         Err(error) => {
             eprintln!("thumbnail: {}", describe(&error));

@@ -8,6 +8,7 @@ use chrono::NaiveDateTime;
 use rune::Pixels;
 
 use super::thumbnails::BASE_THUMBNAIL_EDGE;
+use crate::clip_picture::picture_file_of;
 use crate::contained_panic::contain_a_panic;
 use crate::error::{AppError, describe};
 use crate::facts::{read_capture_facts, read_movie_info};
@@ -294,6 +295,7 @@ fn first_photos_in_sort_order(
 fn has_a_picture_for_a_tile(photo: &Item) -> bool {
     !photo.is_video()
         || read_movie_info(&photo.path()).is_some_and(|movie| !movie.pictures.is_empty())
+        || picture_file_of(&photo.path()).is_some()
 }
 
 fn capture_time_of(path: &Path, known_capture_times: &KnownCaptureTimes) -> Option<NaiveDateTime> {

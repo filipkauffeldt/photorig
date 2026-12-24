@@ -1,11 +1,14 @@
-use std::fs::File;
-use std::path::Path;
+use std::fs::{self, File};
+use std::path::{Path, PathBuf};
 
-use photorig_preview::{Error, MovieInfo, Preview, RgbaImage};
+use photorig_core::LARGEST_CLIP_PICTURE;
+use photorig_meta::read_jpeg_segments;
+use photorig_preview::{Error, MovieInfo, Preview, RawInfo, RgbaImage, jpeg_frame_size};
 
 use crate::display_color::DisplayColors;
 use crate::error::AppError;
 use crate::facts::read_movie_info;
+use crate::jpeg_thumbnail::decode_jpeg_thumbnail;
 use crate::library::preview_error;
 
 pub(crate) fn decode_clip_picture(
@@ -21,12 +24,40 @@ pub(crate) fn decode_picture_of_movie(
     movie: &MovieInfo,
     long_edge: u32,
 ) -> Result<(RgbaImage, DisplayColors), AppError> {
+    if movie.pictures.is_empty()
+        && let Some(picture) = picture_file_of(video)
+    {
+        // Turned by its own Exif block alone: whether a camera stores it upright is not known.
+        return decode_jpeg_thumbnail(&picture, long_edge);
+    }
     let failure = |source| preview_error(video, source);
     let bytes = read_stored_picture(video, movie.picture_for(long_edge)).map_err(failure)?;
     let image = movie
         .upright_picture(&bytes, Some(long_edge))
         .map_err(failure)?;
     Ok((image, DisplayColors::of_jpeg(&bytes)))
+}
+
+// The JPEG a camera or ingest keeps in a file of its own, for a clip that stores none.
+pub(crate) fn picture_file_of(video: &Path) -> Option<PathBuf> {
+    photorig_core::clip_picture(video).filter(|picture| {
+        fs::metadata(picture).is_ok_and(|found| (1..=LARGEST_CLIP_PICTURE).contains(&found.len()))
+    })
+}
+
+pub(crate) fn upright_size_of_picture_file(picture: &Path) -> Option<(u32, u32)> {
+    let bytes = fs::read(picture).ok()?;
+    let (width, height) = jpeg_frame_size(&bytes)?;
+    let turned = read_jpeg_segments(bytes.as_slice())
+        .ok()?
+        .exif_tiff()
+        .and_then(|tiff| RawInfo::from_bytes(tiff).ok())
+        .is_some_and(|exif| exif.orientation.swaps_dimensions());
+    Some(if turned {
+        (height, width)
+    } else {
+        (width, height)
+    })
 }
 
 pub(crate) fn read_stored_picture(

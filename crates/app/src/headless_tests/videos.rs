@@ -3,6 +3,7 @@ use rune::{Key, Tx};
 
 use super::*;
 use crate::clip_picture::tests::{grey_jpeg, movie_with_picture};
+use crate::facts::tests::jpeg_taken_with;
 
 const SECONDS: u32 = 75;
 
@@ -287,5 +288,37 @@ fn a_resized_export_says_its_videos_are_copied_unchanged() {
             .notices
             .toast()
             .is_some_and(|toast| toast.message == "Exported 2 files")
+    });
+}
+
+#[test]
+fn a_clip_without_a_stored_picture_shows_the_thm_beside_it_turned_by_its_own_exif() {
+    const TURNED_A_QUARTER: u16 = 6;
+    let folder = folder_with_a_photo_and_a_clip_holding(&grey_jpeg(640, 360));
+    let upright = jpeg_taken_with("", "2026:12:01 10:00:00", TURNED_A_QUARTER);
+    // An MXF clip is no ISO movie, so nothing of the clip itself can be read.
+    std::fs::write(folder.path().join("bare.MXF"), b"not a movie").unwrap();
+    std::fs::write(folder.path().join("bare.THM"), &upright).unwrap();
+    std::fs::write(folder.path().join("clip.THM"), &upright).unwrap();
+    let mut app = open_listed_folder(&folder, 3);
+    let (bare, embedded) = (index_of(&app, "bare.MXF"), index_of(&app, "clip.MOV"));
+    app.wait_until("the pictures of the videos", |state| {
+        state.loader.video_picture_size(bare).is_some()
+            && state.loader.video_picture_size(embedded).is_some()
+    });
+    app.settle();
+
+    assert_eq!(app.state().loader.video_picture_size(bare), Some((32, 48)));
+    assert_eq!(
+        app.state().loader.video_picture_size(embedded),
+        Some((640, 360))
+    );
+    assert!(app.shows(&format!("video{bare}")));
+
+    app.click(&format!("c{bare}"));
+    app.type_text("e");
+    app.wait_until("the large picture", |state| {
+        (state.loupe.images.get(&bare))
+            .is_some_and(|image| image.textures.screen.size() == (32, 48))
     });
 }

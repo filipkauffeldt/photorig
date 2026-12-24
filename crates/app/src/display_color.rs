@@ -14,7 +14,7 @@ use photorig_meta::{JpegSegments, adobe_rgb_1998_compatible_profile, read_jpeg_s
 use photorig_preview::{CameraColorSpace, Preview, PreviewFormat, RawInfo, RgbaImage};
 use rune::Pixels;
 
-use crate::clip_picture::read_stored_picture;
+use crate::clip_picture::{picture_file_of, read_stored_picture};
 use crate::facts::{is_jpeg, read_movie_info};
 use crate::library::Item;
 use crate::picture_file;
@@ -126,6 +126,9 @@ fn profile_of_file(path: &Path) -> Option<Vec<u8>> {
 
 fn profile_of_clip(path: &Path) -> Option<Vec<u8>> {
     let movie = read_movie_info(path)?;
+    if movie.pictures.is_empty() {
+        return profile_of_jpeg(&picture_file_of(path)?);
+    }
     let largest_picture = read_stored_picture(path, movie.pictures.last()).ok()?;
     profile_in_jpeg(largest_picture.as_slice())
 }
