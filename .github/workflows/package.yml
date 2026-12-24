@@ -51,11 +51,29 @@ jobs:
     timeout-minutes: 5
     outputs:
       version: ${{ steps.version.outputs.version }}
+      build: ${{ steps.version.outputs.build }}
+      commit: ${{ steps.version.outputs.commit }}
+      time: ${{ steps.version.outputs.time }}
     steps:
       # The g keeps the last part from being all digits, which semver only allows without a
       # leading zero. Actions has no function to cut the sha, so the shell does it.
+      # build and commit are what PhotoRig Dev is told it is: main, or the pull request and its
+      # head, not the merge commit the run checks out. A run by hand is neither, so what it
+      # builds does not update itself.
       - id: version
-        run: echo "version=0.0.0-dev.g${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+        env:
+          EVENT: ${{ github.event_name }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_COMMIT: ${{ github.event.pull_request.head.sha }}
+        run: |
+          {
+            echo "version=0.0.0-dev.g${GITHUB_SHA::7}"
+            echo "time=$(date +%s)"
+            case "$EVENT" in
+              pull_request) printf 'build=pr-%s\ncommit=%s\n' "$NUMBER" "$HEAD_COMMIT" ;;
+              push) printf 'build=main\ncommit=%s\n' "$GITHUB_SHA" ;;
+            esac
+          } >> "$GITHUB_OUTPUT"
 
   build:
     name: Build
@@ -63,6 +81,39 @@ jobs:
     uses: ./.github/workflows/build-packages.yml
     with:
       version: ${{ needs.version.outputs.version }}
+      build-source: ${{ needs.version.outputs.build }}
+      build-commit: ${{ needs.version.outputs.commit }}
+      build-time: ${{ needs.version.outputs.time }}
+
+  # The Dev builds workflow lists an installer only if the program in it says it is the build the
+  # list names, read without running it. This shows that it can be read from every installer.
+  identity:
+    name: Identity in the installers
+    needs: [version, build]
+    if: needs.version.outputs.build != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install the tools that unpack installers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends p7zip-full rpm2cpio cpio squashfs-tools
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: dev-builds
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: photorig-dev-updating-*
+          path: ${{ runner.temp }}/installers
+      - name: Read the identity out of each installer
+        env:
+          BUILD: ${{ needs.version.outputs.build }}
+          COMMIT: ${{ needs.version.outputs.commit }}
+        run: |
+          test "$(find "$RUNNER_TEMP/installers" -type f | wc -l)" = 5
+          cargo run --release --locked -p photorig-dev-publish -- \
+            verify "$RUNNER_TEMP/installers" "$BUILD" "$COMMIT"
 
   update-test:
     name: Update test

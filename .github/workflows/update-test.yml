@@ -5,6 +5,10 @@ name: Update test
 # throwaway key made in the job, and serves them as a local feed. The older app then runs its
 # update self-test (PHOTORIG_UPDATE_SELF_TEST): check, download, verify, install and start the new
 # version, which reports back that it runs. Nothing here touches the release key or the real feed.
+#
+# When the change touches the updater, each job does the same for PhotoRig Dev: two builds of main,
+# a list of the newer one signed with the throwaway key, a download changed after listing that must
+# be refused, and the switch.
 on:
   workflow_call:
   workflow_dispatch:
@@ -20,8 +24,32 @@ env:
   NEWER: 0.0.2
 
 jobs:
+  changes:
+    name: Does this change the updater?
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      updater: ${{ steps.changes.outputs.updater }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      # A pull request's run checks out its merge commit, whose first parent is the base.
+      - id: changes
+        env:
+          EVENT: ${{ github.event_name }}
+          UPDATER: >-
+            ^(crates/(update|dev-publish)/|crates/app/(Cargo\.toml|build\.rs|src/(main|build_info|update_source|dev_builds|state/updates)\.rs)|packaging/|\.github/workflows/(update-test|package|build-packages|dev-builds)\.yml)
+        run: |
+          if [ "$EVENT" = workflow_dispatch ] || git diff --name-only HEAD^1 HEAD | grep -qE "$UPDATER"; then
+            echo updater=true
+          else
+            echo updater=false
+          fi >> "$GITHUB_OUTPUT"
+
   macos:
     name: macOS (app in place, dmg fallback)
+    needs: changes
     runs-on: macos-15
     timeout-minutes: 90
     steps:
@@ -40,6 +68,8 @@ jobs:
         run: packaging/update-test/enable-test-feed.sh
       - name: Build the newer version
         run: packaging/update-test/build-packages.sh macos "$NEWER" "$RUNNER_TEMP/feed"
+      - name: The release carries neither PhotoRig Dev's key nor its address
+        run: packaging/update-test/check-dev-feed.sh target/release/photorig absent
       - name: Sign the newer version and write its feed
         run: packaging/update-test/sign-feed.sh "$RUNNER_TEMP/feed" "$NEWER" "$RUNNER_TEMP/update-test.key"
       - name: Build the older version
@@ -48,9 +78,22 @@ jobs:
         run: |
           packaging/update-test/test-macos.sh "$RUNNER_TEMP/feed" \
             "$RUNNER_TEMP/older/photorig-$OLDER-mac-arm64.dmg" "$OLDER" "$NEWER" "$RUNNER_TEMP/update-test.key.pub"
+      - name: Build two Dev builds and a signed list
+        if: needs.changes.outputs.updater == 'true'
+        run: packaging/update-test/build-dev-feed.sh macos "$RUNNER_TEMP/dev" "$RUNNER_TEMP/update-test.key"
+      - name: PhotoRig Dev carries its key and address
+        if: needs.changes.outputs.updater == 'true'
+        run: packaging/update-test/check-dev-feed.sh target/release/photorig-dev present
+      - name: Switch the installed Dev build
+        if: needs.changes.outputs.updater == 'true'
+        run: |
+          packaging/update-test/test-dev.sh macos "$RUNNER_TEMP/dev/feed/files" \
+            "$RUNNER_TEMP"/dev/older/*-mac-arm64.dmg \
+            "$(printf 'b%.0s' $(seq 40))" "$(printf 'a%.0s' $(seq 40))" "$RUNNER_TEMP/update-test.key.pub"
 
   windows:
     name: Windows (installer)
+    needs: changes
     runs-on: windows-latest
     timeout-minutes: 90
     defaults:
@@ -71,6 +114,8 @@ jobs:
         run: packaging/update-test/enable-test-feed.sh
       - name: Build the newer version
         run: packaging/update-test/build-packages.sh windows "$NEWER" "$RUNNER_TEMP/feed"
+      - name: The release carries neither PhotoRig Dev's key nor its address
+        run: packaging/update-test/check-dev-feed.sh target/release/photorig.exe absent
       - name: Sign the newer version and write its feed
         run: packaging/update-test/sign-feed.sh "$RUNNER_TEMP/feed" "$NEWER" "$RUNNER_TEMP/update-test.key"
       - name: Build the older version
@@ -79,9 +124,22 @@ jobs:
         run: |
           packaging/update-test/test-windows.sh "$RUNNER_TEMP/feed" \
             "$RUNNER_TEMP/older/photorig-$OLDER-win-x64.exe" "$OLDER" "$NEWER" "$RUNNER_TEMP/update-test.key.pub"
+      - name: Build two Dev builds and a signed list
+        if: needs.changes.outputs.updater == 'true'
+        run: packaging/update-test/build-dev-feed.sh windows "$RUNNER_TEMP/dev" "$RUNNER_TEMP/update-test.key"
+      - name: PhotoRig Dev carries its key and address
+        if: needs.changes.outputs.updater == 'true'
+        run: packaging/update-test/check-dev-feed.sh target/release/photorig-dev.exe present
+      - name: Switch the installed Dev build
+        if: needs.changes.outputs.updater == 'true'
+        run: |
+          packaging/update-test/test-dev.sh windows "$RUNNER_TEMP/dev/feed/files" \
+            "$RUNNER_TEMP"/dev/older/*-win-x64.exe \
+            "$(printf 'b%.0s' $(seq 40))" "$(printf 'a%.0s' $(seq 40))" "$RUNNER_TEMP/update-test.key.pub"
 
   linux:
     name: Linux (AppImage, rpm on Fedora)
+    needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -104,6 +162,8 @@ jobs:
         run: packaging/update-test/enable-test-feed.sh
       - name: Build the newer version
         run: packaging/update-test/build-packages.sh linux "$NEWER" "$RUNNER_TEMP/feed"
+      - name: The release carries neither PhotoRig Dev's key nor its address
+        run: packaging/update-test/check-dev-feed.sh target/release/photorig absent
       - name: Sign the newer version and write its feed
         run: packaging/update-test/sign-feed.sh "$RUNNER_TEMP/feed" "$NEWER" "$RUNNER_TEMP/update-test.key"
       - name: Build the older version
@@ -119,3 +179,23 @@ jobs:
         run: |
           packaging/update-test/test-rpm.sh "$RUNNER_TEMP/feed" \
             "$RUNNER_TEMP/older/photorig-$OLDER-linux-x86_64.rpm" "$OLDER" "$NEWER" "$RUNNER_TEMP/update-test.key.pub"
+      - name: Build two Dev builds and a signed list
+        if: needs.changes.outputs.updater == 'true'
+        run: packaging/update-test/build-dev-feed.sh linux "$RUNNER_TEMP/dev" "$RUNNER_TEMP/update-test.key"
+      - name: PhotoRig Dev carries its key and address
+        if: needs.changes.outputs.updater == 'true'
+        run: packaging/update-test/check-dev-feed.sh target/release/photorig-dev present
+      - name: Switch the AppImage Dev build
+        if: needs.changes.outputs.updater == 'true'
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: 1
+        run: |
+          packaging/update-test/test-dev.sh appimage "$RUNNER_TEMP/dev/feed/files" \
+            "$RUNNER_TEMP"/dev/older/*-linux-x86_64.AppImage \
+            "$(printf 'b%.0s' $(seq 40))" "$(printf 'a%.0s' $(seq 40))" "$RUNNER_TEMP/update-test.key.pub"
+      - name: Switch the rpm Dev build
+        if: needs.changes.outputs.updater == 'true'
+        run: |
+          packaging/update-test/test-dev.sh rpm "$RUNNER_TEMP/dev/feed/files" \
+            "$RUNNER_TEMP"/dev/older/*-linux-x86_64.rpm \
+            "$(printf 'b%.0s' $(seq 40))" "$(printf 'a%.0s' $(seq 40))" "$RUNNER_TEMP/update-test.key.pub"

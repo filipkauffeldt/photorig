@@ -115,6 +115,8 @@ pub struct OpenedStateDatabase {
     pub database: StateDatabase,
     pub damaged_one_kept_as: Option<PathBuf>,
     pub newer_one_kept_as: Option<PathBuf>,
+    /// How many upload destinations of the newer one are in this database.
+    pub destinations_carried_over: usize,
 }
 
 /// Beside the ingest ledger, in the data folder: it is not something to sync between machines.
@@ -136,20 +138,28 @@ pub fn open_or_start_over(path: &Path) -> Result<OpenedStateDatabase, StateError
         database,
         damaged_one_kept_as,
         newer_one_kept_as: None,
+        destinations_carried_over: 0,
     })
 }
 
-/// As `open_or_start_over`, but one from a newer PhotoRig is kept under another name as well. For
-/// data that another branch of the app may have written and nobody needs to keep.
+/// As `open_or_start_over`, but one from a newer PhotoRig is kept under another name as well, and
+/// its upload destinations are carried over where they can be read. For data that another branch
+/// of the app may have written.
 pub fn open_or_start_over_even_if_newer(path: &Path) -> Result<OpenedStateDatabase, StateError> {
-    let newer_one_kept_as = match is_from_a_newer_version(path) {
-        true => Some(keep_under_another_name(path)?),
-        false => None,
-    };
-    Ok(OpenedStateDatabase {
-        newer_one_kept_as,
-        ..open_or_start_over(path)?
-    })
+    if !is_from_a_newer_version(path) {
+        return open_or_start_over(path);
+    }
+    let destinations = open_without_changing(path)
+        .and_then(|database| database.destinations().ok())
+        .unwrap_or_default();
+    let kept = keep_under_another_name(path)?;
+    let mut opened = open_or_start_over(path)?;
+    let count = destinations.len();
+    if opened.database.save_without_auto_send(destinations).is_ok() {
+        opened.destinations_carried_over = count;
+    }
+    opened.newer_one_kept_as = Some(kept);
+    Ok(opened)
 }
 
 /// The destinations another build saved, read without changing its database. None of them when the
@@ -299,8 +309,12 @@ mod tests {
 
     fn database_with_a_destination(path: &Path) {
         let mut database = open_or_start_over(path).unwrap().database;
+        let sending = DestinationPreset {
+            auto_send_tagged: true,
+            ..destination("agency")
+        };
         database
-            .write(|writing| writing.save_destination(&destination("agency"), None))
+            .write(|writing| writing.save_destination(&sending, None))
             .map_err(|failure: StateError| failure)
             .unwrap();
     }
@@ -336,7 +350,10 @@ mod tests {
 
         let opened = open_or_start_over_even_if_newer(&path).unwrap();
 
-        assert!(opened.database.destinations().unwrap().is_empty());
+        assert_eq!(opened.destinations_carried_over, 1);
+        let carried = opened.database.destinations().unwrap();
+        assert_eq!(carried[0].preset.name, "agency");
+        assert!(!carried[0].preset.auto_send_tagged);
         let kept = opened.newer_one_kept_as.expect("the newer one is kept");
         assert_eq!(std::fs::read(kept).unwrap(), as_written);
     }

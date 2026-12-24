@@ -79,7 +79,7 @@ There are three apps. They install and run side by side, and each has its own se
 | App | What it is | Icon | Data folder |
 | --- | --- | --- | --- |
 | PhotoRig | the releases | white | `photorig` |
-| PhotoRig Dev | the installers a pull request builds | blue | `photorig-dev` |
+| PhotoRig Dev | builds of main and of pull requests | blue | `photorig-dev` |
 | PhotoRig Local | anything you build yourself | orange | `photorig-local/<branch>` |
 
 Data folders are in `%APPDATA%` on Windows, `~/Library/Application Support` on macOS, and `~/.config` and `~/.local/share` on Linux.
@@ -103,16 +103,20 @@ A branch or pull request is built in a folder of its own beside the clone, `<clo
 
 The first time a branch runs, it takes PhotoRig Dev's settings, keyboard shortcuts, templates and upload destinations, with auto-send off. Passwords are not copied.
 
-### Download PhotoRig Dev for a pull request
+### PhotoRig Dev
 
-On the pull request, open **Checks**, then **Package**, and pick an installer under **Artifacts**. Or with the GitHub CLI:
+Install it once from the [PhotoRig Dev](https://github.com/filipkauffeldt/photorig/releases/tag/dev-builds) pre-release, which holds a build of main and one of each open pull request from this repository. In **Settings**, **About**, pick a build and press **Switch**. It offers newer builds of the one you run, and main once your pull request is merged or closed. It is refreshed every 12 hours.
+
+For a pull request that is not listed yet, open its **Checks**, then **Package**, and pick an installer under **Artifacts**. Or with the GitHub CLI:
 
 ```sh
 gh run list --workflow package.yml --branch <branch>
-gh run download <run id> --name photorig-dev-windows-x64-installer
+gh run download <run id> --name photorig-dev-updating-windows-x64-installer
 ```
 
-PhotoRig Dev does not update itself. When another branch has left it saved state it cannot read, it keeps that under another name and starts empty.
+A pull request's build is that branch's code, not reviewed, and it runs on your computer.
+
+When another branch has left saved state it cannot read, PhotoRig Dev keeps that under another name and starts over, with the upload destinations carried across and auto-send off.
 
 ## Building from source
 

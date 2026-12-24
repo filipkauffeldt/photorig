@@ -17,6 +17,7 @@ mod crop_tool;
 mod decode;
 mod desktop_entry;
 mod detail_region;
+mod dev_builds;
 mod diagnostics;
 mod dispatch;
 mod display_color;
@@ -91,8 +92,10 @@ use photorig_core::Channel;
 use crate::error::{AppError, describe};
 
 fn main() -> ExitCode {
-    if let Some(self_test) = photorig_update::run_self_test_if_requested(env!("CARGO_PKG_VERSION"))
-    {
+    if let Some(self_test) = photorig_update::run_self_test_if_requested(
+        env!("CARGO_PKG_VERSION"),
+        build_info::dev_identity().as_ref(),
+    ) {
         return exit_code_of_update_self_test(self_test);
     }
     match run() {

@@ -2238,6 +2238,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "photorig-dev-publish"
+version = "0.0.0-dev"
+dependencies = [
+ "photorig-core",
+ "photorig-update",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "photorig-ingest"
 version = "0.0.0-dev"
 dependencies = [
@@ -2340,10 +2353,12 @@ dependencies = [
  "flate2",
  "minisign",
  "minisign-verify",
+ "photorig-core",
  "rustls",
  "semver",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tar",
  "tempfile",
  "thiserror 2.0.21",

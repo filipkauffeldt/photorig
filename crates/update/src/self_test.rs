@@ -4,6 +4,7 @@ use std::sync::mpsc;
 
 use crate::UpdateError;
 use crate::check::{AvailableUpdate, UpdateCheck, check_for_update};
+use crate::dev_list::{DevIdentity, dev_update, fetch_dev_list};
 use crate::download::download_update;
 use crate::feed::{UpdateFeed, test_feeds_allowed, test_updates_from_environment};
 use crate::install::{InstallOutcome, install_with_disk_image_fallback, start_installed_version};
@@ -27,10 +28,23 @@ impl SelfTestReport {
     }
 }
 
-pub fn run_self_test_if_requested(running_version: &str) -> Option<Result<(), UpdateError>> {
+/// A PhotoRig Dev with an identity takes the test list's build of main; any other app takes a
+/// newer version from the test feed.
+pub fn run_self_test_if_requested(
+    running_version: &str,
+    dev_build: Option<&DevIdentity>,
+) -> Option<Result<(), UpdateError>> {
     let report = requested_self_test_report()?;
-    report.write(&format!("started {running_version}"));
-    let result = update_to_the_test_feed(&report, running_version);
+    let result = match dev_build {
+        Some(running) => {
+            report.write(&format!("started {} {}", running.source, running.commit));
+            switch_to_the_listed_main(&report, running)
+        }
+        None => {
+            report.write(&format!("started {running_version}"));
+            update_to_the_test_feed(&report, running_version)
+        }
+    };
     if let Err(error) = &result {
         report.write(&format!("failed: {error}"));
     }
@@ -61,6 +75,25 @@ fn update_to_the_test_feed(
     match check_for_update(&feed, running_version, &install_kind)? {
         UpdateCheck::UpToDate => report.write("up to date"),
         UpdateCheck::Available(update) => install_and_relaunch(report, &feed, &update)?,
+    }
+    Ok(())
+}
+
+fn switch_to_the_listed_main(
+    report: &SelfTestReport,
+    running: &DevIdentity,
+) -> Result<(), UpdateError> {
+    let test_updates = test_updates_from_environment()?.ok_or(UpdateError::MalformedTestUpdates)?;
+    let feed = test_updates.feed()?;
+    let install_kind = install_kind_for_this_computer()?;
+    report.write(&format!("install kind {install_kind:?}"));
+    let list = fetch_dev_list(&feed)?;
+    match list.main.filter(|build| build.commit != running.commit) {
+        None => report.write("up to date"),
+        Some(build) => {
+            let update = dev_update(&feed, &build, &install_kind)?;
+            install_and_relaunch(report, &feed, &update)?;
+        }
     }
     Ok(())
 }

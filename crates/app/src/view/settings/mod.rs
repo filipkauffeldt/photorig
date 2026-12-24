@@ -89,7 +89,7 @@ fn tab_page(state: &State, window: &SettingsWindow, popups: &mut Vec<El>) -> El 
         SettingsTab::Metadata => page.child(metadata::metadata_settings(state, window)),
         SettingsTab::Ingest => page.child(ingest::ingest_settings(state)),
         SettingsTab::Upload => page.child(upload::upload_settings(&state.uploads_ui, window)),
-        SettingsTab::About => page.child(about::about_settings(state, window)),
+        SettingsTab::About => page.child(about::about_settings(state, window, popups)),
     }
 }
 

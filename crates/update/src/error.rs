@@ -46,6 +46,16 @@ pub enum UpdateError {
     DownloadsFolderUnknown,
     #[error("can't open {}", path.display())]
     DiskImageNotOpened { path: PathBuf },
+    #[error("no Dev builds found, try again")]
+    NoDevBuilds,
+    #[error("the list's signature doesn't match")]
+    ListSignatureMismatch,
+    #[error("install PhotoRig Dev again by hand")]
+    UnreadableDevList,
+    #[error("the list is older than this build")]
+    ListOlderThanBuild,
+    #[error("that build is gone, check again")]
+    DevBuildGone,
     #[error("can't start the new version: {0}")]
     RelaunchFailed(std::io::Error),
 }

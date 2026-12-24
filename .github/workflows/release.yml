@@ -81,7 +81,10 @@ jobs:
             files="$files $package.sig"
           done
           files="$files SHA256SUMS SHA256SUMS.minisig latest.json"
+          # Named for GitHub's notes, which would otherwise take the dev-builds pre-release.
+          previous=$(git tag --list 'v[0-9]*' --sort=-v:refname | head -n 1)
           {
+            echo "previous=$previous"
             echo "version=$version"
             echo "tag=$tag"
             echo "packages=$packages"
@@ -98,12 +101,13 @@ jobs:
           TAG: ${{ steps.version.outputs.tag }}
           VERSION: ${{ steps.version.outputs.version }}
           FILES: ${{ steps.version.outputs.files }}
+          PREVIOUS: ${{ steps.version.outputs.previous }}
         run: |
           # The same notes GitHub would put in the draft release. The tag does not have to exist
-          # for this; target_commitish picks the commits and previous_tag_name is worked out from
-          # the repository.
+          # for this; target_commitish picks the commits up to the previous release.
           notes=$(gh api --method POST "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
-            -f tag_name="$TAG" -f target_commitish="$GITHUB_SHA" --jq .body)
+            -f tag_name="$TAG" -f target_commitish="$GITHUB_SHA" \
+            ${PREVIOUS:+-f previous_tag_name="$PREVIOUS"} --jq .body)
           {
             echo "## PhotoRig $VERSION dry run"
             echo
@@ -133,8 +137,10 @@ jobs:
         env:
           TAG: ${{ steps.version.outputs.tag }}
           VERSION: ${{ steps.version.outputs.version }}
+          PREVIOUS: ${{ steps.version.outputs.previous }}
         run: |
           gh release create "$TAG" --draft --verify-tag --generate-notes \
+            ${PREVIOUS:+--notes-start-tag "$PREVIOUS"} \
             --title "PhotoRig $VERSION" --repo "$GITHUB_REPOSITORY"
       # The final cleanup job needs this job's outputs. This step covers a failure in this job
       # itself, and removes only what this run created.

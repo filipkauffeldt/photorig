@@ -10,6 +10,7 @@ fn main() -> std::io::Result<()> {
     println!("cargo::rerun-if-changed=build.rs");
     println!("cargo::rerun-if-changed={}", executable_icon());
     embed_the_git_commit();
+    embed_the_dev_build_identity();
     match std::env::var("CARGO_CFG_TARGET_OS").as_deref() {
         Ok("windows") => embed_windows_resources(),
         _ => Ok(()),
@@ -22,6 +23,33 @@ fn embed_the_git_commit() {
     for watched in files_that_change_with_the_commit() {
         println!("cargo::rerun-if-changed={}", watched.display());
     }
+}
+
+// Only PhotoRig Dev has one. The marker is what the publisher looks for in the built program.
+fn embed_the_dev_build_identity() {
+    let [source, commit, built] = [
+        "PHOTORIG_BUILD",
+        "PHOTORIG_BUILD_COMMIT",
+        "PHOTORIG_BUILD_TIME",
+    ]
+    .map(|variable| {
+        println!("cargo::rerun-if-env-changed={variable}");
+        std::env::var(variable).unwrap_or_default()
+    });
+    let marker = match Channel::CURRENT == Channel::Dev && !source.is_empty() {
+        false => String::new(),
+        true => {
+            let is_a_source = source == "main"
+                || (source.strip_prefix("pr-")).is_some_and(|number| number.parse::<u32>().is_ok());
+            let is_a_commit = commit.len() == 40 && commit.bytes().all(|b| b.is_ascii_hexdigit());
+            assert!(
+                is_a_source && is_a_commit && built.parse::<u64>().is_ok(),
+                "PHOTORIG_BUILD, PHOTORIG_BUILD_COMMIT and PHOTORIG_BUILD_TIME don't name a build"
+            );
+            format!("photorig-build:{source}:{commit}:{built};")
+        }
+    };
+    println!("cargo::rustc-env=PHOTORIG_BUILD_MARKER={marker}");
 }
 
 fn files_that_change_with_the_commit() -> Vec<PathBuf> {

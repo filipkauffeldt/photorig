@@ -3,12 +3,16 @@ use std::iter::once;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
 
+use photorig_core::Channel;
+
 use crate::UpdateError;
 use crate::install::install_failure;
 use crate::self_test::self_test_runs_as_root;
 
 const PKEXEC_DISMISSED: i32 = 126;
 const PKEXEC_NOT_AUTHORISED: i32 = 127;
+// Switching Dev builds can mean installing an older one, which rpm's own tools refuse unasked.
+const MAY_INSTALL_OLDER: bool = matches!(Channel::CURRENT, Channel::Dev);
 const SYSTEM_PROGRAM_FOLDERS: [&str; 4] = ["/usr/bin", "/usr/sbin", "/bin", "/sbin"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -77,16 +81,20 @@ pub(crate) fn find_package_manager(
 }
 
 pub(crate) fn package_manager_arguments(manager: &PackageManager, rpm: &Path) -> Vec<OsString> {
-    let (program, options): (&Path, &[&str]) = match manager {
-        PackageManager::Dnf(program) => (program, &["install", "--assumeyes", "--nogpgcheck"]),
+    let (program, options, older): (&Path, &[&str], Option<&str>) = match manager {
+        PackageManager::Dnf(program) => {
+            (program, &["install", "--assumeyes", "--nogpgcheck"], None)
+        }
         PackageManager::Zypper(program) => (
             program,
             &["--non-interactive", "install", "--allow-unsigned-rpm"],
+            Some("--oldpackage"),
         ),
-        PackageManager::Rpm(program) => (program, &["--upgrade"]),
+        PackageManager::Rpm(program) => (program, &["--upgrade"], Some("--oldpackage")),
     };
     once(program.as_os_str().to_owned())
         .chain(options.iter().map(OsString::from))
+        .chain(older.filter(|_| MAY_INSTALL_OLDER).map(OsString::from))
         .chain(once(rpm.as_os_str().to_owned()))
         .collect()
 }

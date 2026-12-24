@@ -81,7 +81,9 @@ impl StateAtStart {
             ..OldSources::default()
         };
         let damaged = opened.damaged_one_kept_as.as_deref().map(state_was_damaged);
-        let newer = opened.newer_one_kept_as.as_deref().map(state_was_newer);
+        let carried_over = opened.destinations_carried_over;
+        let newer =
+            (opened.newer_one_kept_as.as_deref()).map(|kept| state_was_newer(kept, carried_over));
         let restored = restore(opened.database, &mut old);
         let mut problems: Vec<Problem> = old.problems;
         match restored {
@@ -119,22 +121,27 @@ fn could_not_keep_state(failure: &SaveError, mut problems: Vec<Problem>) -> Rest
     RestoredState::without_saving(StateWriter::that_cannot_save(why), problems)
 }
 
+const NOTHING_RESTORED: &str = "What was saved in it, upload destinations and trusted servers \
+    included, is not restored.";
+const DESTINATIONS_RESTORED: &str = "Its upload destinations are restored, with auto-send off. \
+    What else was saved in it, trusted servers included, is not.";
+
 fn state_was_damaged(kept: &Path) -> Problem {
-    state_was_set_aside("Saved state was damaged", kept)
+    state_was_set_aside("Saved state was damaged", kept, NOTHING_RESTORED)
 }
 
-fn state_was_newer(kept: &Path) -> Problem {
-    state_was_set_aside("Saved state was from a newer PhotoRig", kept)
+fn state_was_newer(kept: &Path, destinations_carried_over: usize) -> Problem {
+    let restored = match destinations_carried_over {
+        0 => NOTHING_RESTORED,
+        _ => DESTINATIONS_RESTORED,
+    };
+    state_was_set_aside("Saved state was from a newer PhotoRig", kept, restored)
 }
 
-fn state_was_set_aside(title: &str, kept: &Path) -> Problem {
+fn state_was_set_aside(title: &str, kept: &Path, restored: &str) -> Problem {
     Problem::new(
         title,
-        format!(
-            "It was kept as {}. What was saved in it, upload destinations and trusted servers \
-             included, is not restored.",
-            display_path(kept)
-        ),
+        format!("It was kept as {}. {restored}", display_path(kept)),
     )
 }
 
