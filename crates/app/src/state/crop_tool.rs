@@ -1,6 +1,7 @@
 use photorig_core::{Action, ImageId};
 use rune::{Tx, Waker};
 
+use super::crop_paste::CropClipboard;
 use super::{AutoAdvance, State};
 use crate::crop_frame::Picture;
 use crate::crop_geometry::sensor_size;
@@ -23,6 +24,7 @@ pub(crate) struct Cropping {
     session: Option<CropSession>,
     reads: Inbox<CropPictureRead>,
     worker: LatestRequestWorker<CropPictureRequest>,
+    pub(crate) clipboard: CropClipboard,
 }
 
 impl Cropping {
@@ -33,6 +35,7 @@ impl Cropping {
             session: None,
             worker: crop_picture_worker(reads.post()),
             reads,
+            clipboard: CropClipboard::default(),
         }
     }
 
@@ -62,6 +65,7 @@ impl Cropping {
     }
 
     pub(super) fn wake_reads_through(&self, waker: Waker) {
+        self.clipboard.wake_reads_through(waker.clone());
         self.reads.wake_through(waker);
     }
 
@@ -119,15 +123,18 @@ impl State {
         true
     }
 
+    pub(super) fn refusal_to_crop(&self, index: usize) -> Option<CropRefusal> {
+        let has_no_picture = self.photos.placeholders().contains(index)
+            || self.picture_sources().has_nothing_to_show_of(index);
+        has_no_picture.then_some(CropRefusal::NoPicture)
+    }
+
     fn start_cropping(&mut self, index: usize) {
         let Some(record) = self.photos.record(index) else {
             return;
         };
-        let has_no_picture = self.photos.placeholders().contains(index)
-            || self.picture_sources().has_nothing_to_show_of(index);
-        if has_no_picture {
-            self.notices
-                .show_message(CropRefusal::NoPicture.to_string());
+        if let Some(refusal) = self.refusal_to_crop(index) {
+            self.notices.show_message(refusal.to_string());
             return;
         }
         let (photo, record) = (record.id, record.clone());

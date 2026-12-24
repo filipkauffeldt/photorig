@@ -136,7 +136,7 @@ impl State {
                 .iter()
                 .any(|&index| !self.photos.records()[index].tagged);
         self.photos.mark(targets, mark);
-        self.save_marks_of(targets, |shown| mark.edit_of(shown));
+        self.save_marks_of(targets, |_, shown| mark.edit_of(shown));
         self.refresh_counts();
         if tags_photos {
             self.auto_send_newly_tagged(targets);

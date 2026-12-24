@@ -91,6 +91,16 @@ impl Photos {
         }
     }
 
+    pub(in crate::state) fn adopt_camera_orientation(
+        &mut self,
+        index: usize,
+        orientation: Orientation,
+    ) {
+        if let Some(record) = self.records.get_mut(index) {
+            record.orientation = orientation;
+        }
+    }
+
     pub(in crate::state) fn adopt_marks_of_open_photos(&mut self, metadata: &EditedPhotos) {
         for record in &mut self.records {
             adopt_marks_held_by(record, metadata);

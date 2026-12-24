@@ -25,6 +25,7 @@ impl State {
     pub(crate) fn cancel_batch_job(&mut self, id: BatchJobId) {
         if self.batch_jobs.cancel(id) {
             self.stop_the_batch_cancelled_while_opening(id);
+            self.stop_the_crop_paste_cancelled(id);
         }
     }
 

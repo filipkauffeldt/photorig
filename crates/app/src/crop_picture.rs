@@ -11,7 +11,7 @@ use crate::latest_request_worker::LatestRequestWorker;
 // Between a camera's own RAW frame, preview and JPEG the shapes differ by under 0.5 %.
 const SAME_SHAPE_WITHIN: f64 = 0.01;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, thiserror::Error)]
 pub(crate) enum CropRefusal {
     #[error("No picture to crop")]
     NoPicture,
@@ -96,7 +96,7 @@ fn jpeg_size(path: &Path) -> Result<(u32, u32), CropRefusal> {
         .ok_or(CropRefusal::NoPicture)
 }
 
-fn have_the_same_shape(one: (u32, u32), other: (u32, u32)) -> bool {
+pub(crate) fn have_the_same_shape(one: (u32, u32), other: (u32, u32)) -> bool {
     let ratio = |(width, height): (u32, u32)| f64::from(width) / f64::from(height);
     (ratio(one) / ratio(other) - 1.0).abs() <= SAME_SHAPE_WITHIN
 }

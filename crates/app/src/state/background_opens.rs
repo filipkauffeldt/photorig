@@ -113,7 +113,8 @@ impl State {
     }
 
     pub(super) fn stop_the_batch_waiting_for_opens_of_the_old_listing(&mut self) {
-        if self.background_opens.batch.is_some() {
+        let stopped_a_crop_paste = self.cropping.clipboard.stop_pasting();
+        if stopped_a_crop_paste || self.background_opens.batch.is_some() {
             self.notices.show_notice(BATCH_STOPPED_NOTICE.into());
         }
         self.background_opens = BackgroundOpens::default();
@@ -148,7 +149,7 @@ impl State {
     }
 
     pub(super) fn refuse_while_a_batch_waits_for_opens(&mut self) -> bool {
-        let refused = self.background_opens.batch.is_some();
+        let refused = self.background_opens.batch.is_some() || self.cropping.clipboard.is_pasting();
         if refused {
             self.notices.show_notice(BATCH_RUNNING_NOTICE.into());
         }

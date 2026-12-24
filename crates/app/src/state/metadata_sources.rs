@@ -6,7 +6,7 @@ use rune::{Tx, Waker};
 
 use super::{BackgroundOpens, State, ViewMode};
 use crate::metadata::{
-    EditedPhotos, MarkEdit, Marks, MemoryStore, SaveFence, ScannedPhoto, TurnedFile,
+    EditedPhotos, MarkEdit, Marks, MemoryStore, SaveFence, ScannedPhoto, StepId, TurnedFile,
 };
 use crate::sample;
 
@@ -98,6 +98,7 @@ impl State {
         let shooting_info_read = self.photos.take_shooting_info_reads();
         let preview_sizes_read = self.read_preview_sizes_for_the_open_dialog();
         let crop_picture_read = self.take_crop_picture_reads();
+        let crop_clipboard_read = self.take_crop_clipboard_reads(transaction);
         let opens = self.metadata.take_background_opens();
         let photos_opened = !opens.opened.is_empty();
         let captions_read = !scanned.read.is_empty() && self.browsing.filter().details.no_caption;
@@ -109,6 +110,7 @@ impl State {
             || shooting_info_read
             || preview_sizes_read
             || crop_picture_read
+            || crop_clipboard_read
             || photos_opened
             || !opens.failures.is_empty();
         for failure in opens.failures {
@@ -281,21 +283,30 @@ impl State {
         self.show_in_inspector_once_opened(photo);
     }
 
-    pub(super) fn save_marks_of(&mut self, indices: &[usize], edit_of: impl Fn(Marks) -> MarkEdit) {
+    pub(super) fn save_marks_of(
+        &mut self,
+        indices: &[usize],
+        edit_of: impl Fn(usize, Marks) -> MarkEdit,
+    ) -> Option<StepId> {
         let marked = indices
             .iter()
             .filter_map(|&index| {
                 let record = self.photos.record(index)?;
-                Some((record.id, edit_of(self.photos.marks_shown_of(index)?)))
+                Some((
+                    record.id,
+                    edit_of(index, self.photos.marks_shown_of(index)?),
+                ))
             })
             .collect();
-        self.metadata.save_marks(marked);
+        let step = self.metadata.save_marks(marked);
         self.photos.adopt_marks_held_for(indices, &self.metadata);
+        step
     }
 
     pub(crate) fn forget_metadata_of_the_open_folder(&mut self) {
         self.commit_open_field();
         self.background_opens = BackgroundOpens::default();
+        self.cropping.clipboard.stop_pasting();
         self.inspector = Default::default();
         self.notices.clear_toast();
         self.histograms.forget_all();

@@ -42,7 +42,7 @@ pub(super) fn toast(state: &State) -> Option<El> {
 }
 
 fn passing_toast(shown: &crate::state::Toast) -> El {
-    let mut toast = Toast::new("toast", shown.message.clone());
+    let mut toast = Toast::new("toast", shown.message.clone()).wrap_title(shown.wraps_message);
     if shown.detail.is_some() {
         toast = toast.lead(details_button(ProblemSource::Toast));
     }

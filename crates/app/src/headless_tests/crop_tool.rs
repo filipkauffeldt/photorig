@@ -533,3 +533,28 @@ fn done_keeps_an_angle_which_is_still_being_typed() {
     let crop = written_crop(&mut app, &folder).expect("a crop was written");
     assert_eq!(crop.angle_degrees.abs(), 7.0);
 }
+
+#[test]
+fn a_crop_copied_with_the_tool_open_is_kept_and_pasted_from_the_photo_menu() {
+    let folder = photo_folder(&[
+        ("a.jpg", "NIKON Z 6", "2026:12:01 10:00:00"),
+        ("b.jpg", "NIKON Z 6", "2026:12:01 10:00:01"),
+    ]);
+    let mut app = open_the_tool(&folder);
+    draw_a_frame(&mut app);
+
+    app.runtime.update(|state, transaction| {
+        state.apply(Action::CopyCrop, transaction);
+    });
+    app.type_text("g");
+    app.command_key('a');
+    let photo = app.position("c1");
+    app.runtime.secondary_down(photo.0, photo.1);
+    app.runtime.secondary_up(photo.0, photo.1);
+    app.settle();
+    app.click("menu-paste-crop");
+    app.wait_until("the paste", |state| state.photos.crop_of(1).is_some());
+
+    assert_eq!(app.state().photos.crop_of(1), app.state().photos.crop_of(0));
+    assert!(app.shows_text("Pasted crop to 2 photos"));
+}

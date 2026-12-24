@@ -98,6 +98,8 @@ pub enum Action {
     FindReplace,
     ShowCodeReplacements,
     Crop,
+    CopyCrop,
+    PasteCrop,
 }
 
 #[derive(Debug, thiserror::Error)]

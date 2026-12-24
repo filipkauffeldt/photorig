@@ -399,6 +399,8 @@
     "RotateLeft": "Rotate left",
     "RotateRight": "Rotate right",
     "Crop": "Crop",
+    "CopyCrop": "Copy crop",
+    "PasteCrop": "Paste crop",
     "Undo": "Undo",
     "Redo": "Redo",
     "Search": "Search",
