@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use crate::filters::{CardFileCount, IngestFilters, ShotKind, shot_is_locked};
 use crate::first_file::FirstFile;
 use crate::ledger::{FIRST_SEQUENCE_NUMBER, Ledger, read_next_sequence_number};
-use crate::listing::{Shot, list_shots_in_filename_order};
+use crate::listing::{FileKind, Shot, list_shots_in_filename_order};
 use crate::presence::{CopyCheck, DESTINATION, FileWork, ShotCheck, Standing};
 use crate::rating::passes_rated_only;
 use crate::session::{file_keys, resolved_path};
@@ -27,6 +27,7 @@ pub struct SurveyedFile {
 pub struct SurveyedShot {
     pub kind: ShotKind,
     pub locked: bool,
+    pub holds_a_clip: bool,
     /// `None` when the survey did not read ratings.
     pub passes_rated_only: Option<bool>,
     pub files: Vec<SurveyedFile>,
@@ -76,18 +77,29 @@ pub struct CopySelection {
 }
 
 impl CopySelection {
-    fn including(mut self, (bytes, work): (u64, FileWork)) -> Self {
+    fn including(mut self, (bytes, allowance, work): (u64, u64, FileWork)) -> Self {
         if work.writes() {
             self.count.kept += 1;
             self.bytes += bytes;
         }
         if work.to_destination {
-            self.destination_bytes += bytes;
+            self.destination_bytes += bytes + allowance;
         }
         if work.to_backup {
-            self.backup_bytes += bytes;
+            self.backup_bytes += bytes + allowance;
         }
         self
+    }
+}
+
+// Room for the picture copied with a clip, which is not looked for here. Sony's are under 1 MiB.
+const CLIP_PICTURE_ALLOWANCE: u64 = 1 << 20;
+
+fn picture_allowance(shot: &SurveyedShot) -> u64 {
+    if shot.holds_a_clip {
+        CLIP_PICTURE_ALLOWANCE
+    } else {
+        0
     }
 }
 
@@ -124,7 +136,10 @@ impl CardSurvey {
         };
         self.shots
             .iter()
-            .flat_map(|shot| shot.files_under(filters))
+            .flat_map(|shot| {
+                shot.files_under(filters)
+                    .map(move |(bytes, work)| (bytes, picture_allowance(shot), work))
+            })
             .fold(of_the_card, CopySelection::including)
     }
 
@@ -207,6 +222,7 @@ fn describe_shots(shots: &[Shot], checks: &[ShotCheck], read_ratings: bool) -> V
         .zip(checks)
         .map(|(shot, check)| SurveyedShot {
             kind: ShotKind::of(shot),
+            holds_a_clip: shot.primary.kind == FileKind::Video,
             locked: shot_is_locked(shot),
             passes_rated_only: read_ratings.then(|| passes_rated_only(shot)),
             files: shot

@@ -8,11 +8,13 @@ use xxhash_rust::xxh3::Xxh3Default;
 
 use crate::capture::{CaptureFacts, read_header_facts};
 use crate::claim::{StemState, claim_free_stem, retry_while_name_is_taken, stem_key};
+use crate::clip_picture::{leaves_the_picture_name_free, read_clip_picture};
 use crate::copy::{CopyContext, CopyMeasures, DestinationName, PendingShot, destination_name};
 use crate::destination::{
-    Content, PartFiles, WritePhases, inspect_file_name, inspect_related_files,
+    Content, OutputFile, PartFiles, WritePhases, inspect_file_name, inspect_related_files,
 };
 use crate::ledger::WrittenFile;
+use crate::listing::FileKind;
 use crate::presence::{BACKUP, DESTINATION};
 use crate::{Card, IngestError};
 
@@ -32,6 +34,7 @@ pub(crate) struct StreamedCopy {
     pub(crate) read: Duration,
     // Whether what stands under the name may hold someone's edits of an earlier ingest.
     pub(crate) keeps_existing_sidecar: bool,
+    pub(crate) clip_picture: Option<OutputFile<'static>>,
     pub(crate) measures: CopyMeasures,
 }
 
@@ -52,8 +55,19 @@ pub(crate) fn copy_streamed_file(
         context.settings.verification,
         streamed.content,
     )?;
+    let is_clip = pending.shot.primary.kind == FileKind::Video;
+    let clip_picture = is_clip
+        .then(|| read_clip_picture(&pending.shot.primary.path))
+        .flatten();
     let published = retry_while_name_is_taken(|| {
-        publish_under_a_free_name(context, pending, &parts, &name, streamed.content)
+        publish_under_a_free_name(
+            context,
+            pending,
+            &parts,
+            &name,
+            streamed.content,
+            clip_picture.as_ref(),
+        )
     })?;
     let measures = CopyMeasures {
         timing: FileTiming {
@@ -73,6 +87,7 @@ pub(crate) fn copy_streamed_file(
         facts,
         read: streamed.read,
         keeps_existing_sidecar: published.keeps_existing_sidecar,
+        clip_picture,
         measures,
     })
 }
@@ -145,6 +160,7 @@ fn publish_under_a_free_name(
     parts: &PartFiles,
     name: &DestinationName,
     content: Content,
+    clip_picture: Option<&OutputFile>,
 ) -> Result<PublishedFile, IngestError> {
     let roots = roots_to_write(context, pending);
     let extension = pending.shot.primary.extension();
@@ -167,6 +183,22 @@ fn publish_under_a_free_name(
         if is_photo && !is_own_place && state == StemState::Vacant {
             let own_sidecar = pending.shot.own_sidecar_extension();
             state = inspect_related_files(&roots, &name.folder, stem, own_sidecar.as_deref())?;
+        }
+        let is_new_clip = pending.shot.primary.kind == FileKind::Video
+            && !is_own_place
+            && state == StemState::Vacant;
+        if is_new_clip
+            && !leaves_the_picture_name_free(
+                context,
+                &pending.keys,
+                &roots,
+                &name.folder,
+                stem,
+                &extension,
+                clip_picture,
+            )
+        {
+            state = StemState::Occupied;
         }
         Ok((state, state == StemState::HoldsSameContent))
     })?;

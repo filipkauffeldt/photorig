@@ -21,7 +21,9 @@ A card with a `DCIM` folder, or with clips in one of the folders below, is read 
 | `XFVC/REEL_*`, `CRM/REEL_*` | Videos (Canon XF-HEVC S, XF-AVC S and RAW) |
 | `CONTENTS/CLIPS*` | Videos (Canon XF) |
 
-Everything else stays on the card, including Sony's proxy clips, thumbnails and the XML file beside each clip.
+Everything else stays on the card, including Sony's proxy clips and the XML file beside each clip.
+
+A clip's picture comes with it, as `<name>.THM` beside the copied clip: Sony keeps it in `THMBNL` (`Thmbnl` under `XDROOT`), and some older cameras write a `.THM` next to the clip. It isn't counted as a file. If it can't be copied, the clip is copied all the same. Ingesting a card again adds the pictures that clips copied earlier lack.
 
 If photos or videos lie in other folders of such a card, the card's row in the Ingest dialog says how many stay behind. Hover over the line to see which folders. To copy them, add their folder as a source.
 

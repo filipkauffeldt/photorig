@@ -797,6 +797,7 @@ fn record_sample_surveys(state: &mut State, mounted: &Card, added: CardId) {
 
 fn sample_shots(kind: ShotKind, count: u32, total_bytes: u64) -> Vec<SurveyedShot> {
     let shot = SurveyedShot {
+        holds_a_clip: false,
         kind,
         locked: false,
         passes_rated_only: None,

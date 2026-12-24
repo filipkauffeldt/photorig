@@ -9,6 +9,7 @@ use photorig_core::{CardId, FileCounts, FileTiming, IngestEvent};
 
 use crate::card_reader::{PhotoBytes, StagedShot, UnreadVoiceMemo, read_in_filename_order};
 use crate::card_slots::CardSlots;
+use crate::clip_picture::add_missing_clip_pictures;
 use crate::copy::{
     CopiedShot, CopyContext, CopyMeasures, PendingShot, copy_files_beside_a_streamed_picture,
     copy_shot, file_name_of,
@@ -95,6 +96,7 @@ fn copy_every_shot(job: &CardJob, tally: &mut Tally) -> CardOutcome {
 fn write_in_filename_order(job: &CardJob, staged_shots: Receiver<StagedShot>, tally: &mut Tally) {
     for staged in staged_shots {
         let staged = copy_staged_shot(job, staged);
+        add_missing_clip_pictures(&job.context, staged.pending);
         if matches!(staged.outcome, ShotOutcome::Failed(IngestError::Cancelled)) {
             continue;
         }

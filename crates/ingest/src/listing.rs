@@ -4,7 +4,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use photorig_core::{HEIF_EXTENSIONS, PICTURE_EXTENSIONS, VIDEO_EXTENSIONS};
+use photorig_core::{HEIF_EXTENSIONS, PICTURE_EXTENSIONS, VIDEO_EXTENSIONS, is_clip_picture_path};
 
 use crate::IngestError;
 use crate::camera_folders::{Takes, folders_to_walk};
@@ -272,6 +272,7 @@ pub(crate) fn kind_of(path: &Path) -> FileKind {
 }
 
 pub(crate) fn group_into_shots(files: Vec<SourceFile>) -> Vec<Shot> {
+    let files = without_clip_pictures(files);
     let mut attachments = Attachments::among(&files);
     let mut shots = Vec::new();
     for photo_kind in PHOTO_KINDS_IN_PRIMARY_ORDER {
@@ -306,6 +307,19 @@ pub(crate) fn group_into_shots(files: Vec<SourceFile>) -> Vec<Shot> {
             .cmp(&second.primary.relative_path)
     });
     shots
+}
+
+// A clip's `.THM` is no shot of its own: it is copied with its clip.
+fn without_clip_pictures(mut files: Vec<SourceFile>) -> Vec<SourceFile> {
+    let clips: BTreeSet<PathBuf> = files
+        .iter()
+        .filter(|file| file.kind == FileKind::Video)
+        .map(|clip| clip.relative_path.with_extension(""))
+        .collect();
+    files.retain(|file| {
+        !is_clip_picture_path(&file.path) || !clips.contains(&file.relative_path.with_extension(""))
+    });
+    files
 }
 
 struct Attachments {
