@@ -1,0 +1,144 @@
+use std::collections::{HashSet, VecDeque};
+use std::io::{Read, Seek};
+
+use crate::capture_time::{read_u16, read_u32};
+use crate::dng::{
+    ENTRY_TYPE_POSITION, ENTRY_VALUE_COUNT_POSITION, ENTRY_VALUE_POSITION, Entry, FirstDirectory,
+    HEADER_BYTES, INLINE_VALUE_BYTES, SHORT_TYPE, read_directory, read_exactly_at, type_bytes,
+    value_range,
+};
+use crate::error::{MetaError, Result};
+
+// TIFF 6.0 "StripOffsets", "TileOffsets" and "JPEGInterchangeFormat", each with its byte counts.
+const IMAGE_DATA_TAGS: [(u16, u16); 3] = [(0x0111, 0x0117), (0x0144, 0x0145), (0x0201, 0x0202)];
+// Adobe PageMaker 6.0 TIFF technical notes, "SubIFDs": DNG keeps the raw image there.
+const SUB_IFDS_TAG: u16 = 0x014A;
+const LONG_TYPE: u16 = 4;
+const IFD_TYPE: u16 = 13;
+// Camera and converter DNGs hold under ten directories and some thousands of strips or tiles;
+// these bound what a hostile file makes us read.
+const MOST_DIRECTORIES: usize = 64;
+const MOST_NUMBERS: u64 = 1 << 20;
+
+/// Refuses a file cut off before the end of its values or image data, reading none of the latter.
+pub(crate) fn refuse_a_cut_off_file(
+    dng: &mut (impl Read + Seek),
+    first_directory: &FirstDirectory,
+    length: u64,
+) -> Result<()> {
+    let mut numbers_left = MOST_NUMBERS;
+    let mut found = HashSet::from([first_directory.offset]);
+    let mut pending = VecDeque::from([first_directory.clone()]);
+    while let Some(directory) = pending.pop_front() {
+        refuse_values_past_the_end(&directory, length)?;
+        refuse_image_data_past_the_end(dng, &directory, length, &mut numbers_left)?;
+        for offset in directories_named_by(dng, &directory, &mut numbers_left)? {
+            if !found.insert(offset) {
+                continue;
+            }
+            if found.len() > MOST_DIRECTORIES {
+                return Err(MetaError::DngDirectoryDamaged);
+            }
+            let named = read_directory(dng, directory.byte_order, offset)?;
+            pending.push_back(named.ok_or(MetaError::DngIncomplete)?);
+        }
+    }
+    Ok(())
+}
+
+// Appending to such a file would fill the gap the value points at.
+fn refuse_values_past_the_end(directory: &FirstDirectory, length: u64) -> Result<()> {
+    let reaches_past_the_end = directory
+        .entries
+        .iter()
+        .filter_map(|entry| value_range(directory.byte_order, entry))
+        .any(|range| range.end > length);
+    match reaches_past_the_end {
+        true => Err(MetaError::DngIncomplete),
+        false => Ok(()),
+    }
+}
+
+fn refuse_image_data_past_the_end(
+    dng: &mut (impl Read + Seek),
+    directory: &FirstDirectory,
+    length: u64,
+    numbers_left: &mut u64,
+) -> Result<()> {
+    for (offsets_tag, byte_counts_tag) in IMAGE_DATA_TAGS {
+        let offsets = numbers_of(dng, directory, offsets_tag, numbers_left)?;
+        let byte_counts = numbers_of(dng, directory, byte_counts_tag, numbers_left)?;
+        let reaches_past_the_end = offsets
+            .into_iter()
+            .zip(byte_counts)
+            .any(|(offset, byte_count)| byte_count > 0 && offset + byte_count > length);
+        if reaches_past_the_end {
+            return Err(MetaError::DngIncomplete);
+        }
+    }
+    Ok(())
+}
+
+// The next directory of the chain and the SubIFDs; zero names none.
+fn directories_named_by(
+    dng: &mut (impl Read + Seek),
+    directory: &FirstDirectory,
+    numbers_left: &mut u64,
+) -> Result<Vec<u64>> {
+    let mut offsets = numbers_of(dng, directory, SUB_IFDS_TAG, numbers_left)?;
+    offsets.extend(read_u32(&directory.next_offset, directory.byte_order, 0).map(u64::from));
+    offsets.retain(|&offset| offset >= HEADER_BYTES);
+    Ok(offsets)
+}
+
+fn numbers_of(
+    dng: &mut (impl Read + Seek),
+    directory: &FirstDirectory,
+    tag: u16,
+    numbers_left: &mut u64,
+) -> Result<Vec<u64>> {
+    let Some(entry) = directory.entry(tag) else {
+        return Ok(Vec::new());
+    };
+    let byte_order = directory.byte_order;
+    let type_code = read_u16(entry, byte_order, ENTRY_TYPE_POSITION)
+        .filter(|&type_code| matches!(type_code, SHORT_TYPE | LONG_TYPE | IFD_TYPE))
+        .ok_or(MetaError::DngDirectoryDamaged)?;
+    let count = read_u32(entry, byte_order, ENTRY_VALUE_COUNT_POSITION)
+        .map(u64::from)
+        .ok_or(MetaError::DngDirectoryDamaged)?;
+    *numbers_left = numbers_left
+        .checked_sub(count)
+        .ok_or(MetaError::DngDirectoryDamaged)?;
+    let bytes_each = type_bytes(type_code).ok_or(MetaError::DngDirectoryDamaged)?;
+    let bytes = value_bytes(dng, directory, entry, count * bytes_each)?;
+    Ok(bytes
+        .chunks_exact(bytes_each as usize)
+        .filter_map(|number| match type_code {
+            SHORT_TYPE => read_u16(number, byte_order, 0).map(u64::from),
+            _ => read_u32(number, byte_order, 0).map(u64::from),
+        })
+        .collect())
+}
+
+fn value_bytes(
+    dng: &mut (impl Read + Seek),
+    directory: &FirstDirectory,
+    entry: &Entry,
+    length: u64,
+) -> Result<Vec<u8>> {
+    let bytes = match length <= INLINE_VALUE_BYTES {
+        true => entry
+            .get(ENTRY_VALUE_POSITION..ENTRY_VALUE_POSITION + length as usize)
+            .map(<[u8]>::to_vec),
+        false => match read_u32(entry, directory.byte_order, ENTRY_VALUE_POSITION) {
+            Some(offset) => read_exactly_at(dng, u64::from(offset), length)?,
+            None => None,
+        },
+    };
+    bytes.ok_or(MetaError::DngIncomplete)
+}
+
+#[cfg(test)]
+#[path = "dng_complete_tests.rs"]
+mod tests;

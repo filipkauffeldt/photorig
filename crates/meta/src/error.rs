@@ -50,6 +50,8 @@ pub enum MetaError {
     DngTooLarge,
     #[error("cannot read the DNG's tag directory")]
     DngDirectoryDamaged,
+    #[error("the DNG file is incomplete: it ends before its own data does")]
+    DngIncomplete,
     #[error("the {block} inside the DNG cannot be read whole, so it is left as it is")]
     DngBlockUnreadable { block: &'static str },
     #[error("the file changed while it was being saved")]

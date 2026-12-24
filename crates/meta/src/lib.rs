@@ -6,6 +6,7 @@ mod contact;
 mod crop;
 mod digital_source;
 mod dng;
+mod dng_complete;
 mod dng_metadata;
 mod dng_rewrite;
 mod error;

@@ -16,6 +16,7 @@ use crate::dng::{
     read_directory, read_exactly_at, read_header, tag_of, type_bytes, value_range,
     writable_first_directory,
 };
+use crate::dng_complete::refuse_a_cut_off_file;
 use crate::error::{MetaError, Result};
 
 /// What an edit puts in place of what the DNG holds; `None` keeps what is there.
@@ -114,7 +115,8 @@ pub(crate) fn plan_rewrite(
 ) -> Result<Option<Rewrite>> {
     let old_length = dng.seek(SeekFrom::End(0))?;
     let directory = writable_first_directory(dng)?;
-    refuse_a_directory_we_cannot_copy(&directory, old_length)?;
+    refuse_a_cut_off_file(dng, &directory, old_length)?;
+    refuse_a_repeated_tag_we_change(&directory)?;
     let existing = blocks_in(dng, &directory)?;
     refuse_blocks_out_of_reach(&directory, &existing)?;
     let new = compose(&existing)?;
@@ -136,13 +138,7 @@ pub(crate) fn plan_rewrite(
     }))
 }
 
-// A value reaching past the end means a cut-off file; appending would fill the gap it points at.
-fn refuse_a_directory_we_cannot_copy(directory: &FirstDirectory, length: u64) -> Result<()> {
-    let reaches_past_the_end = directory
-        .entries
-        .iter()
-        .filter_map(|entry| value_range(directory.byte_order, entry))
-        .any(|range| range.end > length);
+fn refuse_a_repeated_tag_we_change(directory: &FirstDirectory) -> Result<()> {
     let repeats_a_tag_we_change = [XMP_TAG, IPTC_TAG, ORIENTATION_TAG].iter().any(|&tag| {
         directory
             .entries
@@ -151,7 +147,7 @@ fn refuse_a_directory_we_cannot_copy(directory: &FirstDirectory, length: u64) ->
             .count()
             > 1
     });
-    match reaches_past_the_end || repeats_a_tag_we_change {
+    match repeats_a_tag_we_change {
         true => Err(MetaError::DngDirectoryDamaged),
         false => Ok(()),
     }

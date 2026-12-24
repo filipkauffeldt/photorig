@@ -376,10 +376,10 @@ fn a_reader_overtaken_by_a_save_reads_again_and_gives_up_if_it_keeps_happening()
 #[test]
 fn refuses_a_packet_whose_length_its_entry_type_cannot_count() {
     let eight_byte_values = 5;
-    let original = tiff_holding(
-        Endian::Little,
-        &[(XMP_TAG, eight_byte_values, b"<a/>    ".to_vec())],
-    );
+    let mut original = tiff_holding(Endian::Little, &[(XMP_TAG, 1, b"<a/>    ".to_vec())]);
+    let entry = 8 + 2;
+    original[entry + 2..entry + 4].copy_from_slice(&short(Endian::Little, eight_byte_values));
+    original[entry + 4..entry + 8].copy_from_slice(&long(Endian::Little, 1));
 
     let refused = rewritten_dng(&original, |_| Ok(turned_and_relabelled()));
 

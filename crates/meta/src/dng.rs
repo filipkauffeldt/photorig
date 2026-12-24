@@ -189,11 +189,20 @@ pub(crate) fn read_header(dng: &mut (impl Read + Seek)) -> io::Result<Option<Hea
 pub(crate) fn writable_first_directory(dng: &mut (impl Read + Seek)) -> Result<FirstDirectory> {
     let header = read_header(dng)?.ok_or(MetaError::DngDirectoryDamaged)?;
     match header.magic {
-        TIFF_MAGIC => read_directory(dng, header.byte_order, header.first_ifd_offset)?
-            .filter(|directory| !directory.entries.is_empty())
-            .ok_or(MetaError::DngDirectoryDamaged),
+        TIFF_MAGIC if header.first_ifd_offset >= HEADER_BYTES => {
+            read_directory(dng, header.byte_order, header.first_ifd_offset)?
+                .ok_or(MetaError::DngIncomplete)
+                .and_then(refuse_an_empty_directory)
+        }
         BIG_TIFF_MAGIC => Err(MetaError::DngIsBigTiff),
         _ => Err(MetaError::DngDirectoryDamaged),
+    }
+}
+
+fn refuse_an_empty_directory(directory: FirstDirectory) -> Result<FirstDirectory> {
+    match directory.entries.is_empty() {
+        true => Err(MetaError::DngDirectoryDamaged),
+        false => Ok(directory),
     }
 }
 
