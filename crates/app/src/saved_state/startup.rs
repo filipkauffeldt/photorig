@@ -1,7 +1,9 @@
 use std::path::Path;
 
 use photorig_core::path::display_path;
-use photorig_state::{OpenedStateDatabase, StateDatabase, open_or_start_over};
+use photorig_state::{
+    OpenedStateDatabase, StateDatabase, open_or_start_over, open_or_start_over_even_if_newer,
+};
 
 use super::import::{OldData, OldSettingsState, OldSources, import, is_still_to_import_settings};
 use super::records::{Records, SaveError, SavedState};
@@ -39,7 +41,11 @@ impl StateAtStart {
         let Some(path) = config.state_database.as_deref().filter(|_| config.writable) else {
             return Self::NotKept;
         };
-        match open_or_start_over(path) {
+        let open = match config.starts_over_from_a_newer_database {
+            true => open_or_start_over_even_if_newer,
+            false => open_or_start_over,
+        };
+        match open(path) {
             Ok(opened) => Self::Opened(opened),
             Err(failure) => Self::Unavailable(failure.into()),
         }
@@ -75,11 +81,13 @@ impl StateAtStart {
             ..OldSources::default()
         };
         let damaged = opened.damaged_one_kept_as.as_deref().map(state_was_damaged);
+        let newer = opened.newer_one_kept_as.as_deref().map(state_was_newer);
         let restored = restore(opened.database, &mut old);
         let mut problems: Vec<Problem> = old.problems;
         match restored {
             Ok(restored) => {
                 problems.extend(damaged);
+                problems.extend(newer);
                 RestoredState {
                     problems,
                     ..restored
@@ -112,12 +120,45 @@ fn could_not_keep_state(failure: &SaveError, mut problems: Vec<Problem>) -> Rest
 }
 
 fn state_was_damaged(kept: &Path) -> Problem {
+    state_was_set_aside("Saved state was damaged", kept)
+}
+
+fn state_was_newer(kept: &Path) -> Problem {
+    state_was_set_aside("Saved state was from a newer PhotoRig", kept)
+}
+
+fn state_was_set_aside(title: &str, kept: &Path) -> Problem {
     Problem::new(
-        "Saved state was damaged",
+        title,
         format!(
             "It was kept as {}. What was saved in it, upload destinations and trusted servers \
              included, is not restored.",
             display_path(kept)
         ),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_newer_database_that_may_be_started_over_is_kept_aside_with_a_message() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut config = ConfigFiles::in_directory(folder.path(), true);
+        config.starts_over_from_a_newer_database = true;
+        let database = config.state_database.clone().unwrap();
+        rusqlite::Connection::open(&database)
+            .unwrap()
+            .pragma_update(None, "user_version", 999)
+            .unwrap();
+
+        let restored = StateAtStart::open_for(&config).import_and_load(&config, OldData::default());
+
+        let summaries: Vec<&str> = (restored.problems.iter())
+            .map(|problem| problem.summary.as_str())
+            .collect();
+        assert_eq!(summaries, ["Saved state was from a newer PhotoRig"]);
+        assert!(folder.path().join("state.sqlite.bad").is_file());
+    }
 }

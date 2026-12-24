@@ -2,6 +2,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
+use photorig_core::Channel;
 use rune::{AudioClip, AudioClipPlayer, AudioOutputSpec, AudioOutputState, SampleFormat};
 
 use super::{PlaybackError, Reports, Speaker};
@@ -67,7 +68,7 @@ fn open_player(
     })?;
     let clip = AudioClip::from_wav_bytes(&bytes)?;
     let spec = AudioOutputSpec::new(SampleFormat::F32, clip.sample_rate(), clip.channels())
-        .app_name("PhotoRig")
+        .app_name(Channel::CURRENT.app_name())
         .stream_name("Voice memo")
         .waker(Arc::new(move || reports.wake()));
     let player = match speaker {

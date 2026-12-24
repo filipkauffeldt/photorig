@@ -17,6 +17,8 @@
   tests on Linux, Windows and macOS for every PR that touches the Rust build.
 
 ## Test data
+- What you build is PhotoRig Local: it keeps its data in `photorig-local/<branch>`, never the
+  released app's. Leave `PHOTORIG_CHANNEL` unset.
 - Sample photos are found through environment variables, never through paths in the repo:
   `PHOTORIG_SAMPLES` (Nikon Z 6 NEFs) and `PHOTORIG_RAW_SAMPLES` (other raw formats). Tests that
   need them skip when unset. Treat them as read-only; copy before writing.

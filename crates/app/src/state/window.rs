@@ -14,6 +14,7 @@ pub(crate) struct WindowLayout {
     full_screen: bool,
     display_scale: f32,
     pub(crate) panels: Panels,
+    pub(crate) app_title: String,
 }
 
 impl WindowLayout {
@@ -25,6 +26,7 @@ impl WindowLayout {
             full_screen: false,
             display_scale: 1.0,
             panels: Panels::default(),
+            app_title: String::new(),
         }
     }
 

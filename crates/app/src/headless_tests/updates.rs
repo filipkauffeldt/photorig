@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::Sender;
 
-use photorig_core::{Action, CardId};
+use photorig_core::{Action, CardId, Channel, channel};
 use photorig_transfer::{Credential, JobId, Protocol, ResolvedDestination};
 use photorig_update::{DownloadProgress, Relaunch, UpdateError};
 use rune::{Key, Shell};
@@ -316,8 +316,31 @@ fn a_development_build_never_asks_and_shows_no_update_controls() {
 
     open_about(&mut app);
 
-    assert!(app.shows_text("Update checks are off in development builds"));
+    assert!(app.shows_text("Development build"));
     assert!(!app.shows("check-for-updates"));
+}
+
+#[test]
+fn a_dev_or_local_app_is_named_for_it_and_never_checks_for_updates() {
+    for channel in [Channel::Dev, Channel::Local] {
+        let source = Arc::new(CountingUpdates::offering("0.2.0"));
+        let supplied: Arc<dyn UpdateSource> = source.clone();
+        let options = Options {
+            channel,
+            synthetic_count: 5,
+            update_source: Some(SuppliedUpdateSource(supplied)),
+            ..Options::default()
+        };
+
+        let mut app = launch_with_config(options, config_with_startup_checks(true));
+
+        let title = channel.window_title(channel::LOCAL_BRANCH);
+        assert_eq!(app.window_title(), title);
+        open_about(&mut app);
+        assert!(app.shows_text("Development build"));
+        assert!(!app.shows("check-for-updates"));
+        assert_eq!(source.checks.load(Ordering::SeqCst), 0);
+    }
 }
 
 fn launch_with_a_startup_offer(source: CountingUpdates) -> (Harness, Arc<CountingUpdates>) {

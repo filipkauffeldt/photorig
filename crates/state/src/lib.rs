@@ -8,7 +8,8 @@ mod rows;
 mod uploads;
 
 pub use database::{
-    OpenedStateDatabase, StateDatabase, StateError, default_path, open_or_start_over,
+    OpenedStateDatabase, StateDatabase, StateError, default_path, destinations_saved_in,
+    open_or_start_over, open_or_start_over_even_if_newer,
 };
 pub use destinations::{DestinationRow, PasswordNotMoved};
 pub use host_keys::trusted_host_keys;

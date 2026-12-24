@@ -5,6 +5,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
+use photorig_core::channel;
 use photorig_state::{StateDatabase, StateError};
 use photorig_transfer::{
     AuthMethod, Credential, DestinationPreset, IfExists, JobId, KeyPassphrase, PresetFile,
@@ -395,7 +396,7 @@ fn open_saved_presets() -> Result<SavedPresets> {
 }
 
 fn old_file(name: &str) -> Option<PathBuf> {
-    dirs::config_dir().map(|config| config.join("photorig").join(name))
+    dirs::config_dir().map(|config| config.join(channel::current_data_folder()).join(name))
 }
 
 fn list_presets() -> Result<()> {

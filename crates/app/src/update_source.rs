@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use photorig_core::Channel;
 use photorig_update::{
     AvailableUpdate, DownloadProgress, DownloadedUpdate, InstallOutcome, Relaunch, UpdateCheck,
     UpdateError, UpdateFeed,
@@ -55,9 +56,13 @@ impl PartialEq for SuppliedUpdateSource {
 }
 
 pub(crate) fn update_source_for_this_run(
+    channel: Channel,
     supplied: Option<&SuppliedUpdateSource>,
     is_headless_or_bench_run: bool,
 ) -> Option<Arc<dyn UpdateSource>> {
+    if channel != Channel::Release {
+        return None;
+    }
     if let Some(supplied) = supplied {
         return Some(supplied.0.clone());
     }

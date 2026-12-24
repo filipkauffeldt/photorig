@@ -1,8 +1,9 @@
 name: Package
 
 # Builds an installable package per OS and smoke-tests the packaged app. The packages are workflow
-# artifacts only: nothing is released or tagged. The builds are test builds with the prerelease
-# version 0.0.0-dev.g<short commit sha>. Releases come from the Release workflow.
+# artifacts only: nothing is released or tagged. They are PhotoRig Dev, which installs beside the
+# released app, with the prerelease version 0.0.0-dev.g<short commit sha> in their file names and
+# About. Releases come from the Release workflow.
 # Only changes that can reach a package start this workflow: the website and the docs never do.
 on:
   pull_request:

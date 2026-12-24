@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use photorig_core::channel;
 use photorig_core::file_replacement;
 pub(crate) use photorig_core::file_replacement::set_aside_as_bad;
 use photorig_transfer::TrustedHostKeys;
@@ -10,18 +11,18 @@ use crate::keymap_file::starter_keymap_toml;
 use crate::saved_state::OldSettingsState;
 use crate::settings::{self, Settings, SettingsError};
 
-const SETTINGS_FILE: &str = "settings.toml";
-const KEYMAP_FILE: &str = "keymap.toml";
+pub(crate) const SETTINGS_FILE: &str = "settings.toml";
+pub(crate) const KEYMAP_FILE: &str = "keymap.toml";
 const SIDEBAR_LAYOUT_FILE: &str = "sidebar.toml";
 const INGEST_LEDGER_FILE: &str = "ingest-ledger.sqlite";
 const UPLOAD_PRESETS_FILE: &str = "upload-presets.toml";
 const KNOWN_HOSTS_FILE: &str = "known_hosts";
-const TEMPLATES_FOLDER: &str = "templates";
+pub(crate) const TEMPLATES_FOLDER: &str = "templates";
 const CRASH_LOGS_FOLDER: &str = "crashes";
 const UPLOAD_QUEUE_FILE: &str = "upload-queue.toml";
 const UPLOAD_MARKS_FILE: &str = "upload-marks.txt";
 const FOLDER_VIEWS_FILE: &str = "folder-views.toml";
-const STATE_DATABASE_FILE: &str = "state.sqlite";
+pub(crate) const STATE_DATABASE_FILE: &str = "state.sqlite";
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ConfigFiles {
@@ -38,6 +39,7 @@ pub(crate) struct ConfigFiles {
     pub(crate) upload_marks: Option<PathBuf>,
     pub(crate) folder_views: Option<PathBuf>,
     pub(crate) state_database: Option<PathBuf>,
+    pub(crate) starts_over_from_a_newer_database: bool,
     pub(crate) writable: bool,
 }
 
@@ -57,6 +59,7 @@ impl ConfigFiles {
             upload_marks: Some(directory.join(UPLOAD_MARKS_FILE)),
             folder_views: Some(directory.join(FOLDER_VIEWS_FILE)),
             state_database: Some(directory.join(STATE_DATABASE_FILE)),
+            starts_over_from_a_newer_database: false,
             writable,
         }
     }
@@ -179,7 +182,7 @@ pub(crate) fn crash_log_folder(config_directory: &Path) -> PathBuf {
 }
 
 pub(crate) fn default_directory() -> Option<PathBuf> {
-    Some(dirs::config_dir()?.join("photorig"))
+    Some(dirs::config_dir()?.join(channel::current_data_folder()))
 }
 
 pub(crate) fn replace_file(path: &Path, contents: &str) -> std::io::Result<()> {

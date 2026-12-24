@@ -43,6 +43,7 @@ mod latest_request_worker;
 mod library;
 mod licence_text;
 mod loader;
+mod local_first_run;
 mod metadata;
 mod notices;
 mod operating_system;
@@ -51,6 +52,7 @@ mod panels;
 mod picture_file;
 mod problem;
 mod recent_templates;
+mod release_data;
 mod release_notes;
 mod sample;
 mod saved_filters;
@@ -84,6 +86,8 @@ mod zoom_geometry;
 
 use std::process::ExitCode;
 
+use photorig_core::Channel;
+
 use crate::error::{AppError, describe};
 
 fn main() -> ExitCode {
@@ -113,6 +117,11 @@ fn exit_code_of_update_self_test(self_test: Result<(), photorig_update::UpdateEr
 fn run() -> Result<(), AppError> {
     freed_pictures::return_freed_pictures_to_the_system();
     let options = options::parse(std::env::args().skip(1))?;
+    if options.prints_channel {
+        println!("{}", Channel::CURRENT.word());
+        return Ok(());
+    }
+    release_data::refuse_the_release_apps_data(&options)?;
     if let Some(scenario) = &options.memory_scenario {
         return bench::run_memory_scenario(&options, scenario);
     }

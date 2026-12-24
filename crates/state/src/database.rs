@@ -1,10 +1,13 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use photorig_core::channel;
 use photorig_core::file_replacement::set_aside_as_bad;
 use photorig_core::path::display_path;
 use rusqlite::config::DbConfig;
-use rusqlite::{Connection, ErrorCode, TransactionBehavior};
+use rusqlite::{Connection, ErrorCode, OpenFlags, TransactionBehavior};
+
+use crate::destinations::DestinationRow;
 
 const FILE_NAME: &str = "state.sqlite";
 const BUSY_TIMEOUT: Duration = Duration::from_secs(10);
@@ -78,7 +81,7 @@ pub enum StateError {
     FromANewerVersion { path: PathBuf },
     #[error("{} is damaged", display_path(path))]
     Damaged { path: PathBuf },
-    #[error("cannot move the damaged {} aside: {source}", display_path(path))]
+    #[error("cannot move {} aside: {source}", display_path(path))]
     NotSetAside {
         path: PathBuf,
         source: std::io::Error,
@@ -111,11 +114,12 @@ pub struct StateDatabase {
 pub struct OpenedStateDatabase {
     pub database: StateDatabase,
     pub damaged_one_kept_as: Option<PathBuf>,
+    pub newer_one_kept_as: Option<PathBuf>,
 }
 
 /// Beside the ingest ledger, in the data folder: it is not something to sync between machines.
 pub fn default_path() -> Option<PathBuf> {
-    dirs::data_dir().map(|data| data.join("photorig").join(FILE_NAME))
+    dirs::data_dir().map(|data| data.join(channel::current_data_folder()).join(FILE_NAME))
 }
 
 /// Opens the database, creating it first if need be. A damaged one is kept under another name and
@@ -123,11 +127,7 @@ pub fn default_path() -> Option<PathBuf> {
 pub fn open_or_start_over(path: &Path) -> Result<OpenedStateDatabase, StateError> {
     let (database, damaged_one_kept_as) = match open(path) {
         Err(error) if error.is_damage() => {
-            let kept =
-                set_aside_with_its_side_files(path).map_err(|source| StateError::NotSetAside {
-                    path: path.to_owned(),
-                    source,
-                })?;
+            let kept = keep_under_another_name(path)?;
             (open(path)?, Some(kept))
         }
         opened => (opened?, None),
@@ -135,6 +135,52 @@ pub fn open_or_start_over(path: &Path) -> Result<OpenedStateDatabase, StateError
     Ok(OpenedStateDatabase {
         database,
         damaged_one_kept_as,
+        newer_one_kept_as: None,
+    })
+}
+
+/// As `open_or_start_over`, but one from a newer PhotoRig is kept under another name as well. For
+/// data that another branch of the app may have written and nobody needs to keep.
+pub fn open_or_start_over_even_if_newer(path: &Path) -> Result<OpenedStateDatabase, StateError> {
+    let newer_one_kept_as = match is_from_a_newer_version(path) {
+        true => Some(keep_under_another_name(path)?),
+        false => None,
+    };
+    Ok(OpenedStateDatabase {
+        newer_one_kept_as,
+        ..open_or_start_over(path)?
+    })
+}
+
+/// The destinations another build saved, read without changing its database. None of them when the
+/// database is missing, newer than this build, or unreadable.
+pub fn destinations_saved_in(path: &Path) -> Vec<DestinationRow> {
+    open_without_changing(path)
+        .filter(is_not_newer)
+        .and_then(|database| database.destinations().ok())
+        .unwrap_or_default()
+}
+
+fn open_without_changing(path: &Path) -> Option<StateDatabase> {
+    let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+    connection.busy_timeout(BUSY_TIMEOUT).ok()?;
+    Some(StateDatabase { connection })
+}
+
+fn is_not_newer(database: &StateDatabase) -> bool {
+    schema_version(&database.connection).is_ok_and(|version| version <= SCHEMA_STEPS.len())
+}
+
+fn is_from_a_newer_version(path: &Path) -> bool {
+    open_without_changing(path).is_some_and(|database| {
+        schema_version(&database.connection).is_ok_and(|version| version > SCHEMA_STEPS.len())
+    })
+}
+
+fn keep_under_another_name(path: &Path) -> Result<PathBuf, StateError> {
+    set_aside_with_its_side_files(path).map_err(|source| StateError::NotSetAside {
+        path: path.to_owned(),
+        source,
     })
 }
 
@@ -225,4 +271,94 @@ fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
     name.push(suffix);
     name.into()
+}
+
+#[cfg(test)]
+mod tests {
+    use photorig_transfer::{DestinationPreset, Protocol};
+
+    use super::*;
+
+    fn destination(name: &str) -> DestinationPreset {
+        DestinationPreset {
+            id: name.into(),
+            name: name.into(),
+            protocol: Protocol::Sftp,
+            host: "shoot.example".into(),
+            port: None,
+            user: "photographer".into(),
+            remote_directory: String::new(),
+            passive_mode: true,
+            auth: Default::default(),
+            pinned_certificate: None,
+            auto_send_tagged: false,
+            include_xmp_sidecar: false,
+            default_destination: false,
+        }
+    }
+
+    fn database_with_a_destination(path: &Path) {
+        let mut database = open_or_start_over(path).unwrap().database;
+        database
+            .write(|writing| writing.save_destination(&destination("agency"), None))
+            .map_err(|failure: StateError| failure)
+            .unwrap();
+    }
+
+    fn make_it_from_a_newer_version(path: &Path) {
+        let connection = Connection::open(path).unwrap();
+        connection
+            .pragma_update(None, "user_version", SCHEMA_STEPS.len() as u32 + 1)
+            .unwrap();
+    }
+
+    fn names_saved_in(path: &Path) -> Vec<String> {
+        (destinations_saved_in(path).into_iter())
+            .map(|row| row.preset.name)
+            .collect()
+    }
+
+    #[test]
+    fn a_newer_database_is_left_alone_unless_it_may_be_started_over() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(FILE_NAME);
+        database_with_a_destination(&path);
+        make_it_from_a_newer_version(&path);
+        let as_written = std::fs::read(&path).unwrap();
+
+        let refused = open_or_start_over(&path).err();
+
+        assert!(matches!(
+            refused,
+            Some(StateError::FromANewerVersion { .. })
+        ));
+        assert_eq!(std::fs::read(&path).unwrap(), as_written);
+
+        let opened = open_or_start_over_even_if_newer(&path).unwrap();
+
+        assert!(opened.database.destinations().unwrap().is_empty());
+        let kept = opened.newer_one_kept_as.expect("the newer one is kept");
+        assert_eq!(std::fs::read(kept).unwrap(), as_written);
+    }
+
+    #[test]
+    fn another_builds_destinations_are_read_only_from_a_database_this_build_understands() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(FILE_NAME);
+        assert!(names_saved_in(&path).is_empty());
+        assert!(!path.exists());
+
+        database_with_a_destination(&path);
+
+        assert_eq!(names_saved_in(&path), ["agency"]);
+
+        make_it_from_a_newer_version(&path);
+
+        assert!(names_saved_in(&path).is_empty());
+
+        std::fs::write(&path, b"not a database at all").unwrap();
+
+        assert!(names_saved_in(&path).is_empty());
+        assert_eq!(std::fs::read(&path).unwrap(), b"not a database at all");
+    }
 }

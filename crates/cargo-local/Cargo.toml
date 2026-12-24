@@ -1,0 +1,12 @@
+[package]
+name = "photorig-cargo-local"
+description = "`cargo local`: builds and runs PhotoRig Local from this folder, a branch or a pull request."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+tempfile = "3"

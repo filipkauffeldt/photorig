@@ -2202,6 +2202,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "photorig-cargo-local"
+version = "0.0.0-dev"
+dependencies = [
+ "tempfile",
+]
+
+[[package]]
 name = "photorig-cli"
 version = "0.0.0-dev"
 dependencies = [

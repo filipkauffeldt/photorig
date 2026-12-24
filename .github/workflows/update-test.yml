@@ -14,6 +14,8 @@ permissions:
 
 env:
   CARGO_INCREMENTAL: 0
+  # Only the release app updates itself.
+  PHOTORIG_CHANNEL: release
   OLDER: 0.0.1
   NEWER: 0.0.2
 
