@@ -26,6 +26,14 @@ const SHA256_DIGITS: usize = 64;
 const DEV_VERSION: &str = "0.0.0-dev";
 const MARKER_START: &str = "photorig-build:";
 const LONGEST_MARKER: usize = 128;
+const RELEASE_TAG_START: &str = "dev-builds-";
+const LONGEST_RELEASE_NUMBER: usize = 20;
+
+/// The release one publish of the list makes. Digits only, so that clean-up can tell it from every
+/// other tag: the workflow run's number, then two digits for its attempt.
+pub fn dev_release_tag(run_number: u64, run_attempt: u64) -> String {
+    format!("{RELEASE_TAG_START}{}", run_number * 100 + run_attempt)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DevSource {
@@ -122,6 +130,8 @@ pub struct DevList {
     pub format: u32,
     /// Seconds since 1970.
     pub published: u64,
+    /// The tag of the release that holds every file listed.
+    pub release: String,
     pub main: Option<DevBuild>,
     /// Every open pull request of the repository itself, with or without a build.
     pub pull_requests: Vec<DevPullRequest>,
@@ -160,10 +170,16 @@ struct SignedList {
 }
 
 impl DevList {
-    pub fn new(published: u64, main: Option<DevBuild>, pull_requests: Vec<DevPullRequest>) -> Self {
+    pub fn new(
+        published: u64,
+        release: String,
+        main: Option<DevBuild>,
+        pull_requests: Vec<DevPullRequest>,
+    ) -> Self {
         Self {
             format: LIST_FORMAT,
             published,
+            release,
             main,
             pull_requests,
         }
@@ -202,7 +218,8 @@ impl DevList {
             .pull_requests
             .iter()
             .filter_map(|pull| pull.build.as_ref());
-        self.pull_requests.len() <= MOST_PULL_REQUESTS
+        is_a_dev_release(&self.release)
+            && self.pull_requests.len() <= MOST_PULL_REQUESTS
             && builds.chain(&self.main).all(is_a_plain_build)
     }
 }
@@ -223,6 +240,13 @@ fn is_invisible_or_directional(character: char) -> bool {
         character,
         '\u{061C}' | '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}'
     )
+}
+
+fn is_a_dev_release(tag: &str) -> bool {
+    tag.strip_prefix(RELEASE_TAG_START).is_some_and(|number| {
+        (1..=LONGEST_RELEASE_NUMBER).contains(&number.len())
+            && number.bytes().all(|byte| byte.is_ascii_digit())
+    })
 }
 
 fn is_a_plain_build(build: &DevBuild) -> bool {
@@ -269,6 +293,7 @@ pub fn fetch_dev_list(feed: &UpdateFeed) -> Result<DevList, UpdateError> {
 /// The download of a listed build for this computer, to be installed like any update.
 pub fn dev_update(
     feed: &UpdateFeed,
+    release: &str,
     build: &DevBuild,
     install_kind: &InstallKind,
 ) -> Result<AvailableUpdate, UpdateError> {
@@ -278,7 +303,7 @@ pub fn dev_update(
         .filter_map(|file| {
             Some(PackageLink {
                 format: PackageFormat::named(&file.format)?,
-                url: feed.address_beside(&file.name),
+                url: feed.address_in_release(release, &file.name),
                 signature: file.signature.clone(),
                 expected: Some(ExpectedContents {
                     size: file.size,
@@ -332,6 +357,7 @@ mod tests {
         };
         DevList::new(
             200,
+            dev_release_tag(12, 1),
             None,
             vec![DevPullRequest {
                 number: 284,
@@ -369,7 +395,17 @@ mod tests {
         let mut short_commit = listed("a", "a.exe");
         short_commit.pull_requests[0].build.as_mut().unwrap().commit = "abc".to_owned();
 
+        let released_as = |release: &str| DevList {
+            release: release.to_owned(),
+            ..listed("a", "a.exe")
+        };
+        assert_eq!(dev_release_tag(12, 1), "dev-builds-1201");
+
         for hostile in [
+            released_as("v0.1.5"),
+            released_as("dev-builds-"),
+            released_as("dev-builds-1201/../../v0.1.5"),
+            released_as("dev-builds-1201-2"),
             newer,
             crowded,
             short_commit,

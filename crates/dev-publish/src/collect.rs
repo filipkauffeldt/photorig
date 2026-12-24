@@ -4,8 +4,8 @@ use std::process::{Command, Stdio};
 
 use photorig_core::Channel;
 use photorig_update::{
-    DEV_LIST_NAME, DevBuild, DevList, DevPullRequest, DevSource, LARGEST_DEV_FILE, UpdateFeed,
-    dev_address_and_key, plain_title,
+    DevBuild, DevList, DevPullRequest, DevSource, LARGEST_DEV_FILE, UpdateError, UpdateFeed,
+    dev_address_and_key, dev_release_tag, fetch_dev_list, plain_title,
 };
 
 use crate::assemble::{seconds_now, take_into_the_list, write_list};
@@ -15,7 +15,6 @@ use crate::installers::{Format, are_one_of_each, identity_of, installers_in};
 
 pub(crate) const FILES_FOLDER: &str = "files";
 pub(crate) const LIST_FILE: &str = "list.json";
-const RELEASE_TAG: &str = "dev-builds";
 // A run whose builds carry an identity names its artifacts so. An older run's can't be offered:
 // switching to one would strand whoever did.
 const ARTIFACT_NAMES: [&str; 3] = [
@@ -31,6 +30,7 @@ const CLOCK_SLACK_SECONDS: u64 = 60 * 60;
 
 struct Publication {
     repository: String,
+    release: String,
     out: std::path::PathBuf,
     previous: Option<DevList>,
     published_files: Vec<String>,
@@ -38,9 +38,15 @@ struct Publication {
 
 pub(crate) fn collect(out: &Path) -> Result<(), PublishError> {
     let repository = std::env::var("GITHUB_REPOSITORY").map_err(|_| PublishError::NoRepository)?;
-    let published_files = published_files(&repository)?;
+    let release = release_of_this_run()?;
+    let previous = published_list()?;
+    let published_files = match &previous {
+        Some(list) => published_files(&repository, &list.release)?,
+        None => Vec::new(),
+    };
     let publication = Publication {
-        previous: published_list(&repository, &published_files)?,
+        release,
+        previous,
         published_files,
         repository,
         out: out.to_owned(),
@@ -59,7 +65,8 @@ impl Publication {
         for pull in &pulls {
             listed.push(self.list_pull_request(pull)?);
         }
-        Ok(DevList::new(seconds_now(), main, listed))
+        let release = self.release.clone();
+        Ok(DevList::new(seconds_now(), release, main, listed))
     }
 
     fn list_pull_request(&self, pull: &PullRequest) -> Result<DevPullRequest, PublishError> {
@@ -189,45 +196,47 @@ fn unzip_the_installers(zip: &Path, into: &Path) -> Result<(), PublishError> {
     Ok(())
 }
 
-// Every release is listed, so that having none of ours yet is an empty answer, not a failure.
-fn published_files(repository: &str) -> Result<Vec<String>, PublishError> {
-    let names_of_ours = format!(r#".[] | select(.tag_name == "{RELEASE_TAG}") | .assets[].name"#);
+fn release_of_this_run() -> Result<String, PublishError> {
+    let number = |variable| {
+        (std::env::var(variable).ok())
+            .and_then(|value| value.parse().ok())
+            .ok_or(PublishError::NoRunNumber)
+    };
+    Ok(dev_release_tag(
+        number("GITHUB_RUN_NUMBER")?,
+        number("GITHUB_RUN_ATTEMPT")?,
+    ))
+}
+
+// The list PhotoRig Dev reads, from where it reads it. Anything but there being none stops the run:
+// without it, builds whose artifacts have expired would be dropped.
+fn published_list() -> Result<Option<DevList>, PublishError> {
+    let (address, key) =
+        dev_address_and_key(Channel::Dev).expect("PhotoRig Dev has an address and a key");
+    let feed = UpdateFeed::new(address, key).expect("the built-in Dev key is a valid public key");
+    match fetch_dev_list(&feed) {
+        Ok(list) => Ok(Some(list)),
+        Err(UpdateError::NoDevBuilds) => Ok(None),
+        Err(error @ (UpdateError::ListSignatureMismatch | UpdateError::UnreadableDevList)) => {
+            println!("::warning::The published list is replaced: {error}");
+            Ok(None)
+        }
+        Err(failure) => Err(PublishError::PublishedList(failure)),
+    }
+}
+
+// Every release is listed, so that its being gone is an empty answer, not a failure.
+fn published_files(repository: &str, release: &str) -> Result<Vec<String>, PublishError> {
+    let names_of_its_files = format!(r#".[] | select(.tag_name == "{release}") | .assets[].name"#);
     let listed = github::run_gh(
         Command::new("gh")
             .args(["api", "--paginate", &format!("repos/{repository}/releases")])
-            .args(["--jq", &names_of_ours])
+            .args(["--jq", &names_of_its_files])
             .stdout(Stdio::piped()),
     )?;
     Ok((String::from_utf8_lossy(&listed).lines())
         .map(str::to_owned)
         .collect())
-}
-
-// The list on the release, if it is there, readable and signed with the Dev key. One that is there
-// and can't be fetched stops the run: without it, builds whose artifacts expired would be dropped.
-fn published_list(
-    repository: &str,
-    published_files: &[String],
-) -> Result<Option<DevList>, PublishError> {
-    if !published_files.iter().any(|name| name == DEV_LIST_NAME) {
-        return Ok(None);
-    }
-    let folder = tempfile::tempdir().map_err(PublishError::file(Path::new(".")))?;
-    github::run_gh(
-        Command::new("gh")
-            .args(["release", "download", RELEASE_TAG, "--repo", repository])
-            .args(["--pattern", DEV_LIST_NAME, "--dir"])
-            .arg(folder.path())
-            .stdout(Stdio::piped()),
-    )?;
-    let path = folder.path().join(DEV_LIST_NAME);
-    let signed = std::fs::read_to_string(&path).map_err(PublishError::file(&path))?;
-    let (address, key) =
-        dev_address_and_key(Channel::Dev).expect("PhotoRig Dev has an address and a key");
-    let feed = UpdateFeed::new(address, key).expect("the built-in Dev key is a valid public key");
-    Ok(DevList::read_signed(&signed, &feed)
-        .map_err(|error| println!("::warning::The published list is replaced: {error}"))
-        .ok())
 }
 
 // The run's summary, and whether the jobs that sign and publish have anything to do.

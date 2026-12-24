@@ -2,7 +2,9 @@ use std::io::Read;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use photorig_update::{DevBuild, DevFile, DevIdentity, DevList, DevSource, LARGEST_DEV_FILE};
+use photorig_update::{
+    DevBuild, DevFile, DevIdentity, DevList, DevSource, LARGEST_DEV_FILE, dev_release_tag,
+};
 use sha2::{Digest, Sha256};
 
 use crate::collect::{FILES_FOLDER, LIST_FILE};
@@ -11,7 +13,8 @@ use crate::installers::{Installer, installers_in};
 
 const SHORT_COMMIT_DIGITS: usize = 7;
 
-/// A list of one build made here, which the update test signs and serves.
+/// A list of one build made here, which the update test signs and serves from a folder named after
+/// the release.
 pub(crate) fn write_list_of_one_build(
     out: &Path,
     identity: &DevIdentity,
@@ -20,7 +23,8 @@ pub(crate) fn write_list_of_one_build(
     let files = installers_in(installers)?;
     let build = take_into_the_list(out, identity, 1, &files)?;
     let main = (identity.source == DevSource::Main).then_some(build);
-    write_list(out, &DevList::new(seconds_now(), main, Vec::new()))
+    let release = dev_release_tag(0, 1);
+    write_list(out, &DevList::new(seconds_now(), release, main, Vec::new()))
 }
 
 /// Copies the installers to `<out>/files` under names that say which build they are, and lists

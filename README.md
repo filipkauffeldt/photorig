@@ -105,7 +105,7 @@ The first time a branch runs, it takes PhotoRig Dev's settings, keyboard shortcu
 
 ### PhotoRig Dev
 
-Install it once from the [PhotoRig Dev](https://github.com/filipkauffeldt/photorig/releases/tag/dev-builds) pre-release, which holds a build of main and one of each open pull request from this repository. In **Settings**, **About**, pick a build and press **Switch**. It offers newer builds of the one you run, and main once your pull request is merged or closed. It is refreshed every 12 hours.
+Install it once from the newest [PhotoRig Dev](https://github.com/filipkauffeldt/photorig/releases?q=PhotoRig+Dev&expanded=true) pre-release, which holds a build of main and one of each open pull request from this repository. In **Settings**, **About**, pick a build and press **Switch**. It offers newer builds of the one you run, and main once your pull request is merged or closed. It is refreshed every 12 hours.
 
 For a pull request that is not listed yet, open its **Checks**, then **Package**, and pick an installer under **Artifacts**. Or with the GitHub CLI:
 

@@ -35,6 +35,10 @@ pub(crate) enum PublishError {
     WrongBuild { path: PathBuf, expected: String },
     #[error("GITHUB_REPOSITORY is not set")]
     NoRepository,
+    #[error("GITHUB_RUN_NUMBER and GITHUB_RUN_ATTEMPT are not set")]
+    NoRunNumber,
+    #[error("the published list could not be read: {0}")]
+    PublishedList(photorig_update::UpdateError),
 }
 
 impl PublishError {

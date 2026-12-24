@@ -378,7 +378,8 @@ fn dev_updates(running: DevSource) -> CountingUpdates {
         title: "Copy a crop".to_owned(),
         build: Some(build("b", 200)),
     };
-    let list = DevList::new(300, Some(build("a", 200)), vec![pull_request]);
+    let release = "dev-builds-101".to_owned();
+    let list = DevList::new(300, release, Some(build("a", 200)), vec![pull_request]);
     let running = DevIdentity {
         source: running,
         commit: "c".repeat(40),

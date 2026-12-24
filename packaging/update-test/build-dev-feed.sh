@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds an older and a newer PhotoRig Dev of main, and a list of the newer one signed with the
 # given throwaway key: <folder>/older holds the packages to install, <folder>/feed/files what a
-# server serves. Run it after the release has been built; it repackages this checkout as Dev.
+# server serves, laid out as the list's release. Run it after the release has been built; it repackages this checkout as Dev.
 #
 # Usage: build-dev-feed.sh <macos|windows|linux> <folder> <private key file>
 set -euo pipefail
@@ -30,4 +30,7 @@ cargo run --release --locked -p photorig-dev-publish -- \
   list "$folder/feed" main "$newer" 2000 "$folder/newer"
 CARGO_PACKAGER_SIGN_PRIVATE_KEY="$private_key" CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD="" \
   packaging/dev-builds/sign.sh "$folder/feed"
+release="$folder/feed/files/$(jq -r .release "$folder/feed/list.json" | tr -d '\r')"
+mkdir "$release"
+find "$folder/feed/files" -maxdepth 1 -type f -exec mv {} "$release/" \;
 cp "$folder/feed/dev-list.json" "$folder/feed/files/"

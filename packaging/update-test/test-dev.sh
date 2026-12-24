@@ -18,7 +18,7 @@ start_feed_server "$feed" 0.0.0-dev "$public_key" dev-list.json
 work=$(mktemp -d)
 
 listed_for() {
-  local matches=("$feed"/photorig-dev-main-*-"$1")
+  local matches=("$feed"/dev-builds-*/photorig-dev-main-*-"$1")
   echo "${matches[0]}"
 }
 
@@ -49,7 +49,8 @@ case "$kind" in
   rpm)
     # As test-rpm.sh does it: in a Fedora container, as root, with no one to answer pkexec. The
     # newer build's version sorts below the older one's, so this is a downgrade to rpm.
-    listed="$(basename "$(listed_for linux-x86_64.rpm)")"
+    listed="$(listed_for linux-x86_64.rpm)"
+    listed="${listed#"$feed/"}"
     docker run --rm --network host \
       -v "$helpers:/helpers:ro" -v "$(cd "$feed" && pwd):/feed" \
       -v "$(cd "$(dirname "$older_package")" && pwd):/packages:ro" \

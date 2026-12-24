@@ -270,6 +270,7 @@ impl UpdateSource for FeedUpdates {
         let install_kind = photorig_update::install_kind_for_this_computer()?;
         self.put_on_offer(Some(photorig_update::dev_update(
             &self.feed,
+            &list.release,
             build,
             &install_kind,
         )?));
@@ -283,8 +284,9 @@ impl UpdateSource for FeedUpdates {
 
 // A build without a package for this computer is listed, but can't be picked.
 fn only_installable(mut list: DevList, feed: &UpdateFeed, install_kind: &InstallKind) -> DevList {
+    let release = list.release.clone();
     let installs = |build: &photorig_update::DevBuild| {
-        photorig_update::dev_update(feed, build, install_kind).is_ok()
+        photorig_update::dev_update(feed, &release, build, install_kind).is_ok()
     };
     list.main.take_if(|build| !installs(build));
     for pull_request in &mut list.pull_requests {
@@ -349,7 +351,8 @@ mod tests {
             title: "Copy a crop".to_owned(),
             build: Some(build("dmg")),
         };
-        let list = DevList::new(1, Some(build("nsis")), vec![mac_only]);
+        let release = "dev-builds-101".to_owned();
+        let list = DevList::new(1, release, Some(build("nsis")), vec![mac_only]);
 
         let list = only_installable(list, &feed, &InstallKind::WindowsInstaller);
 
