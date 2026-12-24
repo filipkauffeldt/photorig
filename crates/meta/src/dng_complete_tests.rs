@@ -318,3 +318,75 @@ fn a_next_directory_that_is_none_is_ignored_but_a_cut_one_is_refused() {
         }
     }
 }
+
+const EXIF_POINTER_TAG: u16 = 0x8769;
+const GPS_POINTER_TAG: u16 = 0x8825;
+const ASCII_TYPE: u16 = 2;
+
+// A DNG ending in the directory `pointer_tag` leads to, and after it that directory's one value.
+fn dng_ending_in_the_directory_of(pointer_tag: u16) -> Vec<u8> {
+    let with_pointer_to = |offset: u32| {
+        let entries = [
+            (pointer_tag, LONG_TYPE, long(ORDER, offset)),
+            (XMP_TAG, 1, packet("").into_bytes()),
+        ];
+        tiff_holding(ORDER, &entries)
+    };
+    let start = with_pointer_to(0).len() as u32;
+    let mut file = with_pointer_to(start);
+    let value_start = start + 2 + 12 + 4;
+    file.extend(short(ORDER, 1));
+    file.extend(short(ORDER, 0x0002));
+    file.extend(short(ORDER, ASCII_TYPE));
+    file.extend(long(ORDER, 8));
+    file.extend(long(ORDER, value_start));
+    file.extend(long(ORDER, 0));
+    file.extend(b"a value\0");
+    file
+}
+
+#[test]
+fn the_exif_and_gps_directories_must_end_before_the_file_does_too() {
+    for (name, pointer_tag) in [("EXIF", EXIF_POINTER_TAG), ("GPS", GPS_POINTER_TAG)] {
+        let complete = dng_ending_in_the_directory_of(pointer_tag);
+        let directory_start = complete.len() - 8 - (2 + 12 + 4);
+        let cuts = [
+            ("in its value", complete.len() - 1),
+            ("in the directory", directory_start + 8),
+            ("before the directory", directory_start),
+        ];
+
+        assert!(written_into(&complete).0.is_ok(), "{name}");
+        for (cut, length) in cuts {
+            let file = &complete[..length];
+
+            let (written, after) = written_into(file);
+
+            assert!(
+                matches!(written, Err(MetaError::DngIncomplete)),
+                "{name} cut {cut}: {written:?}"
+            );
+            assert_eq!(after, file, "{name} cut {cut}");
+        }
+        let mut junk = complete[..directory_start].to_vec();
+        junk.extend(start_of_a_directory(u16::MAX, u16::MAX));
+        assert!(written_into(&junk).0.is_ok(), "{name}");
+    }
+}
+
+#[test]
+fn what_exif_and_gps_point_at_is_not_blanked() {
+    for (name, pointer_tag) in [("EXIF", EXIF_POINTER_TAG), ("GPS", GPS_POINTER_TAG)] {
+        let mut file = dng_ending_in_the_directory_of(pointer_tag);
+        // the XMP packet is the first value after the first directory
+        let packet_start = 8 + 2 + 2 * 12 + 4;
+        let value_offset = file.len() - 8 - 4 - 4;
+        file[value_offset..value_offset + 4].copy_from_slice(&long(ORDER, packet_start as u32));
+
+        let (written, after) = written_into(&file);
+
+        assert!(written.is_ok(), "{name}: {written:?}");
+        let held = packet_start..packet_start + 8;
+        assert_eq!(after[held.clone()], file[held], "{name}");
+    }
+}

@@ -37,6 +37,8 @@ const SUBSAMPLING_FACTORS: [u64; 3] = [1, 2, 4];
 const DEFAULT_SUBSAMPLING: u64 = 2;
 // Adobe PageMaker 6.0 TIFF technical notes, "SubIFDs": DNG keeps the raw image there.
 const SUB_IFDS_TAG: u16 = 0x014A;
+// Exif 2.32 §4.6.3: the "Exif IFD Pointer" and "GPS Info IFD Pointer".
+const EXIF_AND_GPS_POINTER_TAGS: [u16; 2] = [0x8769, 0x8825];
 const LONG_TYPE: u16 = 4;
 const IFD_TYPE: u16 = 13;
 // Camera and converter DNGs hold under ten directories and some thousands of strips or tiles;
@@ -49,6 +51,18 @@ const MOST_ENTRIES: u16 = 512;
 enum Named {
     SubDirectory(u64),
     NextDirectory(u64),
+    // What it points at matters, but it names no image data and no directory we follow.
+    ExifOrGps(u64),
+}
+
+impl Named {
+    fn offset(&self) -> u64 {
+        match *self {
+            Self::SubDirectory(offset) | Self::NextDirectory(offset) | Self::ExifOrGps(offset) => {
+                offset
+            }
+        }
+    }
 }
 
 #[derive(Default)]
@@ -67,28 +81,31 @@ pub(crate) fn what_a_whole_file_points_at(
     let mut pointed_at = PointedAt::default();
     let mut numbers_left = MOST_NUMBERS;
     let mut found = HashSet::from([first_directory.offset]);
-    let mut pending = VecDeque::from([first_directory.clone()]);
-    while let Some(directory) = pending.pop_front() {
+    let mut pending = VecDeque::from([(first_directory.clone(), true)]);
+    while let Some((directory, is_of_the_image)) = pending.pop_front() {
         refuse_values_past_the_end(&directory, length)?;
-        let image_data = image_data_of(dng, &directory, &mut numbers_left)?;
-        if image_data.iter().any(|range| range.end > length) {
-            return Err(MetaError::DngIncomplete);
-        }
-        pointed_at.image_data.extend(image_data);
         if directory.offset != first_directory.offset {
             let later = &mut pointed_at.by_later_directories;
             later.push(directory.bytes());
             later.extend(values_of(&directory));
         }
+        if !is_of_the_image {
+            continue;
+        }
+        let image_data = image_data_of(dng, &directory, &mut numbers_left)?;
+        if image_data.iter().any(|range| range.end > length) {
+            return Err(MetaError::DngIncomplete);
+        }
+        pointed_at.image_data.extend(image_data);
         for named in directories_named_by(dng, &directory, &mut numbers_left)? {
-            let offset = match named {
-                Named::SubDirectory(offset) => offset,
-                Named::NextDirectory(offset) => {
+            let (offset, is_of_the_image) = match named {
+                Named::SubDirectory(offset) => (offset, true),
+                Named::NextDirectory(offset) | Named::ExifOrGps(offset) => {
                     // why: phone apps leave junk there, which ExifTool and LibRaw ignore
                     if !starts_a_directory(dng, directory.byte_order, offset)? {
                         continue;
                     }
-                    offset
+                    (offset, matches!(named, Named::NextDirectory(_)))
                 }
             };
             if !found.insert(offset) {
@@ -98,7 +115,7 @@ pub(crate) fn what_a_whole_file_points_at(
                 return Err(MetaError::DngDirectoryDamaged);
             }
             let named = read_directory(dng, directory.byte_order, offset)?;
-            pending.push_back(named.ok_or(MetaError::DngIncomplete)?);
+            pending.push_back((named.ok_or(MetaError::DngIncomplete)?, is_of_the_image));
         }
     }
     Ok(pointed_at)
@@ -228,7 +245,7 @@ fn uncompressed_ycbcr_strips(
         }))
 }
 
-// The SubIFDs and the next directory of the chain; zero names none.
+// The SubIFDs, the next directory of the chain, EXIF and GPS; zero names none.
 fn directories_named_by(
     dng: &mut (impl Read + Seek),
     directory: &FirstDirectory,
@@ -236,15 +253,17 @@ fn directories_named_by(
 ) -> Result<Vec<Named>> {
     let sub_directories = numbers_of(dng, directory, SUB_IFDS_TAG, numbers_left)?;
     let next = read_u32(&directory.next_offset, directory.byte_order, 0).map(u64::from);
-    Ok(sub_directories
+    let mut named: Vec<Named> = sub_directories
         .into_iter()
-        .filter(|&offset| offset >= HEADER_BYTES)
         .map(Named::SubDirectory)
-        .chain(
-            next.filter(|&offset| offset >= HEADER_BYTES)
-                .map(Named::NextDirectory),
-        )
-        .collect())
+        .chain(next.map(Named::NextDirectory))
+        .collect();
+    for tag in EXIF_AND_GPS_POINTER_TAGS {
+        let pointed_to = numbers_of(dng, directory, tag, numbers_left)?;
+        named.extend(pointed_to.into_iter().map(Named::ExifOrGps));
+    }
+    named.retain(|named| named.offset() >= HEADER_BYTES);
+    Ok(named)
 }
 
 // Judged by the entry count and first entry alone, so a directory cut off further on still is one.
