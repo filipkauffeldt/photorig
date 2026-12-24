@@ -178,6 +178,10 @@ impl State {
     }
 
     pub(crate) fn field_focus_changed(&mut self, field: Field, focused: bool) {
+        // why: the drawn field menu takes the focus, which a native menu leaves in the field.
+        if !focused && self.menus.field_menu().is_some() {
+            return;
+        }
         if focused {
             self.browsing.leave_the_cursor_to_the_user();
             self.open_fields_of(self.browsing.cursor());

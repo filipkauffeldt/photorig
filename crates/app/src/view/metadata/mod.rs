@@ -21,6 +21,7 @@ use crate::metadata::{
 use crate::panels::PanelEdge;
 use crate::settings::{NameKind, NameTruncation};
 use crate::sidebar_layout::SidebarLayout;
+use crate::spelling::SpellCheck;
 use crate::state::{Browsing, Histograms, Inspector, Photos, State, selected_photos};
 use crate::theme::space;
 use crate::view::overlay_scroll::overlay_scrolled;
@@ -31,6 +32,7 @@ struct Panel<'state> {
     browsing: &'state Browsing,
     inspector: &'state Inspector,
     sidebar_layout: &'state SidebarLayout,
+    spelling: SpellCheck<'state>,
 }
 
 impl Panel<'_> {
@@ -57,6 +59,7 @@ struct InspectorParts<'a> {
     hidden_info_rows: &'a HiddenInfoRows,
     voice_memos: &'a VoiceMemos,
     file_name_truncation: NameTruncation,
+    spelling: SpellCheck<'a>,
 }
 
 impl<'a> InspectorParts<'a> {
@@ -71,6 +74,10 @@ impl<'a> InspectorParts<'a> {
             hidden_info_rows: &state.settings.general.hidden_info_rows,
             voice_memos: &state.voice_memos,
             file_name_truncation: state.settings.general.truncation_of(NameKind::File),
+            spelling: SpellCheck {
+                on: state.settings.general.check_spelling,
+                codes: state.metadata_tools.codes(),
+            },
         }
     }
 }
@@ -121,6 +128,7 @@ fn scrolling_panel(parts: &InspectorParts, popups: &mut Vec<El>) -> El {
         browsing: parts.browsing,
         inspector: parts.inspector,
         sidebar_layout: parts.sidebar_layout,
+        spelling: parts.spelling,
     };
     let sidebar = sidebar.child(info::info_rows(parts));
     if panel.photos.is_empty() {

@@ -4,10 +4,13 @@ mod staging;
 
 pub(crate) use folder_menu::{FolderMenu, FolderMenuTarget};
 
+use rune::PopupMenuRequest;
+
 enum OpenMenu {
     Photo((f32, f32)),
     Folder(FolderMenu),
     Sort,
+    Field(Box<PopupMenuRequest>),
 }
 
 pub(crate) struct Menus {

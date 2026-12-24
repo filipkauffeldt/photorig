@@ -1,7 +1,7 @@
 use rune::{El, Tx, col, text};
 use rune_kit::{Button, ButtonVariant, SegmentedControl, Switch};
 
-use super::setting_row;
+use super::{setting_row, unlabelled_row};
 use crate::build_info;
 use crate::settings::{Settings, SortOrder};
 use crate::state::State;
@@ -24,8 +24,37 @@ pub(super) fn general_settings(settings: &Settings) -> El {
         ))
         .child(sort_setting(settings))
         .child(setting_row("Reverse order", reverse_order_switch(settings)))
+        .child(setting_row(
+            "Check spelling",
+            check_spelling_switch(settings),
+        ))
+        .children(missing_dictionary_line())
         .child(setting_row("Version", version_text()))
         .child(setting_row("Diagnostics", copy_diagnostics_button()))
+}
+
+fn check_spelling_switch(settings: &Settings) -> El {
+    let on = settings.general.check_spelling;
+    let switch = Switch::new(on).label("Check spelling").hide_label();
+    let toggle = move |state: &mut State, transaction: &mut Tx| {
+        transaction.instant();
+        state.set_check_spelling(!on);
+    };
+    switch_stop("check-spelling-switch", switch, toggle)
+}
+
+// why: only Linux checks with dictionaries the user installs; the others have their own.
+fn missing_dictionary_line() -> Option<El> {
+    let missing = cfg!(target_os = "linux") && rune::spell::available_languages().is_empty();
+    missing.then(|| {
+        let line = text("No dictionary: install a Hunspell package, such as hunspell-en-us")
+            .font(type_::SMALL)
+            .color(colors().muted)
+            .wrap();
+        unlabelled_row()
+            .key("no-dictionary")
+            .child(line.grow(1.0).min_w(0.0))
+    })
 }
 
 fn version_text() -> El {

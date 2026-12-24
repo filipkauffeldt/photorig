@@ -69,6 +69,26 @@ impl State {
         }
     }
 
+    pub(crate) fn set_check_spelling(&mut self, on: bool) {
+        self.settings.general.check_spelling = on;
+        self.save_settings();
+    }
+
+    pub(crate) fn keep_spelling_languages(&mut self, languages: Vec<String>) {
+        self.settings.general.spelling_languages = languages;
+        self.save_settings();
+    }
+
+    pub(crate) fn add_spelling_word(&mut self, word: &str) {
+        rune::spell::learn(word);
+        let words = &mut self.settings.general.added_words;
+        // why: Windows and macOS keep learned words themselves; Linux holds them until exit.
+        if cfg!(target_os = "linux") && !words.iter().any(|added| added == word) {
+            words.push(word.to_owned());
+            self.save_settings();
+        }
+    }
+
     pub(crate) fn toggle_info_row(&mut self, row: InfoRow) {
         self.settings.general.hidden_info_rows.toggle(row);
         self.save_settings();

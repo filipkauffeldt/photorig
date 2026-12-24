@@ -14,7 +14,7 @@ pub(super) fn labelled_field(panel: &Panel, field: Field, popups: &mut Vec<El>) 
         (Field::DigitalSourceType, true) => {
             input_box(panel.inspector, field).child(source_type_choice(panel.inspector, popups))
         }
-        (_, true) => editable_box(panel.inspector, field),
+        (_, true) => editable_box(panel, field),
         (_, false) => read_only_box(panel, field),
     };
     col()
@@ -84,11 +84,15 @@ pub(super) fn input_box(inspector: &Inspector, field: Field) -> El {
     }
 }
 
-fn editable_box(inspector: &Inspector, field: Field) -> El {
+fn editable_box(panel: &Panel, field: Field) -> El {
+    let inspector = panel.inspector;
     let input = match is_multiline(field) {
         true => multi_line_input(inspector, field),
         false => single_line_input(inspector, field),
     };
+    let input = panel
+        .spelling
+        .apply(field, &inspector.editor(field).text.text, input);
     input_box(inspector, field).child(input)
 }
 

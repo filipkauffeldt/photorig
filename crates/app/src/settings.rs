@@ -192,6 +192,11 @@ pub(crate) struct General {
     pub(crate) hidden_info_rows: HiddenInfoRows,
     pub(crate) show_cameras_in_sidebar: bool,
     pub(crate) show_filters_in_sidebar: bool,
+    pub(crate) check_spelling: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) spelling_languages: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) added_words: Vec<String>,
 }
 
 impl Default for General {
@@ -210,6 +215,9 @@ impl Default for General {
             hidden_info_rows: HiddenInfoRows::default(),
             show_cameras_in_sidebar: true,
             show_filters_in_sidebar: false,
+            check_spelling: true,
+            spelling_languages: Vec::new(),
+            added_words: Vec::new(),
         }
     }
 }

@@ -12,6 +12,9 @@ pub(crate) fn dispatch_key(state: &mut State, event: &KeyEvent, transaction: &mu
 }
 
 fn route_key(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {
+    if state.menus.field_menu().is_some() {
+        return false;
+    }
     if state.shown_problem_details().is_some() {
         return dispatch_to_problem_details(state, event, transaction);
     }

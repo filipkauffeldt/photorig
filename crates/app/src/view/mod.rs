@@ -9,6 +9,7 @@ mod copy_fields;
 mod crop;
 mod detail_filters;
 mod export;
+pub(crate) mod field_menu;
 mod file_ops;
 mod files_not_shown;
 mod filmstrip;
@@ -97,6 +98,7 @@ pub(crate) fn window(state: &State, display_scale: f32) -> El {
         .children(context_menu::sort_menu_layer(&state.settings, &state.menus))
         .children(metadata::keyword_suggestions(state))
         .children(popups)
+        .children(field_menu::field_menu_layer(&state.menus))
         .children(toast::toast(state))
         .children(problem::problem_details_layer(state))
 }
