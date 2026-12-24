@@ -36,7 +36,7 @@ case "$kind" in
     MSYS_NO_PATHCONV=1 "$older_package" /S
     installed="$LOCALAPPDATA/PhotoRig Dev/photorig-dev.exe"
     "$helpers/dev-switch.sh" "$installed" "$(listed_for win-x64.exe)" "$older" "$newer" "$work"
-    grep -qaF "photorig-build:main:$newer:" "$installed"
+    grep -qaE "photorig-build:[0-9]+:main:$newer:" "$installed"
     ;;
   appimage)
     installed="$work/PhotoRigDev.AppImage"

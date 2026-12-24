@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-use photorig_core::Channel;
+use photorig_core::{Channel, DEV_UPDATER_FORMAT};
 
 const EXECUTABLE_ICON_RESOURCE_ID: &str = "1";
 const UNKNOWN_COMMIT: &str = "unknown";
@@ -46,7 +46,7 @@ fn embed_the_dev_build_identity() {
                 is_a_source && is_a_commit && built.parse::<u64>().is_ok(),
                 "PHOTORIG_BUILD, PHOTORIG_BUILD_COMMIT and PHOTORIG_BUILD_TIME don't name a build"
             );
-            format!("photorig-build:{source}:{commit}:{built};")
+            format!("photorig-build:{DEV_UPDATER_FORMAT}:{source}:{commit}:{built};")
         }
     };
     println!("cargo::rustc-env=PHOTORIG_BUILD_MARKER={marker}");

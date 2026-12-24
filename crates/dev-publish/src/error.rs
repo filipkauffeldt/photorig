@@ -31,7 +31,7 @@ pub(crate) enum PublishError {
     NotOneOfEach,
     #[error("it says it was built in the future")]
     BuiltInTheFuture,
-    #[error("{} is not a build of {expected}", path.display())]
+    #[error("{} is not a build of {expected} with this updater", path.display())]
     WrongBuild { path: PathBuf, expected: String },
     #[error("GITHUB_REPOSITORY is not set")]
     NoRepository,

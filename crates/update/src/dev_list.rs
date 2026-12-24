@@ -2,6 +2,7 @@
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
+use photorig_core::DEV_UPDATER_FORMAT;
 use semver::Version;
 use serde::{Deserialize, Serialize};
 
@@ -64,12 +65,16 @@ pub struct DevIdentity {
 }
 
 impl DevIdentity {
-    /// Reads `photorig-build:<source>:<commit>:<built>;`, which `crates/app/build.rs` compiles in.
+    /// Reads `photorig-build:<format>:<source>:<commit>:<built>;`, which `crates/app/build.rs`
+    /// compiles in. A build of another format updates differently and has no identity here.
     pub fn from_marker(marker: &str) -> Option<Self> {
         let mut fields = marker
             .strip_prefix(MARKER_START)?
             .strip_suffix(';')?
             .split(':');
+        if fields.next()?.parse() != Ok(DEV_UPDATER_FORMAT) {
+            return None;
+        }
         let (source, commit, built) = (fields.next()?, fields.next()?, fields.next()?);
         if fields.next().is_some() {
             return None;
@@ -83,7 +88,7 @@ impl DevIdentity {
 
     pub fn marker(&self) -> String {
         format!(
-            "{MARKER_START}{}:{}:{};",
+            "{MARKER_START}{DEV_UPDATER_FORMAT}:{}:{}:{};",
             self.source, self.commit, self.built
         )
     }
@@ -404,13 +409,17 @@ mod tests {
             DevIdentity::from_marker(&identity.marker()),
             Some(identity.clone())
         );
+        let start = format!("photorig-build:{DEV_UPDATER_FORMAT}");
         for broken in [
             String::new(),
-            "photorig-build:main:abc:5;".to_owned(),
-            format!("photorig-build:dev:{COMMIT}:5;"),
-            format!("photorig-build:main:{COMMIT};"),
-            format!("photorig-build:main:{COMMIT}:5:6;"),
-            format!("photorig-build:main:{COMMIT}:5"),
+            format!("{start}:main:abc:5;"),
+            format!("{start}:dev:{COMMIT}:5;"),
+            format!("{start}:main:{COMMIT};"),
+            format!("{start}:main:{COMMIT}:5:6;"),
+            format!("{start}:main:{COMMIT}:5"),
+            // As built before the list had a format, and by a later one.
+            format!("photorig-build:main:{COMMIT}:5;"),
+            format!("photorig-build:{}:main:{COMMIT}:5;", DEV_UPDATER_FORMAT + 1),
         ] {
             assert_eq!(DevIdentity::from_marker(&broken), None, "{broken}");
         }
