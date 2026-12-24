@@ -1,9 +1,10 @@
 use std::rc::Rc;
 
+use photorig_core::Channel;
 use rune::{El, GrowthSpec, ScrollSpec, Tx, col, el, row, spacer, text};
 use rune_kit::{Link, LinkUnderline, LinkVariant, TextInput};
 
-use super::updates::update_controls;
+use super::updates::{build_line, update_controls};
 use crate::build_info;
 use crate::licence_text::reflowed_for_reading;
 use crate::notices::{PHOTORIG_LICENCE, PHOTORIG_LICENCE_NAME, Part, PartGroup, third_party_parts};
@@ -18,40 +19,30 @@ const COPYRIGHT: &str = "Copyright © 2026 Filip Kauffeldt";
 const LICENSED_UNDER: &str = "Licensed under GPL-3.0-or-later";
 const SOURCE_CODE: &str = "Source code";
 
-pub(super) fn about_settings(state: &State, window: &SettingsWindow) -> El {
+pub(super) fn about_settings(state: &State, window: &SettingsWindow, popups: &mut Vec<El>) -> El {
     col()
         .w_full()
         .grow(1.0)
         .min_h(0.0)
         .gap(space::XL)
-        .child(identity_and_updates(state))
+        .child(identity_and_updates(state, popups))
         .child(licences(window))
 }
 
-fn identity_and_updates(state: &State) -> El {
+fn identity_and_updates(state: &State, popups: &mut Vec<El>) -> El {
     row()
         .w_full()
         .gap(space::L)
-        .child(identity())
+        .child(identity(state))
         .child(spacer())
-        .child(update_controls(state))
+        .child(update_controls(state, popups))
 }
 
-fn identity() -> El {
-    let name_and_version = row()
-        .gap(space::M)
-        .center_y()
-        .child(text(PHOTORIG).font(type_::TITLE).color(colors().text))
-        .child(
-            text(build_info::version_with_commit())
-                .key("about-version")
-                .font(type_::MONO)
-                .color(colors().muted)
-                .selectable(true),
-        );
+fn identity(state: &State) -> El {
     col()
+        .min_w(0.0)
         .gap(space::XS)
-        .child(name_and_version)
+        .children(name_and_build(state))
         .child(text(COPYRIGHT).font(type_::SECONDARY).color(colors().muted))
         .child(
             text(LICENSED_UNDER)
@@ -59,6 +50,30 @@ fn identity() -> El {
                 .color(colors().muted),
         )
         .child(source_code_link())
+}
+
+fn name_and_build(state: &State) -> Vec<El> {
+    let name = |name: &'static str| text(name).font(type_::TITLE).color(colors().text);
+    let build = |line: String| {
+        text(line)
+            .key("about-version")
+            .font(type_::MONO)
+            .color(colors().muted)
+            .selectable(true)
+    };
+    match &state.updates.dev {
+        Some(dev) => vec![
+            name(Channel::Dev.app_name()),
+            build(build_line(dev)).truncate(),
+        ],
+        None => vec![
+            row()
+                .gap(space::M)
+                .center_y()
+                .child(name(PHOTORIG))
+                .child(build(build_info::version_with_commit())),
+        ],
+    }
 }
 
 fn source_code_link() -> El {

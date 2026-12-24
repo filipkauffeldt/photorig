@@ -7,10 +7,7 @@ use crate::view::overlay_scroll::overlay_scrolled;
 
 pub(super) fn release_notes_sheet(updates: &Updates) -> El {
     let (title, notes) = match updates.status.offer() {
-        Some(offer) => (
-            format!("What's new in PhotoRig {}", offer.version),
-            offer.notes.clone(),
-        ),
+        Some(offer) => (format!("What's new in {}", offer.name), offer.notes.clone()),
         None => (String::new(), String::new()),
     };
     col()

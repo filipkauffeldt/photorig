@@ -8,7 +8,12 @@ use crate::state::{
 use crate::theme::{colors, kit, size, space, type_};
 
 pub(crate) fn update_reading(state: &State, place: UpdatePlace) -> Option<UpdateReading> {
-    read_update_status(&state.updates.status, place, state.restart_wait())
+    read_update_status(
+        &state.updates.status,
+        place,
+        state.restart_wait(),
+        &state.updates.running_name(),
+    )
 }
 
 pub(crate) fn update_status(state: &State, reading: &UpdateReading, place: UpdatePlace) -> El {
@@ -16,7 +21,12 @@ pub(crate) fn update_status(state: &State, reading: &UpdateReading, place: Updat
     col()
         .w_full()
         .gap(space::M)
-        .child(status_line(reading, place, prefix))
+        .child(status_line(
+            reading,
+            place,
+            prefix,
+            state.updates.dev.is_some(),
+        ))
         .children(
             reading
                 .percent
@@ -32,7 +42,8 @@ fn key_prefix(place: UpdatePlace) -> &'static str {
     }
 }
 
-fn status_line(reading: &UpdateReading, place: UpdatePlace, prefix: &str) -> El {
+// A Dev line carries a pull request's title, which must not push the reason out of sight.
+fn status_line(reading: &UpdateReading, place: UpdatePlace, prefix: &str, is_dev: bool) -> El {
     let line = text(reading.line.clone())
         .key(format!("{prefix}update-text"))
         .w_full();
@@ -41,11 +52,13 @@ fn status_line(reading: &UpdateReading, place: UpdatePlace, prefix: &str) -> El 
             .font(notice_title_font())
             .color(kit().c.text_base)
             .wrap(),
-        UpdatePlace::About => line
-            .font(type_::SECONDARY)
-            .color(about_line_color(reading))
-            .truncate()
-            .help(reading.line.clone()),
+        UpdatePlace::About => {
+            let line = line.font(type_::SECONDARY).color(about_line_color(reading));
+            match is_dev {
+                true => line.wrap(),
+                false => line.truncate().help(reading.line.clone()),
+            }
+        }
     }
 }
 
@@ -121,6 +134,7 @@ fn button_size(place: UpdatePlace) -> ControlSize {
 fn describe(action: UpdateAction) -> (&'static str, &'static str, bool) {
     match action {
         UpdateAction::Update => ("Update", "update-start", true),
+        UpdateAction::SwitchToMain => ("Switch to main", "update-switch-to-main", true),
         UpdateAction::TryAgain => ("Try again", "update-try-again", true),
         UpdateAction::RestartToUpdate => ("Restart to update", "update-restart", true),
         UpdateAction::WhatsNew => ("What's new", "update-notes", false),
@@ -130,7 +144,9 @@ fn describe(action: UpdateAction) -> (&'static str, &'static str, bool) {
 
 fn take_update_action(state: &mut State, action: UpdateAction) {
     match action {
-        UpdateAction::Update | UpdateAction::TryAgain => state.updates.download_offered_update(),
+        UpdateAction::Update | UpdateAction::SwitchToMain | UpdateAction::TryAgain => {
+            state.updates.download_offered_update()
+        }
         UpdateAction::RestartToUpdate => state.restart_to_update(),
         UpdateAction::WhatsNew => state.open_release_notes(),
         UpdateAction::Later => state.updates.put_off_the_update_notice(),

@@ -14,6 +14,7 @@ use photorig_meta::{
 };
 use photorig_preview::{FocusArea, FocusPoints};
 use photorig_transfer::{AuthMethod, DestinationPreset, JobId, Protocol};
+use photorig_update::{DevBuild, DevIdentity, DevList, DevPullRequest, DevSource};
 use rune::{InputCause, TextEdit, Tx};
 
 use crate::info_rows::InfoRow;
@@ -34,7 +35,7 @@ use crate::state::{
     TemplateSource, UpdateStatus, UploadJobView, UploadMark, UploadPhase, filterable_ratings,
 };
 use crate::template_draft::EditorTab;
-use crate::update_source::{Installed, UpdateOffer, UpdateProblem, UpdateSource};
+use crate::update_source::{Installed, OfferKind, UpdateOffer, UpdateProblem, UpdateSource};
 use crate::upload::marks_file::{KeptMark, SendAttempt, SendDetails};
 
 type Scene = (&'static str, fn(&mut State));
@@ -138,6 +139,13 @@ pub(crate) const SCENES: &[Scene] = &[
     ("update-notice-opened", show_notice_of_an_opened_disk_image),
     ("update-whats-new", show_whats_new),
     ("update-dev", show_about_in_a_development_build),
+    (
+        "dev-about-switch",
+        show_dev_about_with_a_pull_request_picked,
+    ),
+    ("dev-about-picker", show_dev_about_with_the_picker_open),
+    ("dev-about-merged", show_dev_about_on_a_merged_pull_request),
+    ("dev-notice-merged", show_notice_of_a_merged_pull_request),
 ];
 
 fn show_marked_grid(state: &mut State) {
@@ -1147,6 +1155,8 @@ fn show_upload_settings(state: &mut State) {
     state.start_editing_preset(0);
 }
 
+// 20 December 2026, 12:00 UTC.
+const SAMPLE_DEV_BUILT: u64 = 1_797_768_000;
 const SCENE_HOST_KEY_FINGERPRINT: &str = "SHA256:k3Qv9TfA2mXcLp0eHs7WbN4ryG1uZq8dEj5oVt6i";
 
 fn edit_the_sftp_destination_of_a_desk(state: &mut State) {
@@ -1434,6 +1444,118 @@ fn show_clipped_highlights(state: &mut State) {
     );
 }
 
+fn sample_dev_build(commit: &str, built: u64) -> DevBuild {
+    DevBuild {
+        commit: commit.repeat(8),
+        built,
+        run: 1,
+        files: Vec::new(),
+    }
+}
+
+fn sample_dev_list() -> DevList {
+    let pull_request = |number, title: &str, build| DevPullRequest {
+        number,
+        title: title.to_owned(),
+        build,
+    };
+    let pulls = vec![
+        pull_request(
+            291,
+            "Sort the grid by rating",
+            Some(sample_dev_build("9d04c", SAMPLE_DEV_BUILT)),
+        ),
+        pull_request(
+            288,
+            "Keep the loupe zoom between photos",
+            Some(sample_dev_build("5aa8e", SAMPLE_DEV_BUILT)),
+        ),
+        pull_request(285, "Read voice memos from a second card slot", None),
+    ];
+    let main = sample_dev_build("c41f7", SAMPLE_DEV_BUILT);
+    DevList::new(SAMPLE_DEV_BUILT + 3600, Some(main), pulls)
+}
+
+struct StillDevBuilds {
+    running: DevSource,
+}
+
+impl UpdateSource for StillDevBuilds {
+    fn check(&self) -> Result<Option<UpdateOffer>, UpdateProblem> {
+        Ok(None)
+    }
+
+    fn download(
+        &self,
+        _: &std::sync::mpsc::Sender<photorig_update::DownloadProgress>,
+    ) -> Result<(), UpdateProblem> {
+        Ok(())
+    }
+
+    fn install(&self) -> Result<Installed, UpdateProblem> {
+        Err(UpdateProblem::NothingDownloaded)
+    }
+
+    fn start_new_version(
+        &self,
+        _relaunch: &photorig_update::Relaunch,
+    ) -> Result<(), UpdateProblem> {
+        Err(UpdateProblem::NothingDownloaded)
+    }
+
+    fn running_dev_build(&self) -> Option<DevIdentity> {
+        Some(DevIdentity {
+            source: self.running,
+            commit: "5e7b2".repeat(8),
+            built: SAMPLE_DEV_BUILT - 86_400,
+        })
+    }
+
+    fn dev_list(&self) -> Option<Arc<DevList>> {
+        Some(Arc::new(sample_dev_list()))
+    }
+}
+
+const SAMPLE_DEV_PULL_REQUEST: DevSource = DevSource::PullRequest(288);
+
+fn show_dev_builds(state: &mut State, running: DevSource, status: UpdateStatus) {
+    mark_the_first_photos(state);
+    state
+        .updates
+        .use_source(Arc::new(StillDevBuilds { running }));
+    state.settings.updates.check_at_startup = Some(true);
+    state.updates.status = status;
+    state.open_settings(SettingsTab::About);
+}
+
+fn show_dev_about_with_a_pull_request_picked(state: &mut State) {
+    show_dev_builds(state, DevSource::Main, UpdateStatus::UpToDate);
+    state.updates.pick_build(SAMPLE_DEV_PULL_REQUEST);
+}
+
+fn show_dev_about_with_the_picker_open(state: &mut State) {
+    show_dev_about_with_a_pull_request_picked(state);
+    state.updates.open_build_picker(true);
+}
+
+fn merged_offer() -> UpdateStatus {
+    UpdateStatus::Available(UpdateOffer {
+        name: crate::dev_builds::name_of(DevSource::Main, Some(&sample_dev_list())),
+        notes: String::new(),
+        kind: OfferKind::MainAfter {
+            closed_pull_request: 279,
+        },
+    })
+}
+
+fn show_dev_about_on_a_merged_pull_request(state: &mut State) {
+    show_dev_builds(state, DevSource::PullRequest(279), merged_offer());
+}
+
+fn show_notice_of_a_merged_pull_request(state: &mut State) {
+    show_update_notice(state, merged_offer());
+}
+
 struct StillUpdates;
 
 impl UpdateSource for StillUpdates {
@@ -1462,7 +1584,8 @@ impl UpdateSource for StillUpdates {
 
 fn sample_update_offer() -> UpdateOffer {
     UpdateOffer {
-        version: "0.2.0".to_owned(),
+        name: "PhotoRig 0.2.0".to_owned(),
+        kind: OfferKind::Release,
         notes: readable_release_notes(
             "## What's Changed\n\
              * Ingest skips cards it has already copied by @filipkauffeldt in https://github.com/filipkauffeldt/photorig/pull/118\n\

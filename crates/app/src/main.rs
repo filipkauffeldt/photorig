@@ -17,6 +17,7 @@ mod crop_tool;
 mod decode;
 mod desktop_entry;
 mod detail_region;
+mod dev_builds;
 mod diagnostics;
 mod dispatch;
 mod display_color;

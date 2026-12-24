@@ -1,8 +1,17 @@
+use photorig_update::DevIdentity;
+
 pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub(crate) const COMMIT: &str = env!("PHOTORIG_GIT_COMMIT");
 
 const REPOSITORY_URL: &str = "https://github.com/filipkauffeldt/photorig";
 const UNKNOWN_COMMIT: &str = "unknown";
+
+pub(crate) fn dev_identity() -> Option<DevIdentity> {
+    // The publisher reads the marker out of the program, so it must stay in it whole.
+    let marker = std::hint::black_box(env!("PHOTORIG_BUILD_MARKER"));
+    let built = env!("PHOTORIG_BUILD_SECONDS").parse().ok()?;
+    DevIdentity::from_marker(marker, built)
+}
 
 pub(crate) fn source_code_url() -> String {
     source_code_url_at(COMMIT)
