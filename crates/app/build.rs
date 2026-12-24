@@ -1,14 +1,14 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-const EXECUTABLE_ICON: &str = "../../assets/icon/photorig.ico";
+use photorig_core::Channel;
+
 const EXECUTABLE_ICON_RESOURCE_ID: &str = "1";
-const PRODUCT_NAME: &str = "PhotoRig";
 const UNKNOWN_COMMIT: &str = "unknown";
 
 fn main() -> std::io::Result<()> {
     println!("cargo::rerun-if-changed=build.rs");
-    println!("cargo::rerun-if-changed={EXECUTABLE_ICON}");
+    println!("cargo::rerun-if-changed={}", executable_icon());
     embed_the_git_commit();
     match std::env::var("CARGO_CFG_TARGET_OS").as_deref() {
         Ok("windows") => embed_windows_resources(),
@@ -46,8 +46,16 @@ fn git_output(arguments: &[&str]) -> Option<String> {
 
 fn embed_windows_resources() -> std::io::Result<()> {
     winresource::WindowsResource::new()
-        .set_icon_with_id(EXECUTABLE_ICON, EXECUTABLE_ICON_RESOURCE_ID)
-        .set("ProductName", PRODUCT_NAME)
-        .set("FileDescription", PRODUCT_NAME)
+        .set_icon_with_id(executable_icon(), EXECUTABLE_ICON_RESOURCE_ID)
+        .set("ProductName", Channel::CURRENT.app_name())
+        .set("FileDescription", Channel::CURRENT.app_name())
         .compile()
+}
+
+fn executable_icon() -> &'static str {
+    match Channel::CURRENT {
+        Channel::Release => "../../assets/icon/photorig.ico",
+        Channel::Dev => "../../assets/icon/photorig-dev.ico",
+        Channel::Local => "../../assets/icon/photorig-local.ico",
+    }
 }

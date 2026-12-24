@@ -19,6 +19,24 @@ FRONT_Y = 20.0
 TAN_22_5 = math.tan(math.pi / 8.0)
 
 
+def palette(colors):
+    return tuple(
+        tuple(int(color[at : at + 2], 16) / 255 for at in (1, 3, 5))
+        for color in colors.split()
+    )
+
+
+# The front card, its edge, the middle card and the back one, per icon file name.
+RELEASE_PALETTE = (
+    (0.929, 0.929, 0.929),
+    (0.78, 0.78, 0.81),
+    (0.588, 0.588, 0.627),
+    (0.314, 0.314, 0.345),
+)
+DEV_PALETTE = palette("#3b8cff #2f74dd #2459b0 #1a3a72")
+LOCAL_PALETTE = palette("#ff9a2e #de8020 #b3611a #6e3b12")
+
+
 def fmt(value):
     text = f"{value:.3f}".rstrip("0").rstrip(".")
     return "0" if text == "-0" else text
@@ -250,8 +268,9 @@ def sd_notch(px, py, ox, oy, deep=False):
     return max(d_right, d_top, d_bot)
 
 
-def sample_icon(px, py, small_mode):
+def sample_icon(px, py, small_mode, colors):
     # Returns (r, g, b, a) in 0..1 at coordinates in 0..64 space
+    front, front_edge, middle, back = colors
     gap = 3.0 if small_mode else GAP
     fx, fy = FRONT_X, FRONT_Y
     mx, my = fx + STEP_X, fy + STEP_Y
@@ -274,23 +293,23 @@ def sample_icon(px, py, small_mode):
     # Subtle dark hairline edge on front card only (keeps light taskbars crisp without showing on dark)
     if d_front <= 0.0:
         if d_front >= -0.9 and not small_mode:
-            return (0.78, 0.78, 0.81, 1.0)
-        return (0.929, 0.929, 0.929, 1.0)
+            return (*front_edge, 1.0)
+        return (*front, 1.0)
 
     d_mid_outer = sd_chamfered_card(px, py, mx, my)
     d_mid = max(d_mid_outer, gap - d_front_outer)
     if d_mid <= 0.0:
-        return (0.588, 0.588, 0.627, 1.0)
+        return (*middle, 1.0)
 
     d_back_outer = sd_chamfered_card(px, py, bx, by)
     d_back = max(d_back_outer, gap - d_mid_outer, gap - d_front_outer)
     if d_back <= 0.0:
-        return (0.314, 0.314, 0.345, 1.0)
+        return (*back, 1.0)
 
     return (0.0, 0.0, 0.0, 0.0)
 
 
-def render(size, ss=6):
+def render(size, colors, ss=6):
     small_mode = size <= 24
     scale = 64.0 / size
     rows = []
@@ -303,7 +322,7 @@ def render(size, ss=6):
                 py = (j + (sj + 0.5) / ss) * scale
                 for si in range(ss):
                     px = (i + (si + 0.5) / ss) * scale
-                    r, g, b, a = sample_icon(px, py, small_mode)
+                    r, g, b, a = sample_icon(px, py, small_mode, colors)
                     ar += r * a
                     ag += g * a
                     ab += b * a
@@ -353,17 +372,14 @@ def dib(size, rows):
     return header + pixels + bytes(mask_stride * size)
 
 
-def write_icons():
+def write_ico(name, colors):
     sizes = [16, 20, 24, 32, 40, 48, 64, 256]
     images = []
     for size in sizes:
         ss = 3 if size == 256 else (6 if size >= 48 else 8)
-        rows = render(size, ss=ss)
+        rows = render(size, colors, ss=ss)
         data = png(size, rows)
         images.append((size, data if size >= 256 else dib(size, rows)))
-        if size == 256:
-            with open(os.path.join(OUT, "photorig-256.png"), "wb") as handle:
-                handle.write(data)
 
     header = struct.pack("<HHH", 0, 1, len(images))
     offset = 6 + 16 * len(images)
@@ -375,21 +391,30 @@ def write_icons():
             "<BBBBHHII", dim, dim, 0, 0, 1, 32, len(data), offset + len(blobs)
         )
         blobs += data
-    with open(os.path.join(OUT, "photorig.ico"), "wb") as handle:
+    with open(os.path.join(OUT, f"{name}.ico"), "wb") as handle:
         handle.write(header + entries + blobs)
 
 
-def write_hicolor_icons():
+def write_png(path, size, colors):
+    ss = 3 if size >= 256 else (6 if size >= 48 else 8)
+    with open(path, "wb") as handle:
+        handle.write(png(size, render(size, colors, ss=ss)))
+
+
+def write_hicolor_icons(name, colors):
     for size in [16, 22, 24, 32, 48, 64, 128, 256, 512]:
-        ss = 3 if size >= 256 else (6 if size >= 48 else 8)
         folder = os.path.join(OUT, "hicolor", f"{size}x{size}", "apps")
         os.makedirs(folder, exist_ok=True)
-        with open(os.path.join(folder, "photorig.png"), "wb") as handle:
-            handle.write(png(size, render(size, ss=ss)))
+        write_png(os.path.join(folder, f"{name}.png"), size, colors)
 
 
 if __name__ == "__main__":
     write_svgs()
-    write_icons()
-    write_hicolor_icons()
+    write_png(os.path.join(OUT, "photorig-256.png"), 256, RELEASE_PALETTE)
+    write_ico("photorig", RELEASE_PALETTE)
+    write_hicolor_icons("photorig", RELEASE_PALETTE)
+    write_ico("photorig-dev", DEV_PALETTE)
+    write_hicolor_icons("photorig-dev", DEV_PALETTE)
+    # A local build has no package, so only its executable needs an icon.
+    write_ico("photorig-local", LOCAL_PALETTE)
     print("ok")
