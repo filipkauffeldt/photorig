@@ -5,8 +5,8 @@ use std::ops::ControlFlow;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 
-use photorig_core::ImageRecord;
 use photorig_core::path::display_path;
+use photorig_core::{ImageRecord, another_clip_has_the_name, clip_picture_beside, is_video_path};
 use photorig_ingest::rename_without_replacing;
 use rune::TrashError;
 
@@ -158,6 +158,7 @@ pub(crate) fn file_set_of(record: &ImageRecord) -> Vec<PathBuf> {
     let mut paths = vec![record.path.clone()];
     paths.extend(record.companion.clone());
     paths.extend(record.voice_memo.clone());
+    paths.extend(clip_picture_of(&record.path));
     let mut sidecars = Vec::new();
     // Not the voice memo: beside a video, the `a.xmp` that `a.wav` points at is another file's.
     for photo in std::iter::once(&record.path).chain(&record.companion) {
@@ -168,6 +169,11 @@ pub(crate) fn file_set_of(record: &ImageRecord) -> Vec<PathBuf> {
     }
     paths.extend(sidecars);
     paths
+}
+
+// A clip of another format under the same name may be the picture's owner, so then it stays.
+fn clip_picture_of(path: &Path) -> Option<PathBuf> {
+    clip_picture_beside(path).filter(|_| is_video_path(path) && !another_clip_has_the_name(path))
 }
 
 pub(crate) fn base_name_of(path: &Path) -> String {
@@ -1065,6 +1071,43 @@ mod tests {
         assert_eq!(
             photo.files,
             ["a.NEF", "a.jpg", "a.WAV", "a.xmp"].map(|name| folder.path().join(name))
+        );
+    }
+
+    #[test]
+    fn a_clips_picture_follows_it_unless_a_clip_of_another_format_shares_the_name() {
+        let folder = tempfile::tempdir().unwrap();
+        for name in [
+            "a.MP4", "a.THM", "b.MP4", "b.MOV", "b.THM", "c.MP4", "c.thm",
+        ] {
+            std::fs::write(folder.path().join(name), b"x").unwrap();
+        }
+
+        for name in ["a.MP4", "b.MP4", "c.MP4"] {
+            rename_photo(
+                &photo_in(folder.path(), name),
+                &format!("new_{}", &name[..1]),
+            )
+            .unwrap();
+        }
+
+        // Lowercased: a file system may ignore the case, but each file must be there once.
+        let mut names: Vec<String> = std::fs::read_dir(folder.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().to_lowercase())
+            .collect();
+        names.sort();
+        assert_eq!(
+            names,
+            [
+                "b.mov",
+                "b.thm",
+                "new_a.mp4",
+                "new_a.thm",
+                "new_b.mp4",
+                "new_c.mp4",
+                "new_c.thm"
+            ]
         );
     }
 
