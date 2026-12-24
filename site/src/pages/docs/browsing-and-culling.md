@@ -64,6 +64,8 @@ The crop is written as Lightroom's crop settings (`crs:`), to the sidecar of a R
 
 Cropping a DNG changes its crop settings only; other Camera Raw edits in it stay as they are. Adobe software cuts a crop into the previews it renders, so PhotoRig draws a DNG's crop, and lets you change it, only where the preview shows the whole photo. Otherwise it says why it can't: the preview is already cropped or may be, it doesn't show the whole RAW frame, or the crop is part of the image.
 
+To give a burst or a row of portraits the same crop, choose **Copy crop** on one photo, select the others and choose **Paste crop**; one undo takes back the whole paste. The crop lands where you see it, whichever way the camera was held. Photos shown in another shape, such as a portrait among landscapes, are skipped, as are videos and photos that cannot be cropped. Neither command has a shortcut until you set one in **Settings → Keyboard**.
+
 A RAW + JPEG pair whose two pictures have different shapes cannot be cropped, and neither can a video.
 
 ## Tagging, ratings, and color labels
