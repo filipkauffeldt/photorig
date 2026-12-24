@@ -7,9 +7,10 @@ use std::sync::{Arc, Mutex, mpsc};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use photorig_update::{
-    DownloadProgress, InstallKind, UpdateCheck, UpdateError, UpdateFeed, check_for_update,
-    download_update,
+    DevBuild, DevFile, DevList, DevSource, DownloadProgress, InstallKind, UpdateCheck, UpdateError,
+    UpdateFeed, check_for_update, dev_update, download_update, fetch_dev_list,
 };
+use sha2::{Digest, Sha256};
 
 struct TestKey {
     public_key: String,
@@ -350,6 +351,76 @@ fn a_feed_that_is_not_json_is_malformed() {
     let check = check_for_update(&feed(&server, &key), "0.1.0", &rpm_install());
 
     assert!(matches!(check, Err(UpdateError::MalformedManifest { .. })));
+}
+
+fn publish_dev_list(server: &FakeReleaseServer, key: &TestKey, listed: &[u8], signature: &str) {
+    let file = DevFile {
+        format: "rpm".to_owned(),
+        name: "photorig-dev-main-0123456-linux-x86_64.rpm".to_owned(),
+        size: listed.len() as u64,
+        sha256: Sha256::digest(listed)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect(),
+        signature: signature.to_owned(),
+    };
+    let main = DevBuild {
+        commit: "0123456789abcdef0123456789abcdef01234567".to_owned(),
+        built: 100,
+        run: 1,
+        files: vec![file],
+    };
+    let list = serde_json::to_vec(&DevList::new(200, Some(main), Vec::new()))
+        .expect("the list serializes");
+    let signed =
+        serde_json::json!({ "list": STANDARD.encode(&list), "signature": key.sign(&list) });
+    server.serve("/dev-list.json", signed.to_string().into_bytes());
+}
+
+fn download_listed_main(server: &FakeReleaseServer, key: &TestKey) -> Result<Vec<u8>, UpdateError> {
+    let feed = UpdateFeed::new(&server.url("/dev-list.json"), &key.public_key)
+        .expect("the test key decodes");
+    let list = fetch_dev_list(&feed)?;
+    let build = list.build_of(DevSource::Main).expect("main is listed");
+    let update = dev_update(&feed, build, &rpm_install())?;
+    let (progress_sender, _progress) = mpsc::channel();
+    let downloaded = download_update(&feed, &update, &progress_sender)?;
+    Ok(std::fs::read(downloaded.path()).expect("the download is on disk"))
+}
+
+#[test]
+fn a_dev_build_downloads_only_as_the_file_its_list_names() {
+    let key = TestKey::generate();
+    let server = FakeReleaseServer::start();
+    let listed = signed_release(&key);
+    let file_path = "/photorig-dev-main-0123456-linux-x86_64.rpm";
+    assert!(matches!(
+        download_listed_main(&server, &key),
+        Err(UpdateError::NoDevBuilds)
+    ));
+
+    publish_dev_list(&server, &key, &listed.package_bytes, &listed.signature);
+    assert!(matches!(
+        download_listed_main(&server, &key),
+        Err(UpdateError::DevBuildGone)
+    ));
+    server.serve(file_path, listed.package_bytes.clone());
+    assert_eq!(
+        download_listed_main(&server, &key).expect("the listed file verifies"),
+        listed.package_bytes
+    );
+
+    let mut other = listed.package_bytes.clone();
+    other[0] ^= 1;
+    let longer = [listed.package_bytes.as_slice(), b"more"].concat();
+    for served in [other, longer] {
+        publish_dev_list(&server, &key, &listed.package_bytes, &key.sign(&served));
+        server.serve(file_path, served);
+        assert!(matches!(
+            download_listed_main(&server, &key),
+            Err(UpdateError::SignatureMismatch)
+        ));
+    }
 }
 
 #[cfg(target_os = "linux")]

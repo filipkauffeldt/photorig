@@ -1,3 +1,5 @@
+use photorig_core::Channel;
+
 use crate::UpdateError;
 use crate::signature::ReleaseKey;
 use crate::version::parse_version;
@@ -6,6 +8,17 @@ pub const RELEASE_MANIFEST_URL: &str =
     "https://github.com/filipkauffeldt/photorig/releases/latest/download/latest.json";
 
 pub const RELEASE_PUBLIC_KEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDMwMjQ0N0MxOTg1NDQzNkYKUldSdlExU1l3VWNrTUVrbCt4bHpvSGZFS2hPeXNzNEJ6dzYyejI4RXJmYlMwYmphUDg5OTNJUVoK";
+
+/// Where PhotoRig Dev finds its signed list, and the key it trusts. No other channel has either.
+pub const fn dev_address_and_key(channel: Channel) -> Option<(&'static str, &'static str)> {
+    match channel {
+        Channel::Dev => Some((
+            "https://github.com/filipkauffeldt/photorig/releases/download/dev-builds/dev-list.json",
+            "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEREMkYzMTEzMjM4NUU1OTIKUldTUzVZVWpFekV2M1N3SGxUbGtkSlpjK0J5Znh3WHo2ckVvcGVhZmRIekc2T2J0bE5FMjlPWUIK",
+        )),
+        Channel::Release | Channel::Local => None,
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct UpdateFeed {
@@ -27,6 +40,19 @@ impl UpdateFeed {
             manifest_url: manifest_url.to_owned(),
             release_key: ReleaseKey::decode(public_key)?,
         })
+    }
+
+    /// The Dev feed, in a Dev build. A constant, so no other build carries the address or key.
+    pub fn dev() -> Option<Self> {
+        const ADDRESS_AND_KEY: Option<(&str, &str)> = dev_address_and_key(Channel::CURRENT);
+        ADDRESS_AND_KEY.map(|(address, key)| {
+            Self::new(address, key).expect("the built-in Dev key is a valid public key")
+        })
+    }
+
+    pub(crate) fn address_beside(&self, file_name: &str) -> String {
+        let folder = (self.manifest_url.rsplit_once('/')).map_or("", |(folder, _)| folder);
+        format!("{folder}/{file_name}")
     }
 
     pub fn manifest_url(&self) -> &str {
@@ -92,6 +118,16 @@ mod tests {
     fn the_release_feed_uses_the_built_in_key() {
         let feed = UpdateFeed::releases();
         assert_eq!(feed.manifest_url(), RELEASE_MANIFEST_URL);
+    }
+
+    #[test]
+    fn only_the_dev_channel_has_a_dev_feed() {
+        for channel in [Channel::Release, Channel::Local] {
+            assert_eq!(dev_address_and_key(channel), None);
+        }
+        let (address, key) = dev_address_and_key(Channel::Dev).expect("Dev has a feed");
+        assert!(UpdateFeed::new(address, key).is_ok());
+        assert_ne!(key, RELEASE_PUBLIC_KEY);
     }
 
     #[test]

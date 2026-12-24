@@ -15,11 +15,27 @@ pub(crate) enum PackageFormat {
     Rpm,
 }
 
+impl PackageFormat {
+    pub(crate) fn named(name: &str) -> Option<Self> {
+        ALL_FORMATS
+            .into_iter()
+            .find(|&format| manifest_format_name(format) == name)
+    }
+}
+
+/// What the signed Dev list says a file holds, so that no other signed file passes for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ExpectedContents {
+    pub(crate) size: u64,
+    pub(crate) sha256: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PackageLink {
     pub(crate) format: PackageFormat,
     pub(crate) url: String,
     pub(crate) signature: String,
+    pub(crate) expected: Option<ExpectedContents>,
 }
 
 #[derive(Clone, Debug)]
@@ -109,6 +125,7 @@ fn package_link(
         format,
         url: entry.url.clone(),
         signature: entry.signature.trim().to_owned(),
+        expected: None,
     }))
 }
 

@@ -56,7 +56,7 @@ pub(crate) fn decide_update(
     }
 }
 
-fn available_update(
+pub(crate) fn available_update(
     manifest: &ReleaseManifest,
     install_kind: &InstallKind,
 ) -> Result<AvailableUpdate, UpdateError> {
@@ -107,6 +107,7 @@ mod tests {
                     format: *format,
                     url: format!("https://example.com/{format:?}"),
                     signature: "c2ln".to_owned(),
+                    expected: None,
                 })
                 .collect(),
         }
