@@ -1,18 +1,20 @@
 name: Dev builds
 
-# Keeps the "PhotoRig Dev" pre-release, which PhotoRig Dev updates itself from: a build of main and
-# one of every open pull request from this repository, never a fork's. The builds are the installers
-# the Package workflow made. Every 12 hours, and by hand, it publishes a new signed list if
-# something changed.
+# Publishes what PhotoRig Dev updates itself from: a build of main and one of every open pull request
+# from this repository, never a fork's. The builds are the installers the Package workflow made.
+# Every 12 hours, and by hand, if something changed, it makes a "PhotoRig Dev" pre-release with the
+# files (releases are immutable, so one per publish, tag dev-builds-<number>) and writes the signed
+# list that names it to the branch dev-builds.
 #
 # The job that has the signing key runs nothing from a pull request: it checks out main, and takes
 # the installers only as files to sign. On a pull request that changes this workflow or its tools,
 # only the first job runs, which needs no key and publishes nothing.
 #
-# To take back a bad publish: delete dev-list.json from the pre-release (PhotoRig Dev then says
-# there are no Dev builds), or delete the whole pre-release, and disable this workflow. Close or
-# revert the change that was bad; the next run lists only what is open. A PhotoRig Dev that can no
-# longer update itself is installed again by hand from a Package run.
+# To take back a bad publish: delete the branch dev-builds (PhotoRig Dev then says there are no Dev
+# builds) and disable this workflow. Close or revert the change that was bad; the next run lists only
+# what is open. Don't edit a published release: delete it, and its tag can't be used again. A
+# PhotoRig Dev that can no longer update itself is installed again by hand, from the newest
+# "PhotoRig Dev" pre-release or a Package run.
 on:
   schedule:
     - cron: '17 */12 * * *'
@@ -51,6 +53,8 @@ jobs:
       changed: ${{ steps.collect.outputs.changed }}
     steps:
       - uses: actions/checkout@v7
+      - name: Test the publishing script
+        run: packaging/dev-builds/test-publish.sh
       - name: Install the tools that unpack installers
         run: |
           sudo apt-get update
@@ -134,7 +138,7 @@ jobs:
         with:
           name: signed-publication
           path: ${{ runner.temp }}/publication
-      - name: Upload the files, then the list, then remove what it no longer names
+      - name: Make the release, then write the list, then remove older releases
         env:
           GH_TOKEN: ${{ github.token }}
         run: packaging/dev-builds/publish.sh "$RUNNER_TEMP/publication"

@@ -10,7 +10,7 @@ pub mod metadata;
 pub mod path;
 pub mod shooting;
 
-pub use channel::Channel;
+pub use channel::{Channel, DEV_UPDATER_FORMAT};
 pub use clip_picture::{
     CLIP_PICTURE_EXTENSION, LARGEST_CLIP_PICTURE, another_clip_has_the_name, clip_picture,
     clip_picture_beside, is_clip_picture_path,

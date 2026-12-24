@@ -370,7 +370,8 @@ fn publish_dev_list(server: &FakeReleaseServer, key: &TestKey, listed: &[u8], si
         run: 1,
         files: vec![file],
     };
-    let list = serde_json::to_vec(&DevList::new(200, Some(main), Vec::new()))
+    let release = "dev-builds-1201".to_owned();
+    let list = serde_json::to_vec(&DevList::new(200, release, Some(main), Vec::new()))
         .expect("the list serializes");
     let signed =
         serde_json::json!({ "list": STANDARD.encode(&list), "signature": key.sign(&list) });
@@ -382,7 +383,7 @@ fn download_listed_main(server: &FakeReleaseServer, key: &TestKey) -> Result<Vec
         .expect("the test key decodes");
     let list = fetch_dev_list(&feed)?;
     let build = list.build_of(DevSource::Main).expect("main is listed");
-    let update = dev_update(&feed, build, &rpm_install())?;
+    let update = dev_update(&feed, &list.release, build, &rpm_install())?;
     let (progress_sender, _progress) = mpsc::channel();
     let downloaded = download_update(&feed, &update, &progress_sender)?;
     Ok(std::fs::read(downloaded.path()).expect("the download is on disk"))
@@ -393,7 +394,7 @@ fn a_dev_build_downloads_only_as_the_file_its_list_names() {
     let key = TestKey::generate();
     let server = FakeReleaseServer::start();
     let listed = signed_release(&key);
-    let file_path = "/photorig-dev-main-0123456-linux-x86_64.rpm";
+    let file_path = "/dev-builds-1201/photorig-dev-main-0123456-linux-x86_64.rpm";
     assert!(matches!(
         download_listed_main(&server, &key),
         Err(UpdateError::NoDevBuilds)

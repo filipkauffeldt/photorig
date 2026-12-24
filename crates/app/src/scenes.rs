@@ -1474,7 +1474,8 @@ fn sample_dev_list() -> DevList {
         pull_request(285, "Read voice memos from a second card slot", None),
     ];
     let main = sample_dev_build("c41f7", SAMPLE_DEV_BUILT);
-    DevList::new(SAMPLE_DEV_BUILT + 3600, Some(main), pulls)
+    let release = "dev-builds-101".to_owned();
+    DevList::new(SAMPLE_DEV_BUILT + 3600, release, Some(main), pulls)
 }
 
 struct StillDevBuilds {

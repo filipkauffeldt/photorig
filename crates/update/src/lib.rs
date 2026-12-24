@@ -20,7 +20,7 @@ mod windows_installer;
 pub use check::{AvailableUpdate, UpdateCheck, check_for_update};
 pub use dev_list::{
     DEV_LIST_NAME, DevBuild, DevFile, DevIdentity, DevList, DevPullRequest, DevSource,
-    LARGEST_DEV_FILE, dev_update, fetch_dev_list, plain_title,
+    LARGEST_DEV_FILE, dev_release_tag, dev_update, fetch_dev_list, plain_title,
 };
 pub use download::{
     DownloadProgress, DownloadedUpdate, download_disk_image_fallback, download_update,

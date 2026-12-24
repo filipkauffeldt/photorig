@@ -7,13 +7,17 @@ use crate::version::parse_version;
 pub const RELEASE_MANIFEST_URL: &str =
     "https://github.com/filipkauffeldt/photorig/releases/latest/download/latest.json";
 
+// Where the files of a release are downloaded from, under the release's tag.
+const RELEASE_DOWNLOADS_URL: &str = "https://github.com/filipkauffeldt/photorig/releases/download";
+
 pub const RELEASE_PUBLIC_KEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDMwMjQ0N0MxOTg1NDQzNkYKUldSdlExU1l3VWNrTUVrbCt4bHpvSGZFS2hPeXNzNEJ6dzYyejI4RXJmYlMwYmphUDg5OTNJUVoK";
 
 /// Where PhotoRig Dev finds its signed list, and the key it trusts. No other channel has either.
 pub const fn dev_address_and_key(channel: Channel) -> Option<(&'static str, &'static str)> {
     match channel {
         Channel::Dev => Some((
-            "https://github.com/filipkauffeldt/photorig/releases/download/dev-builds/dev-list.json",
+            // Releases are immutable, so the list is on a branch of its own.
+            "https://raw.githubusercontent.com/filipkauffeldt/photorig/refs/heads/dev-builds/dev-list.json",
             include_str!("../../../packaging/dev-builds/key.pub"),
         )),
         Channel::Release | Channel::Local => None,
@@ -23,6 +27,7 @@ pub const fn dev_address_and_key(channel: Channel) -> Option<(&'static str, &'st
 #[derive(Clone, Debug)]
 pub struct UpdateFeed {
     manifest_url: String,
+    downloads_url: String,
     release_key: ReleaseKey,
 }
 
@@ -30,14 +35,18 @@ impl UpdateFeed {
     pub fn releases() -> Self {
         Self {
             manifest_url: RELEASE_MANIFEST_URL.to_owned(),
+            downloads_url: RELEASE_DOWNLOADS_URL.to_owned(),
             release_key: ReleaseKey::decode(RELEASE_PUBLIC_KEY)
                 .expect("the built-in release key is a valid cargo-packager public key"),
         }
     }
 
+    /// A feed that serves its releases' files in folders beside its manifest, as a test feed does.
     pub fn new(manifest_url: &str, public_key: &str) -> Result<Self, UpdateError> {
+        let folder = (manifest_url.rsplit_once('/')).map_or("", |(folder, _)| folder);
         Ok(Self {
             manifest_url: manifest_url.to_owned(),
+            downloads_url: folder.to_owned(),
             release_key: ReleaseKey::decode(public_key)?,
         })
     }
@@ -45,14 +54,19 @@ impl UpdateFeed {
     /// The Dev feed, in a Dev build. A constant, so no other build carries the address or key.
     pub fn dev() -> Option<Self> {
         const ADDRESS_AND_KEY: Option<(&str, &str)> = dev_address_and_key(Channel::CURRENT);
-        ADDRESS_AND_KEY.map(|(address, key)| {
-            Self::new(address, key).expect("the built-in Dev key is a valid public key")
-        })
+        ADDRESS_AND_KEY.map(|(address, key)| Self::of_dev_releases(address, key))
     }
 
-    pub(crate) fn address_beside(&self, file_name: &str) -> String {
-        let folder = (self.manifest_url.rsplit_once('/')).map_or("", |(folder, _)| folder);
-        format!("{folder}/{file_name}")
+    fn of_dev_releases(address: &str, public_key: &str) -> Self {
+        let feed = Self::new(address, public_key).expect("the built-in Dev key is a valid key");
+        Self {
+            downloads_url: RELEASE_DOWNLOADS_URL.to_owned(),
+            ..feed
+        }
+    }
+
+    pub(crate) fn address_in_release(&self, release: &str, file_name: &str) -> String {
+        format!("{}/{release}/{file_name}", self.downloads_url)
     }
 
     pub fn manifest_url(&self) -> &str {
@@ -126,8 +140,12 @@ mod tests {
             assert_eq!(dev_address_and_key(channel), None);
         }
         let (address, key) = dev_address_and_key(Channel::Dev).expect("Dev has a feed");
-        assert!(UpdateFeed::new(address, key).is_ok());
         assert_ne!(key, RELEASE_PUBLIC_KEY);
+        assert_eq!(
+            UpdateFeed::of_dev_releases(address, key)
+                .address_in_release("dev-builds-1201", "a.exe"),
+            "https://github.com/filipkauffeldt/photorig/releases/download/dev-builds-1201/a.exe"
+        );
     }
 
     #[test]

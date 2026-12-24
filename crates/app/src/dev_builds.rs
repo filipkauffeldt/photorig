@@ -69,6 +69,7 @@ mod tests {
         use Suggestion::{MainAfter, NewerBuild, Nothing};
         let list = DevList::new(
             500,
+            "dev-builds-101".to_owned(),
             Some(build("new", 400)),
             vec![DevPullRequest {
                 number: 284,

@@ -18,7 +18,7 @@ start_feed_server "$feed" 0.0.0-dev "$public_key" dev-list.json
 work=$(mktemp -d)
 
 listed_for() {
-  local matches=("$feed"/photorig-dev-main-*-"$1")
+  local matches=("$feed"/dev-builds-*/photorig-dev-main-*-"$1")
   echo "${matches[0]}"
 }
 
@@ -36,7 +36,7 @@ case "$kind" in
     MSYS_NO_PATHCONV=1 "$older_package" /S
     installed="$LOCALAPPDATA/PhotoRig Dev/photorig-dev.exe"
     "$helpers/dev-switch.sh" "$installed" "$(listed_for win-x64.exe)" "$older" "$newer" "$work"
-    grep -qaF "photorig-build:main:$newer:" "$installed"
+    grep -qaE "photorig-build:[0-9]+:main:$newer:" "$installed"
     ;;
   appimage)
     installed="$work/PhotoRigDev.AppImage"
@@ -49,7 +49,8 @@ case "$kind" in
   rpm)
     # As test-rpm.sh does it: in a Fedora container, as root, with no one to answer pkexec. The
     # newer build's version sorts below the older one's, so this is a downgrade to rpm.
-    listed="$(basename "$(listed_for linux-x86_64.rpm)")"
+    listed="$(listed_for linux-x86_64.rpm)"
+    listed="${listed#"$feed/"}"
     docker run --rm --network host \
       -v "$helpers:/helpers:ro" -v "$(cd "$feed" && pwd):/feed" \
       -v "$(cd "$(dirname "$older_package")" && pwd):/packages:ro" \

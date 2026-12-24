@@ -31,10 +31,14 @@ pub(crate) enum PublishError {
     NotOneOfEach,
     #[error("it says it was built in the future")]
     BuiltInTheFuture,
-    #[error("{} is not a build of {expected}", path.display())]
+    #[error("{} is not a build of {expected} with this updater", path.display())]
     WrongBuild { path: PathBuf, expected: String },
     #[error("GITHUB_REPOSITORY is not set")]
     NoRepository,
+    #[error("GITHUB_RUN_NUMBER and GITHUB_RUN_ATTEMPT are not set")]
+    NoRunNumber,
+    #[error("the published list could not be read: {0}")]
+    PublishedList(photorig_update::UpdateError),
 }
 
 impl PublishError {

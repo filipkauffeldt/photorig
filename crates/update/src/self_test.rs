@@ -91,7 +91,7 @@ fn switch_to_the_listed_main(
     match list.main.filter(|build| build.commit != running.commit) {
         None => report.write("up to date"),
         Some(build) => {
-            let update = dev_update(&feed, &build, &install_kind)?;
+            let update = dev_update(&feed, &list.release, &build, &install_kind)?;
             install_and_relaunch(report, &feed, &update)?;
         }
     }

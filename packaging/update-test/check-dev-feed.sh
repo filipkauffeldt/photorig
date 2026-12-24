@@ -7,7 +7,7 @@ set -euo pipefail
 program="$1"
 expected="$2"
 
-for text in "$(cat packaging/dev-builds/key.pub)" "releases/download/dev-builds/"; do
+for text in "$(cat packaging/dev-builds/key.pub)" "refs/heads/dev-builds/dev-list.json"; do
   if grep -qaF "$text" "$program"; then
     found=present
   else

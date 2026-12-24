@@ -2,6 +2,10 @@
 
 use std::path::PathBuf;
 
+/// Part of every Dev build's identity, which is how builds that update differently are left out. Goes
+/// up when switching to a build made before a change, or back from it, would no longer work.
+pub const DEV_UPDATER_FORMAT: u32 = 2;
+
 /// The branch a local build was made from. Empty in the other channels.
 pub const LOCAL_BRANCH: &str = env!("PHOTORIG_LOCAL_BRANCH");
 
