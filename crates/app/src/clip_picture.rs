@@ -15,8 +15,13 @@ pub(crate) fn decode_clip_picture(
     video: &Path,
     long_edge: u32,
 ) -> Result<(RgbaImage, DisplayColors), AppError> {
-    let movie = read_movie_info(video).unwrap_or_default();
+    let movie = movie_for_pictures(video);
     decode_picture_of_movie(video, &movie, long_edge)
+}
+
+// A clip that cannot be read holds no picture, and may still have one in a file of its own.
+pub(crate) fn movie_for_pictures(video: &Path) -> MovieInfo {
+    read_movie_info(video).unwrap_or_default()
 }
 
 pub(crate) fn decode_picture_of_movie(

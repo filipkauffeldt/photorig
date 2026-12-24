@@ -300,6 +300,13 @@ fn a_clip_without_a_stored_picture_shows_the_thm_beside_it_turned_by_its_own_exi
     std::fs::write(folder.path().join("bare.MXF"), b"not a movie").unwrap();
     std::fs::write(folder.path().join("bare.THM"), &upright).unwrap();
     std::fs::write(folder.path().join("clip.THM"), &upright).unwrap();
+    // Only a file that cannot be opened gives no movie information at all.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let unreadable = std::fs::Permissions::from_mode(0o000);
+        std::fs::set_permissions(folder.path().join("bare.MXF"), unreadable).unwrap();
+    }
     let mut app = open_listed_folder(&folder, 3);
     let (bare, embedded) = (index_of(&app, "bare.MXF"), index_of(&app, "clip.MOV"));
     app.wait_until("the pictures of the videos", |state| {

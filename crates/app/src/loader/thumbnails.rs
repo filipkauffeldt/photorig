@@ -11,11 +11,12 @@ use rune::Pixels;
 use super::forgettings::Asked;
 use super::previews::IngestPreview;
 use super::{Loader, LoaderEvent, Shared, VideoFacts, lock};
-use crate::clip_picture::{decode_picture_of_movie, picture_file_of, upright_size_of_picture_file};
+use crate::clip_picture::{
+    decode_picture_of_movie, movie_for_pictures, picture_file_of, upright_size_of_picture_file,
+};
 use crate::contained_panic::contain_a_panic;
 use crate::display_color::DisplayColors;
 use crate::error::{AppError, describe};
-use crate::facts::read_movie_info;
 use crate::library::Item;
 use crate::picture_file;
 
@@ -272,9 +273,7 @@ fn read_thumbnail_following_a_rename(
 // its length off the UI thread and in the order the cells are needed.
 fn show_video(shared: &Shared, job: &Job, video: &Item) {
     let path = video.path();
-    let Some(movie) = read_movie_info(&path) else {
-        return;
-    };
+    let movie = movie_for_pictures(&path);
     let picture_size = show_picture_of_movie(shared, job, &path, &movie);
     let facts = VideoFacts {
         length: movie.duration,

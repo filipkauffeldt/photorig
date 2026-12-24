@@ -14,8 +14,8 @@ use photorig_meta::{JpegSegments, adobe_rgb_1998_compatible_profile, read_jpeg_s
 use photorig_preview::{CameraColorSpace, Preview, PreviewFormat, RawInfo, RgbaImage};
 use rune::Pixels;
 
-use crate::clip_picture::{picture_file_of, read_stored_picture};
-use crate::facts::{is_jpeg, read_movie_info};
+use crate::clip_picture::{movie_for_pictures, picture_file_of, read_stored_picture};
+use crate::facts::is_jpeg;
 use crate::library::Item;
 use crate::picture_file;
 
@@ -125,7 +125,7 @@ fn profile_of_file(path: &Path) -> Option<Vec<u8>> {
 }
 
 fn profile_of_clip(path: &Path) -> Option<Vec<u8>> {
-    let movie = read_movie_info(path)?;
+    let movie = movie_for_pictures(path);
     if movie.pictures.is_empty() {
         return profile_of_jpeg(&picture_file_of(path)?);
     }

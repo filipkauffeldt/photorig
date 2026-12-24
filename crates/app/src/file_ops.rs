@@ -173,7 +173,10 @@ pub(crate) fn file_set_of(record: &ImageRecord) -> Vec<PathBuf> {
 
 // A clip of another format under the same name may be the picture's owner, so then it stays.
 fn clip_picture_of(path: &Path) -> Option<PathBuf> {
-    clip_picture_beside(path).filter(|_| is_video_path(path) && !another_clip_has_the_name(path))
+    if !is_video_path(path) {
+        return None;
+    }
+    clip_picture_beside(path).filter(|_| !another_clip_has_the_name(path))
 }
 
 pub(crate) fn base_name_of(path: &Path) -> String {
