@@ -1,3 +1,4 @@
+pub mod channel;
 pub mod file_replacement;
 pub mod gps;
 pub mod image;
@@ -8,6 +9,7 @@ pub mod metadata;
 pub mod path;
 pub mod shooting;
 
+pub use channel::Channel;
 pub use gps::GpsFix;
 pub use image::{CameraInfo, ColorLabel, ImageId, ImageRecord, Orientation, Rating, SourceInfo};
 pub use ingest::{CardId, FileCounts, FileTiming, IngestEvent};
