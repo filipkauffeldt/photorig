@@ -42,6 +42,18 @@ impl StateDatabase {
         Ok(destinations)
     }
 
+    /// Saves destinations taken from another database. Its record of what was sent does not come
+    /// along, so auto-send is off: a tagged photo must not go out twice.
+    pub fn save_without_auto_send(&mut self, rows: Vec<DestinationRow>) -> Result<(), StateError> {
+        self.write(|writing| {
+            for mut row in rows {
+                row.preset.auto_send_tagged = false;
+                writing.save_destination(&row.preset, row.send_options.as_deref())?;
+            }
+            Ok(())
+        })
+    }
+
     pub fn destinations_are_imported(&self) -> Result<bool, StateError> {
         self.is_imported(OLD_FILE_IMPORT)
     }

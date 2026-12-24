@@ -24,7 +24,7 @@ pub(crate) fn copy_from_dev_on_the_first_run(config_root: &Path, data_root: &Pat
     );
     let destinations =
         photorig_state::destinations_saved_in(&data_root.join(dev).join(STATE_DATABASE_FILE));
-    save_without_auto_send(
+    save_destinations(
         destinations,
         &data_root.join(local).join(STATE_DATABASE_FILE),
     )
@@ -43,19 +43,12 @@ fn copy_the_files_in(from: &Path, to: &Path) {
     }
 }
 
-// Without the marks of what Dev already sent, auto-send would send a tagged photo again.
-fn save_without_auto_send(rows: Vec<DestinationRow>, database: &Path) -> Result<(), StateError> {
+fn save_destinations(rows: Vec<DestinationRow>, database: &Path) -> Result<(), StateError> {
     if rows.is_empty() {
         return Ok(());
     }
     let mut database = photorig_state::open_or_start_over(database)?.database;
-    database.write(|writing| {
-        for mut row in rows {
-            row.preset.auto_send_tagged = false;
-            writing.save_destination(&row.preset, row.send_options.as_deref())?;
-        }
-        Ok(())
-    })
+    database.save_without_auto_send(rows)
 }
 
 #[cfg(test)]
