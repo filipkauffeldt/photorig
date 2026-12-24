@@ -39,14 +39,13 @@ impl Default for ReservedStems {
 }
 
 impl ReservedStems {
-    fn try_reserve(&self, stem_key: &str, own_files: &[FileKey]) -> bool {
+    pub(crate) fn is_reserved_by_others(&self, stem_key: &str, own_files: &[FileKey]) -> bool {
+        is_held_by_others(&reserved_stems(), stem_key, own_files)
+    }
+
+    pub(crate) fn try_reserve(&self, stem_key: &str, own_files: &[FileKey]) -> bool {
         let mut stems = reserved_stems();
-        let is_reserved_by_others = stems.get(stem_key).is_some_and(|reservation| {
-            !reservation
-                .holders
-                .iter()
-                .any(|holder| own_files.contains(holder))
-        });
+        let is_reserved_by_others = is_held_by_others(&stems, stem_key, own_files);
         if !is_reserved_by_others {
             let reservation = Reservation {
                 session_number: self.session_number,
@@ -75,6 +74,19 @@ impl Drop for ReservedStems {
     fn drop(&mut self) {
         reserved_stems().retain(|_, reservation| reservation.session_number != self.session_number);
     }
+}
+
+fn is_held_by_others(
+    stems: &HashMap<String, Reservation>,
+    stem_key: &str,
+    own_files: &[FileKey],
+) -> bool {
+    stems.get(stem_key).is_some_and(|reservation| {
+        !reservation
+            .holders
+            .iter()
+            .any(|holder| own_files.contains(holder))
+    })
 }
 
 fn reserved_stems() -> MutexGuard<'static, HashMap<String, Reservation>> {

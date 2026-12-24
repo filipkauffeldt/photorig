@@ -5,6 +5,7 @@ mod card_job;
 mod card_reader;
 mod card_slots;
 mod claim;
+mod clip_picture;
 mod copy;
 mod delete_pending;
 mod destination;

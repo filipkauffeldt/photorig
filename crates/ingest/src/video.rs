@@ -6,6 +6,7 @@ use photorig_core::ImageRecord;
 use photorig_preview::MovieInfo;
 
 use crate::Card;
+use crate::clip_picture::write_clip_picture;
 use crate::copy::{
     CopiedShot, CopyContext, PendingShot, SkippedMetadata, file_name_of, record_without_facts,
     sidecar_output,
@@ -23,6 +24,7 @@ pub(crate) fn record_copied_video(
 ) -> CopiedShot {
     let directory = context.settings.roots[DESTINATION].join(&copy.folder);
     let record = describe_video(card, pending, &directory, &copy.stem);
+    write_picture_beside_the_clip(context, pending, &copy);
     let metadata_started = Instant::now();
     let skipped_metadata = write_video_sidecar(context, pending, &record, &copy)
         .err()
@@ -38,6 +40,20 @@ pub(crate) fn record_copied_video(
         skipped_metadata: skipped_metadata.into_iter().collect(),
         preview_jpeg: None,
         measures,
+    }
+}
+
+fn write_picture_beside_the_clip(
+    context: &CopyContext,
+    pending: &PendingShot,
+    copy: &StreamedCopy,
+) {
+    let Some(picture) = &copy.clip_picture else {
+        return;
+    };
+    let roots = context.settings.roots.iter().enumerate();
+    for (_, root) in roots.filter(|(position, _)| pending.work[0].writes_to(*position)) {
+        write_clip_picture(context, picture, root, &copy.folder, &copy.stem);
     }
 }
 
