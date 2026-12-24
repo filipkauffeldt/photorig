@@ -83,6 +83,16 @@ pub(crate) fn installers_in(folder: &Path) -> Result<Vec<Installer>, PublishErro
     Ok(installers)
 }
 
+/// Whether there is exactly one installer of each kind.
+pub(crate) fn are_one_of_each(installers: &[Installer]) -> bool {
+    installers.len() == Format::ALL.len()
+        && (Format::ALL.iter()).all(|&format| {
+            installers
+                .iter()
+                .any(|installer| installer.format == format)
+        })
+}
+
 /// The identity all of them carry, which has to be a build of this source at this commit.
 pub(crate) fn identity_of(
     installers: &[Installer],
@@ -177,7 +187,7 @@ fn output_of(program: &'static str, command: &mut Command) -> Result<Vec<u8>, Pu
     let status = running.wait().map_err(|error| failed(error.to_string()))?;
     match status.success() {
         true => Ok(output),
-        false => Err(failed(status.to_string())),
+        false => Err(PublishError::Unreadable { program, status }),
     }
 }
 
@@ -186,7 +196,10 @@ fn squashfs_offset_of(path: &Path) -> Result<u64, PublishError> {
     let mut header = [0; ELF_HEADER_BYTES];
     std::fs::File::open(path)
         .and_then(|mut file| file.read_exact(&mut header))
-        .map_err(PublishError::file(path))?;
+        .map_err(|error| match error.kind() {
+            std::io::ErrorKind::UnexpectedEof => PublishError::UnknownInstaller(path.to_owned()),
+            _ => PublishError::file(path)(error),
+        })?;
     end_of_elf(&header).ok_or_else(|| PublishError::UnknownInstaller(path.to_owned()))
 }
 
@@ -236,6 +249,17 @@ mod tests {
         ] {
             assert_eq!(Format::of(name), expected, "{name}");
         }
+    }
+
+    #[test]
+    fn an_appimage_too_short_to_be_one_leaves_out_only_its_own_build() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("photorig-dev-x-linux-x86_64.AppImage");
+        std::fs::write(&path, b"\x7fELF").unwrap();
+
+        let problem = squashfs_offset_of(&path).unwrap_err();
+
+        assert!(problem.is_of_one_build(), "{problem}");
     }
 
     #[test]

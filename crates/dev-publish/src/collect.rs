@@ -11,7 +11,7 @@ use photorig_update::{
 use crate::assemble::{seconds_now, take_into_the_list, write_list};
 use crate::error::PublishError;
 use crate::github::{self, Artifact, PullRequest};
-use crate::installers::{Format, identity_of, installers_in};
+use crate::installers::{Format, are_one_of_each, identity_of, installers_in};
 
 pub(crate) const FILES_FOLDER: &str = "files";
 pub(crate) const LIST_FILE: &str = "list.json";
@@ -24,6 +24,10 @@ const ARTIFACT_NAMES: [&str; 3] = [
     "photorig-dev-updating-linux-x64-rpm-appimage",
 ];
 const LARGEST_ARTIFACT: u64 = 300 * 1024 * 1024;
+// The macOS and Linux artifacts hold two installers each, the Windows one a single one.
+const MOST_FILES_IN_AN_ARTIFACT: usize = 2;
+// Runners' clocks differ a little.
+const CLOCK_SLACK_SECONDS: u64 = 60 * 60;
 
 struct Publication {
     repository: String,
@@ -82,11 +86,7 @@ impl Publication {
         match self.download_build(source, &run.head_sha, run.id) {
             Ok(build) => Ok(build),
             // One head's bad files leave that head out, not everyone's updates.
-            Err(
-                problem @ (PublishError::WrongBuild { .. }
-                | PublishError::UnknownInstaller(_)
-                | PublishError::TooLarge { .. }),
-            ) => {
+            Err(problem) if problem.is_of_one_build() => {
                 println!("::warning::{source} is left out: {problem}");
                 Ok(None)
             }
@@ -119,7 +119,14 @@ impl Publication {
             std::fs::remove_file(&zip).map_err(PublishError::file(&zip))?;
         }
         let installers = installers_in(downloads.path())?;
+        if !are_one_of_each(&installers) {
+            return Err(PublishError::NotOneOfEach);
+        }
         let identity = identity_of(&installers, source, commit)?;
+        // Such a build would take every list to be older than itself, and stay.
+        if identity.built > seconds_now() + CLOCK_SLACK_SECONDS {
+            return Err(PublishError::BuiltInTheFuture);
+        }
         take_into_the_list(&self.out, &identity, run, &installers).map(Some)
     }
 
@@ -153,8 +160,9 @@ fn unzip_the_installers(zip: &Path, into: &Path) -> Result<(), PublishError> {
     };
     let names = (Command::new("unzip").arg("-Z1").arg(zip).output())
         .map_err(|error| failed(error.to_string()))?;
-    for name in String::from_utf8_lossy(&names.stdout).lines() {
-        if Format::of(name).is_none() {
+    let names = String::from_utf8_lossy(&names.stdout);
+    for (position, name) in names.lines().enumerate() {
+        if position >= MOST_FILES_IN_AN_ARTIFACT || Format::of(name).is_none() {
             return Err(PublishError::UnknownInstaller(name.into()));
         }
         let path = into.join(name);
@@ -174,7 +182,8 @@ fn unzip_the_installers(zip: &Path, into: &Path) -> Result<(), PublishError> {
             });
         }
         if !status.success() {
-            return Err(failed(status.to_string()));
+            let program = "unzip";
+            return Err(PublishError::Unreadable { program, status });
         }
     }
     Ok(())
