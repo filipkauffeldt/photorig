@@ -72,6 +72,48 @@ Guides are on [PhotoRig.app/docs](https://photorig.app/docs):
 - [Variables](https://photorig.app/docs/variables)
 - [Default shortcuts](https://photorig.app/shortcuts)
 
+## Trying changes
+
+There are three apps. They install and run side by side, and each has its own settings, saved state, preview cache and saved passwords.
+
+| App | What it is | Icon | Data folder |
+| --- | --- | --- | --- |
+| PhotoRig | the releases | white | `photorig` |
+| PhotoRig Dev | the installers a pull request builds | blue | `photorig-dev` |
+| PhotoRig Local | anything you build yourself | orange | `photorig-local/<branch>` |
+
+Data folders are in `%APPDATA%` on Windows, `~/Library/Application Support` on macOS, and `~/.config` and `~/.local/share` on Linux.
+
+Your photos are not separate. A test build writes the same files, sidecars and metadata as a release, so try it on copies.
+
+### Run a branch or a pull request
+
+With git and [the build tools](#building-from-source), in your clone:
+
+```sh
+cargo local 249          # a pull request
+cargo local crop-tool    # a branch, with or without feature/, fix/ or chore/
+cargo local main
+cargo local              # this folder as it is, uncommitted changes included
+cargo local --list       # the branches, newest first
+cargo local crop-tool -- --folder path/to/photos   # after -- is for the app
+```
+
+A branch or pull request is built in a folder of its own beside the clone, `<clone>-local`, so your checkout is not touched. This runs that pull request's code on your computer.
+
+The first time a branch runs, it takes PhotoRig Dev's settings, keyboard shortcuts, templates and upload destinations, with auto-send off. Passwords are not copied.
+
+### Download PhotoRig Dev for a pull request
+
+On the pull request, open **Checks**, then **Package**, and pick an installer under **Artifacts**. Or with the GitHub CLI:
+
+```sh
+gh run list --workflow package.yml --branch <branch>
+gh run download <run id> --name photorig-dev-windows-x64-installer
+```
+
+PhotoRig Dev does not update itself. When another branch has left it saved state it cannot read, it keeps that under another name and starts empty.
+
 ## Building from source
 
 PhotoRig is built in Rust on [Rune](https://github.com/anomalyco/rune). Default builds use `libjpeg-turbo` and need CMake and NASM alongside Rust.
@@ -100,7 +142,7 @@ winget install Kitware.CMake NASM.NASM
 [Environment]::SetEnvironmentVariable("Path", [Environment]::GetEnvironmentVariable("Path", "User") + ";$env:LOCALAPPDATA\bin\NASM", "User")
 ```
 
-Build and run:
+Build and run PhotoRig Local:
 
 ```sh
 cargo run -p photorig-app --release
@@ -121,13 +163,14 @@ This requires the Rust MSVC toolchain, Visual Studio C++ build tools with a Wind
 cargo install cargo-packager --locked --version 0.11.8
 ```
 
-Run from the repository root:
+A build of your own has no installer. To make PhotoRig Dev's, run this in Git Bash from the repository root, then put the manifest back with `git checkout crates/app/Cargo.toml`:
 
-```powershell
-cargo packager --release
+```sh
+packaging/set-channel.sh dev
+PHOTORIG_CHANNEL=dev cargo packager -p photorig-app --release --formats nsis
 ```
 
-The first run downloads NSIS and writes `target\release\photorig_<version>_x64-setup.exe`. Settings and upload presets in `%APPDATA%\photorig` and saved passwords in Windows Credential Manager survive reinstalls.
+The first run downloads NSIS and writes `target\release\photorig-dev_0.0.0-dev_x64-setup.exe`.
 
 </details>
 
