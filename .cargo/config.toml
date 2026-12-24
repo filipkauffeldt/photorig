@@ -1,2 +1,5 @@
 [build]
 jobs = 8
+
+[alias]
+local = "run --quiet --package photorig-cargo-local --"
