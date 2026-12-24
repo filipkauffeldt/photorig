@@ -5,7 +5,7 @@ use std::fs;
 use std::io::Cursor;
 use std::path::Path;
 
-use photorig_core::Rating;
+use photorig_core::{Orientation, Rating};
 
 use crate::atomic_replace::replace_file_with_bytes;
 use crate::capture_time::{StoredCaptureDates, states_a_capture_date};
@@ -148,12 +148,9 @@ fn metadata_inside(blocks: &DngBlocks) -> PhotoMetadata {
     if let Some(iim_fields) = blocks.iim_fields() {
         fill_fields_missing_in_xmp(&mut metadata.fields, &iim_fields);
     }
-    if metadata.orientation.is_none() {
-        // So that turning a photo back writes the orientation it started with.
-        metadata.orientation = blocks
-            .orientation
-            .map(photorig_core::Orientation::from_exif);
-    }
+    // why: as in Adobe's DNG SDK, the first directory stands over the XMP inside the file
+    let stated_by_the_first_directory = blocks.orientation.map(Orientation::from_exif);
+    metadata.orientation = stated_by_the_first_directory.or(metadata.orientation);
     if blocks.previews_are_already_cropped() {
         metadata.crop = None;
     }

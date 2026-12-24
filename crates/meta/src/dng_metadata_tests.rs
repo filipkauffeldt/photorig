@@ -310,6 +310,44 @@ fn turning_a_dng_sets_its_orientation_tag_and_turning_it_back_restores_it() {
 }
 
 #[test]
+fn the_first_directory_states_the_orientation_over_the_xmp_inside_and_a_sidecar_over_both() {
+    let stated = |orientation: u16| {
+        packet(&format!(
+            r#"<tiff:Orientation xmlns:tiff="http://ns.adobe.com/tiff/1.0/">{orientation}</tiff:Orientation>"#
+        ))
+    };
+    let directory = [
+        (ORIENTATION_TAG, 3, short(Endian::Little, 6)),
+        (XMP_TAG, 1, stated(1).into_bytes()),
+    ];
+    let both = tiff_holding(Endian::Little, &directory);
+    let beside = stated(3);
+    let cases = [
+        ("both inside", &both, None, Orientation::Rotate90),
+        (
+            "with a sidecar",
+            &both,
+            Some(beside.as_str()),
+            Orientation::Rotate180,
+        ),
+        (
+            "only the XMP",
+            &without_iim(&stated(8)),
+            None,
+            Orientation::Rotate270,
+        ),
+    ];
+
+    for (name, file, sidecar, shown) in cases {
+        let (_folder, path) = dng_beside(file, sidecar);
+
+        let read = read_photo_metadata(&path).unwrap();
+
+        assert_eq!(read.orientation, Some(shown), "{name}");
+    }
+}
+
+#[test]
 fn a_cleared_or_rejected_rating_is_stated_in_the_dng() {
     for (name, rating) in [
         ("cleared", Rating::default()),
