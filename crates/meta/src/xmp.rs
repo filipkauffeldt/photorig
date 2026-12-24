@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use crate::contact::{self, contact_members, member_texts, serialize_unshown};
 use crate::crop::{Crop, crop_of};
 use crate::fields::{self, FieldName, FieldValue};
+use crate::namespaces::{declare_namespaces_of, repair_undeclared_prefixes};
 use crate::xml::{XmlAttribute, XmlContent, XmlElement, parse_document, serialize_document};
 
 pub const RDF_NAMESPACE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
@@ -290,7 +291,9 @@ const ORIENTATION_PROPERTY: PropertySpec = simple(TIFF_NAMESPACE, "tiff", "Orien
 pub const EXIF_NAMESPACE: &str = "http://ns.adobe.com/exif/1.0/";
 
 pub fn parse_xmp(packet: &str) -> crate::error::Result<XmlElement> {
-    parse_document(packet)
+    let mut document = parse_document(packet)?;
+    repair_undeclared_prefixes(&mut document);
+    Ok(document)
 }
 
 pub fn serialize_packet(document: &XmlElement) -> String {
@@ -512,17 +515,13 @@ fn tagged_of(document: &XmlElement) -> bool {
         .unwrap_or(false)
 }
 
-pub(crate) fn append_element_to_description(document: &mut XmlElement, element: XmlElement) {
-    let namespace = element.namespace.clone();
-    let prefix = element
-        .name
-        .split_once(':')
-        .map(|(prefix, _)| prefix.to_owned())
-        .unwrap_or_default();
+pub(crate) fn append_element_to_description(document: &mut XmlElement, mut element: XmlElement) {
+    let root_attributes = document.attributes.clone();
     let rdf = ensure_rdf_container(document);
-    let target_index = description_index_for(rdf, &namespace);
+    let target_index = description_index_for(rdf, &element.namespace);
+    let enclosing_attributes = [rdf.attributes.clone(), root_attributes].concat();
     if let XmlContent::Element(target) = &mut rdf.content[target_index] {
-        ensure_namespace(target, &namespace, &prefix);
+        declare_namespaces_of(&mut element, target, &enclosing_attributes);
         target.content.push(XmlContent::Element(element));
     }
 }
@@ -774,7 +773,7 @@ fn is_description_content(item: &XmlContent) -> bool {
     matches!(item, XmlContent::Element(element) if is_description(element))
 }
 
-fn is_description(element: &XmlElement) -> bool {
+pub(crate) fn is_description(element: &XmlElement) -> bool {
     element.namespace == RDF_NAMESPACE && element.local == "Description"
 }
 
@@ -792,18 +791,6 @@ fn description_declares(description: &XmlElement, namespace: &str) -> bool {
         (attribute.name.starts_with("xmlns:") || attribute.name == "xmlns")
             && attribute.value == namespace
     })
-}
-
-fn ensure_namespace(description: &mut XmlElement, namespace: &str, prefix: &str) {
-    if description_declares(description, namespace) {
-        return;
-    }
-    description.attributes.push(XmlAttribute {
-        name: format!("xmlns:{prefix}"),
-        namespace: String::new(),
-        local: format!("xmlns:{prefix}"),
-        value: namespace.to_owned(),
-    });
 }
 
 pub(crate) fn remove_property(element: &mut XmlElement, spec: PropertySpec) {
@@ -828,7 +815,7 @@ fn is_spec_element(item: &XmlContent, spec: PropertySpec) -> bool {
 fn attribute_matches_spec(attribute: &XmlAttribute, spec: PropertySpec) -> bool {
     let canonical_name = format!("{}:{}", spec.prefix, spec.local);
     (attribute.namespace == spec.namespace && attribute.local == spec.local)
-        || attribute.name == canonical_name
+        || (attribute.namespace.is_empty() && attribute.name == canonical_name)
 }
 
 // The helpers below see only what the top-level descriptions say: saved snapshots nest settings
