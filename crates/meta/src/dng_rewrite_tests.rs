@@ -4,7 +4,6 @@ use std::io::{Cursor, Read, Seek, SeekFrom, Write};
 use super::*;
 use crate::dng::blocks_of;
 use crate::dng::tests::{dng, dng_beside, iim_block, long, packet, short, tiff_holding};
-use crate::iim::encode_iim;
 
 const MAKER_NOTE: &[u8] = b"a maker note that nothing may move or touch";
 
@@ -249,12 +248,6 @@ fn refuses_what_it_cannot_change_safely_and_leaves_the_file_alone() {
     let holding =
         |type_code: u16, xmp: &[u8]| tiff_holding(order, &[(XMP_TAG, type_code, xmp.to_vec())]);
     let entry_of_second_tag = 8 + 2 + 12;
-    let latin1_iim = {
-        let mut block = encode_iim(&Default::default());
-        block.extend([0x1C, 2, 90, 0, 1, 0xF6]);
-        block.drain(..8);
-        block
-    };
     let cases: Vec<(&str, Vec<u8>)> = vec![
         ("not a TIFF", b"not a raw at all".to_vec()),
         ("BigTIFF", with(2, &short(order, 43))),
@@ -280,11 +273,6 @@ fn refuses_what_it_cannot_change_safely_and_leaves_the_file_alone() {
             "packet with a repeated attribute",
             holding(1, b"<a b='1' b='2'/>"),
         ),
-        ("damaged IIM", dng(order, &packet(""), b"not IIM")),
-        (
-            "IIM in an unstated encoding",
-            dng(order, &packet(""), &latin1_iim),
-        ),
     ];
 
     for (name, file) in cases {
@@ -292,7 +280,6 @@ fn refuses_what_it_cannot_change_safely_and_leaves_the_file_alone() {
 
         let refused = rewrite_dng_file(&path, |existing| {
             existing.whole_xmp_document()?;
-            existing.whole_iim_block()?;
             Ok(turned_and_relabelled())
         });
 

@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use photorig_core::{Orientation, Rating};
+use photorig_core::{ColorLabel, Orientation, Rating};
 
 use super::*;
 use crate::capture_time::Endian;
@@ -235,6 +235,56 @@ fn writes_the_iptc_block_too_but_only_where_there_is_one() {
             "{name}"
         );
     }
+}
+
+// No 1:90 dataset says which character set the city is in.
+fn latin1_iim_block() -> Vec<u8> {
+    b"\x1c\x02\x5a\x00\x05Malm\xf6".to_vec()
+}
+
+#[test]
+fn a_dng_whose_iptc_declares_no_charset_is_saved_the_way_a_jpeg_is() {
+    let file = dng(Endian::Little, &packet(""), &latin1_iim_block());
+    let (_folder, path) = dng_beside(&file, None);
+    let held = read_dng_blocks(&path).unwrap().iim_block;
+
+    edit(&path, |metadata| {
+        metadata.set_rating(Rating::new(4).unwrap());
+        metadata.set_label(Some(ColorLabel::Green));
+    })
+    .unwrap();
+
+    assert_eq!(read_dng_blocks(&path).unwrap().iim_block, held);
+
+    edit(&path, |metadata| {
+        metadata.fields.headline = Some("Nytt mål".into())
+    })
+    .unwrap();
+
+    let iim = read_dng_blocks(&path).unwrap().iim_fields().unwrap();
+    assert_eq!(iim.city.as_deref(), Some("Malm\u{f6}"));
+    assert_eq!(iim.headline.as_deref(), Some("Nytt mål"));
+}
+
+#[test]
+fn damaged_iptc_stops_only_the_edits_that_would_rewrite_it() {
+    let file = dng(Endian::Little, &packet(""), b"not IIM");
+    let (_folder, path) = dng_beside(&file, None);
+
+    edit(&path, |metadata| {
+        metadata.set_rating(Rating::new(4).unwrap())
+    })
+    .unwrap();
+    let rated = fs::read(&path).unwrap();
+    let refused = edit(&path, |metadata| {
+        metadata.fields.headline = Some("New".into())
+    });
+
+    assert!(
+        matches!(refused, Err(MetaError::IimCorrupt(_))),
+        "{refused:?}"
+    );
+    assert_eq!(fs::read(&path).unwrap(), rated);
 }
 
 #[test]

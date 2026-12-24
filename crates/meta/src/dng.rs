@@ -7,7 +7,7 @@ use photorig_core::MetadataFields;
 
 use crate::capture_time::{Endian, read_u16, read_u32};
 use crate::error::{MetaError, Result};
-use crate::iim::{can_be_rewritten_losslessly, decode_iim};
+use crate::iim::decode_iim;
 use crate::paths::is_dng_path;
 use crate::xml::{XmlElement, parse_document_keeping_everything};
 use crate::xmp::parse_xmp;
@@ -110,15 +110,6 @@ impl DngBlocks {
         parse_document_keeping_everything(text)
             .map(Some)
             .map_err(|_| unreadable())
-    }
-
-    pub(crate) fn whole_iim_block(&self) -> Result<Option<&[u8]>> {
-        match self.iim_block.as_deref() {
-            Some(block) if !can_be_rewritten_losslessly(block) => {
-                Err(MetaError::DngBlockUnreadable { block: "IPTC" })
-            }
-            block => Ok(block),
-        }
     }
 }
 

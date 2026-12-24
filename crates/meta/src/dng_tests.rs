@@ -223,7 +223,6 @@ fn only_a_sidecar_crops_a_dng_whose_previews_adobe_rendered() {
 fn rewrite_ignoring_damage(file: &[u8]) {
     let _ = rewritten_dng(file, |existing| {
         existing.whole_xmp_document()?;
-        existing.whole_iim_block()?;
         Ok(NewBlocks {
             xmp_packet: Some(packet("").into_bytes()),
             iim_block: Some(iim_block()),

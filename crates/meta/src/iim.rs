@@ -159,18 +159,6 @@ fn is_utf8(datasets: &[(u8, u8, Vec<u8>)]) -> bool {
     is_marked || datasets.iter().all(|(_, _, data)| data.is_ascii())
 }
 
-/// Whether a block holds nothing that rewriting it would lose or garble. A blank one holds
-/// nothing at all.
-pub(crate) fn can_be_rewritten_losslessly(block: &[u8]) -> bool {
-    block.iter().all(|&byte| byte == 0)
-        || parse_datasets(block).is_ok_and(|datasets| {
-            is_utf8(&datasets)
-                && datasets
-                    .iter()
-                    .all(|(_, _, data)| std::str::from_utf8(data).is_ok())
-        })
-}
-
 fn header_datasets() -> Vec<(u8, u8, Vec<u8>)> {
     vec![
         (

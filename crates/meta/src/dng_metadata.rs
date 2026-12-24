@@ -214,14 +214,17 @@ fn update_what_the_sidecar_states(sidecar: &mut XmlElement, edit: &DngEdit) {
 
 fn composed_blocks(existing: &DngBlocks, edit: &DngEdit) -> Result<NewBlocks> {
     let held = existing.whole_xmp_document()?.unwrap_or_else(new_document);
-    let held_iim = existing.whole_iim_block()?;
+    let held_iim = existing
+        .iim_block
+        .as_deref()
+        .filter(|_| edit.change.changes_fields());
     let before = metadata_inside(existing);
     let mut after = before.clone();
     edit.change.apply_to(&mut after);
     reject_a_new_unparseable_date(&after.fields, before.fields.date_created.as_deref())?;
     let document = edited_document(held.clone(), edit);
     let iim_block = match held_iim {
-        Some(block) if edit.change.changes_fields() && after.fields != before.fields => {
+        Some(block) if after.fields != before.fields => {
             let is_blank = block.iter().all(|&byte| byte == 0);
             let block = if is_blank { &[] } else { block };
             Some(changed_iim_block(
