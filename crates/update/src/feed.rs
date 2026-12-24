@@ -14,7 +14,7 @@ pub const fn dev_address_and_key(channel: Channel) -> Option<(&'static str, &'st
     match channel {
         Channel::Dev => Some((
             "https://github.com/filipkauffeldt/photorig/releases/download/dev-builds/dev-list.json",
-            "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEREMkYzMTEzMjM4NUU1OTIKUldTUzVZVWpFekV2M1N3SGxUbGtkSlpjK0J5Znh3WHo2ckVvcGVhZmRIekc2T2J0bE5FMjlPWUIK",
+            include_str!("../../../packaging/dev-builds/key.pub"),
         )),
         Channel::Release | Channel::Local => None,
     }

@@ -46,11 +46,10 @@ fn embed_the_dev_build_identity() {
                 is_a_source && is_a_commit && built.parse::<u64>().is_ok(),
                 "PHOTORIG_BUILD, PHOTORIG_BUILD_COMMIT and PHOTORIG_BUILD_TIME don't name a build"
             );
-            format!("photorig-build:{source}:{commit};")
+            format!("photorig-build:{source}:{commit}:{built};")
         }
     };
     println!("cargo::rustc-env=PHOTORIG_BUILD_MARKER={marker}");
-    println!("cargo::rustc-env=PHOTORIG_BUILD_SECONDS={built}");
 }
 
 fn files_that_change_with_the_commit() -> Vec<PathBuf> {

@@ -18,12 +18,13 @@ pub const DEV_LIST_NAME: &str = "dev-list.json";
 const LIST_FORMAT: u32 = 1;
 const MOST_PULL_REQUESTS: usize = 200;
 const LONGEST_TITLE_IN_CHARACTERS: usize = 80;
-const LARGEST_FILE: u64 = 500 * 1024 * 1024;
+pub const LARGEST_DEV_FILE: u64 = 500 * 1024 * 1024;
 const COMMIT_DIGITS: usize = 40;
 const SHA256_DIGITS: usize = 64;
 // The version every Dev installer carries, from packaging/channels/dev.toml.
 const DEV_VERSION: &str = "0.0.0-dev";
 const MARKER_START: &str = "photorig-build:";
+const LONGEST_MARKER: usize = 128;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DevSource {
@@ -63,21 +64,51 @@ pub struct DevIdentity {
 }
 
 impl DevIdentity {
-    /// Reads `photorig-build:<source>:<commit>;`, which the publisher also finds in the binary.
-    pub fn from_marker(marker: &str, built: u64) -> Option<Self> {
-        let (source, commit) = marker
+    /// Reads `photorig-build:<source>:<commit>:<built>;`, which `crates/app/build.rs` compiles in.
+    pub fn from_marker(marker: &str) -> Option<Self> {
+        let mut fields = marker
             .strip_prefix(MARKER_START)?
             .strip_suffix(';')?
-            .split_once(':')?;
+            .split(':');
+        let (source, commit, built) = (fields.next()?, fields.next()?, fields.next()?);
+        if fields.next().is_some() {
+            return None;
+        }
         Some(Self {
             source: DevSource::parse(source)?,
             commit: is_hex(commit, COMMIT_DIGITS).then(|| commit.to_owned())?,
-            built,
+            built: built.parse().ok()?,
         })
     }
 
     pub fn marker(&self) -> String {
-        format!("{MARKER_START}{}:{};", self.source, self.commit)
+        format!(
+            "{MARKER_START}{}:{}:{};",
+            self.source, self.commit, self.built
+        )
+    }
+
+    /// The one identity a built program carries; none when it has no marker or two that differ.
+    pub fn found_in(program: &[u8]) -> Option<Self> {
+        let start = MARKER_START.as_bytes();
+        let mut found: Option<Self> = None;
+        for at in 0..program.len().saturating_sub(start.len()) {
+            if !program[at..].starts_with(start) {
+                continue;
+            }
+            let rest = &program[at..program.len().min(at + LONGEST_MARKER)];
+            let identity = rest
+                .iter()
+                .position(|&byte| byte == b';')
+                .and_then(|end| std::str::from_utf8(&rest[..=end]).ok())
+                .and_then(Self::from_marker);
+            match (identity, &found) {
+                (Some(identity), None) => found = Some(identity),
+                (Some(identity), Some(first)) if identity != *first => return None,
+                _ => {}
+            }
+        }
+        found
     }
 }
 
@@ -199,7 +230,7 @@ fn is_a_plain_file(file: &DevFile) -> bool {
             .name
             .chars()
             .all(|character| character.is_ascii_alphanumeric() || "._-".contains(character));
-    is_plain_name && file.size <= LARGEST_FILE && is_hex(&file.sha256, SHA256_DIGITS)
+    is_plain_name && file.size <= LARGEST_DEV_FILE && is_hex(&file.sha256, SHA256_DIGITS)
 }
 
 fn is_hex(text: &str, digits: usize) -> bool {
@@ -370,16 +401,33 @@ mod tests {
             built: 5,
         };
         assert_eq!(
-            DevIdentity::from_marker(&identity.marker(), 5),
-            Some(identity)
+            DevIdentity::from_marker(&identity.marker()),
+            Some(identity.clone())
         );
         for broken in [
-            "",
-            "photorig-build:main:abc;",
-            "photorig-build:dev:0123456789abcdef0123456789abcdef01234567;",
-            "photorig-build:main:0123456789abcdef0123456789abcdef01234567",
+            String::new(),
+            "photorig-build:main:abc:5;".to_owned(),
+            format!("photorig-build:dev:{COMMIT}:5;"),
+            format!("photorig-build:main:{COMMIT};"),
+            format!("photorig-build:main:{COMMIT}:5:6;"),
+            format!("photorig-build:main:{COMMIT}:5"),
         ] {
-            assert_eq!(DevIdentity::from_marker(broken, 5), None, "{broken}");
+            assert_eq!(DevIdentity::from_marker(&broken), None, "{broken}");
         }
+
+        let one = identity.marker();
+        let other = DevIdentity {
+            built: 6,
+            ..identity.clone()
+        }
+        .marker();
+        let program = |parts: &[&str]| parts.join("\0bytes\0").into_bytes();
+        let unrelated = "photorig-build:{}:";
+        assert_eq!(
+            DevIdentity::found_in(&program(&[unrelated, &one, &one])),
+            Some(identity)
+        );
+        assert_eq!(DevIdentity::found_in(&program(&[&one, &other])), None);
+        assert_eq!(DevIdentity::found_in(&program(&[unrelated])), None);
     }
 }

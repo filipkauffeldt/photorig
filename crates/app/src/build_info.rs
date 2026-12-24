@@ -9,8 +9,7 @@ const UNKNOWN_COMMIT: &str = "unknown";
 pub(crate) fn dev_identity() -> Option<DevIdentity> {
     // The publisher reads the marker out of the program, so it must stay in it whole.
     let marker = std::hint::black_box(env!("PHOTORIG_BUILD_MARKER"));
-    let built = env!("PHOTORIG_BUILD_SECONDS").parse().ok()?;
-    DevIdentity::from_marker(marker, built)
+    DevIdentity::from_marker(marker)
 }
 
 pub(crate) fn source_code_url() -> String {
