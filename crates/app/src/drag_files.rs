@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use photorig_core::ImageRecord;
+use photorig_core::path::canonicalize;
 use rune::{DragItem, DragOperation};
 
 pub(crate) fn drag_item_carrying(photos: &[&ImageRecord]) -> Option<DragItem> {
@@ -32,7 +33,7 @@ fn files_that_belong_to(record: &ImageRecord) -> Vec<PathBuf> {
         .iter()
         .map(|file| file.to_path_buf())
         .chain(sidecars)
-        .filter_map(|file| std::fs::canonicalize(file).ok())
+        .filter_map(|file| canonicalize(&file).ok())
         .fold(Vec::new(), without_repeats)
 }
 
@@ -92,8 +93,22 @@ mod tests {
 
         let item = drag_item_carrying(&[&record]).unwrap();
 
-        let wanted = std::fs::canonicalize(folder.path().join("a.jpg")).unwrap();
+        let wanted = canonicalize(&folder.path().join("a.jpg")).unwrap();
         assert_eq!(item.paths(), [wanted]);
+    }
+
+    #[test]
+    fn carries_paths_other_programs_can_read_on_windows() {
+        let folder = tempfile::tempdir().unwrap();
+        touch(folder.path(), &["a.NEF", "a.xmp"]);
+        let record = record_at(folder.path().join("a.NEF"));
+
+        let item = drag_item_carrying(&[&record]).unwrap();
+
+        assert_eq!(item.paths().len(), 2);
+        for path in item.paths() {
+            assert!(!path.to_string_lossy().starts_with(r"\\?\"), "{path:?}");
+        }
     }
 
     #[test]
