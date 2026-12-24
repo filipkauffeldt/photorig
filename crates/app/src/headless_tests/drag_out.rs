@@ -66,7 +66,7 @@ fn cell_of(app: &Harness, file_name: &str) -> String {
 fn canonical(folder: &TempDir, names: &[&str]) -> Vec<PathBuf> {
     names
         .iter()
-        .map(|name| std::fs::canonicalize(folder.path().join(name)).unwrap())
+        .map(|name| photorig_core::path::canonicalize(&folder.path().join(name)).unwrap())
         .collect()
 }
 
