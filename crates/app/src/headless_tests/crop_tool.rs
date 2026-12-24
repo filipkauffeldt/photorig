@@ -353,3 +353,57 @@ fn the_bar_fits_a_small_window() {
         );
     }
 }
+
+#[test]
+fn a_kept_crop_shows_at_once_in_single_view_the_strip_and_the_grid() {
+    let folder = one_jpeg();
+    let mut app = open_the_tool(&folder);
+
+    draw_a_frame(&mut app);
+    app.press(Key::Enter);
+
+    assert!(app.shows("stage-crop"));
+    assert!(app.shows("strip-crop0"));
+    app.press(Key::Escape);
+    assert!(app.shows("crop0"));
+}
+
+fn turn_of(app: &Harness) -> f32 {
+    app.state().crop_tool().expect("the tool is open").turn()
+}
+
+#[test]
+fn a_typed_angle_turns_the_picture_and_enter_or_escape_leaves_only_the_field() {
+    let folder = one_jpeg();
+    let mut app = open_the_tool(&folder);
+
+    for (typed, turned) in [("-3.4", -3.4), ("2,5", 2.5), ("60", 45.0), ("x", 45.0)] {
+        app.click("crop-angle-field");
+        app.command_key('a');
+        app.type_text(typed);
+        app.press(Key::Enter);
+        assert_eq!(turn_of(&app), turned, "{typed}");
+    }
+    app.click("crop-angle-field");
+    app.press(Key::Escape);
+    assert_eq!(turn_of(&app), 45.0);
+    app.press(Key::Enter);
+
+    assert!(app.state().crop_tool().is_none());
+    let crop = written_crop(&mut app, &folder).expect("a crop was written");
+    assert_eq!(crop.angle_degrees.abs(), 45.0);
+}
+
+#[test]
+fn done_keeps_an_angle_which_is_still_being_typed() {
+    let folder = one_jpeg();
+    let mut app = open_the_tool(&folder);
+
+    app.click("crop-angle-field");
+    app.command_key('a');
+    app.type_text("7");
+    app.click("crop-done");
+
+    let crop = written_crop(&mut app, &folder).expect("a crop was written");
+    assert_eq!(crop.angle_degrees.abs(), 7.0);
+}

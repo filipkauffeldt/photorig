@@ -195,6 +195,7 @@ fn dismiss_dialog(state: &mut State, transaction: &mut Tx) {
 
 pub(crate) const FIND_SHEET: &str = find_replace::FIND_SHEET;
 pub(crate) const CROP_ANGLE: &str = crop_tool::ANGLE;
+pub(crate) const CROP_ANGLE_FIELD: &str = crop_tool::ANGLE_FIELD;
 pub(crate) const CROP_BAR: &str = crop_tool::BAR;
 pub(crate) const CROP_RATIO: &str = crop_tool::RATIO;
 

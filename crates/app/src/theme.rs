@@ -314,10 +314,10 @@ pub(crate) mod size {
     pub(crate) const CROP_CORNER: f32 = 14.0;
     pub(crate) const CROP_CORNER_LINE: f32 = 3.0;
     pub(crate) const CROP_ANGLE_SLIDER: f32 = 140.0;
-    pub(crate) const CROP_ANGLE_VALUE: f32 = 40.0;
+    pub(crate) const CROP_ANGLE_FIELD: f32 = 72.0;
     // The stage widths from which the crop bar's parts stand beside each other.
     pub(crate) const CROP_TWO_ROWS: f32 = 360.0;
-    pub(crate) const CROP_ONE_ROW: f32 = 660.0;
+    pub(crate) const CROP_ONE_ROW: f32 = 692.0;
     pub(crate) const CROP_RATIO_FIELD: f32 = 72.0;
     pub(crate) const FOCUS_LINE: f32 = 1.0;
     pub(crate) const HISTOGRAM: f32 = 64.0;

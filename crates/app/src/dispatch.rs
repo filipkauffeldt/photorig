@@ -4,7 +4,7 @@ use rune::{Key, KeyEvent, Modifier, Mods, Tx};
 use crate::keys::belongs_to_a_text_field;
 use crate::state::{CodeStep, CursorMove, Overlay, State, SwitcherStep, UnsavedAnswer};
 use crate::stop_geometry::Arrow;
-use crate::view::{CROP_ANGLE, CROP_BAR, CROP_RATIO};
+use crate::view::{CROP_ANGLE, CROP_ANGLE_FIELD, CROP_BAR, CROP_RATIO};
 
 pub(crate) fn dispatch_key(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {
     let handled = route_key(state, event, transaction);
@@ -216,6 +216,10 @@ fn dispatch_past_text_field(state: &mut State, event: &KeyEvent, transaction: &m
         if let Some(tool) = state.cropping.tool_mut() {
             tool.stop_typing_a_ratio();
         }
+        transaction.blur();
+        return true;
+    }
+    if event.key == Key::Escape && transaction.focus_within(CROP_ANGLE_FIELD) {
         transaction.blur();
         return true;
     }

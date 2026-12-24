@@ -1,6 +1,7 @@
 use photorig_core::{ImageId, Orientation};
 use photorig_meta::Crop;
 use rune::{Drag, Phase, TextEdit};
+use rune_kit::NumberFieldState;
 
 use crate::crop_frame::{
     Frame, MOST_STRAIGHTENING_DEGREES, Picture, Side, crop_of, drawn, fitted, frame_of, is_whole,
@@ -73,6 +74,7 @@ pub(crate) struct CropTool {
     opened_with: Option<Crop>,
     press: Option<Press>,
     pub(crate) angle_is_sliding: bool,
+    pub(crate) angle_field: NumberFieldState,
     pub(crate) shape_menu_is_open: bool,
     pub(crate) ratio_entry: Option<RatioEntry>,
 }
@@ -106,6 +108,7 @@ impl CropTool {
             opened_with: crop,
             press: None,
             angle_is_sliding: false,
+            angle_field: NumberFieldState::new(Some(f64::from(turn))),
             shape_menu_is_open: false,
             ratio_entry: None,
         }

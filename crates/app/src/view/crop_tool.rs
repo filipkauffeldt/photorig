@@ -1,7 +1,7 @@
-use rune::{Cursor, Drag, El, Tx, col, el, row, spacer, text};
+use rune::{Cursor, Drag, El, Key, KeyEvent, Tx, col, el, row, spacer, text};
 use rune_kit::{
-    Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Placement, Select, Slider,
-    TextInput,
+    Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, NumberField, Placement,
+    Select, Slider, TextInput,
 };
 use rune_theme_opencode::icons;
 
@@ -14,6 +14,7 @@ use crate::theme::{colors, kit, size, space, type_};
 use crate::zoom_geometry::fitted_area;
 
 pub(super) const ANGLE: &str = "crop-angle";
+pub(super) const ANGLE_FIELD: &str = "crop-angle-field";
 pub(super) const BAR: &str = "crop-bar";
 pub(super) const RATIO: &str = "crop-ratio";
 
@@ -148,10 +149,10 @@ const SIDES: [(i8, i8, &str, Cursor); 8] = [
     (0, 1, "Bottom side", Cursor::ResizeRow),
     (-1, 0, "Left side", Cursor::ResizeColumn),
     (1, 0, "Right side", Cursor::ResizeColumn),
-    (-1, -1, "Top left corner", Cursor::Crosshair),
-    (1, -1, "Top right corner", Cursor::Crosshair),
-    (-1, 1, "Bottom left corner", Cursor::Crosshair),
-    (1, 1, "Bottom right corner", Cursor::Crosshair),
+    (-1, -1, "Top left corner", Cursor::ResizeNwse),
+    (1, -1, "Top right corner", Cursor::ResizeNesw),
+    (-1, 1, "Bottom left corner", Cursor::ResizeNesw),
+    (1, 1, "Bottom right corner", Cursor::ResizeNwse),
 ];
 
 fn grips(shown: &OnStage) -> impl Iterator<Item = El> {
@@ -324,7 +325,6 @@ fn remove_ratio() -> El {
 
 fn angle(tool: &CropTool) -> El {
     let degrees = tool.turn();
-    let shown = format!("{degrees:.1}°");
     let slider = Slider::new(ANGLE, degrees)
         .range(-MOST_STRAIGHTENING_DEGREES..=MOST_STRAIGHTENING_DEGREES)
         .step(ANGLE_STEPS_PER_DEGREE.recip())
@@ -332,7 +332,7 @@ fn angle(tool: &CropTool) -> El {
         .control_size(ControlSize::Mini)
         .label("Angle")
         .hide_label()
-        .value_text(shown.clone())
+        .value_text(format!("{degrees:.1}°"))
         .on_change_tx(|state: &mut State, degrees, done, transaction: &mut Tx| {
             transaction.instant();
             on_tool(state, |tool| tool.slide_angle(degrees, !done));
@@ -351,13 +351,39 @@ fn angle(tool: &CropTool) -> El {
         .shrink()
         .min_w(0.0)
         .child(level)
-        .child(
-            text(shown)
-                .key("crop-angle-value")
-                .w(size::CROP_ANGLE_VALUE)
-                .font(type_::MONO)
-                .color(colors().muted),
-        )
+        .child(angle_field(tool))
+}
+
+fn angle_field(tool: &CropTool) -> El {
+    let most = f64::from(MOST_STRAIGHTENING_DEGREES);
+    NumberField::new(&tool.angle_field)
+        .label("Angle in degrees")
+        .range(-most..=most)
+        .step(f64::from(ANGLE_STEPS_PER_DEGREE.recip()))
+        .decimals(1)
+        .fixed_decimals(true)
+        .alternate_decimal_separator(',')
+        .allow_empty(false)
+        .select_all_on_focus(true)
+        .suffix("°")
+        .width(Some(size::CROP_ANGLE_FIELD))
+        .controlled_value(Some(f64::from(tool.turn())))
+        .on_edit_opt(|state: &mut State| Some(&mut state.cropping.tool_mut()?.angle_field))
+        .on_change_tx(|state: &mut State, degrees, transaction: &mut Tx| {
+            transaction.instant();
+            if let Some(degrees) = degrees {
+                on_tool(state, |tool| tool.straighten(degrees as f32));
+            }
+        })
+        .on_key(|_: &mut State, event: &KeyEvent, transaction: &mut Tx| {
+            let is_finished = event.key == Key::Enter;
+            if is_finished {
+                transaction.blur();
+            }
+            is_finished
+        })
+        .build(kit())
+        .key(ANGLE_FIELD)
 }
 
 fn cut_size(tool: &CropTool) -> El {
