@@ -200,6 +200,7 @@ impl State {
     }
 
     pub(super) fn commit_open_field(&mut self) {
+        self.keep_open_crop();
         match self.inspector.focused {
             Some(field) => self.leave_field(field),
             None => self.commit_typing(),

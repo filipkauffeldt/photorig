@@ -1,39 +1,30 @@
 use rune::{El, Pixels, SurfaceFit, el};
 
 use super::marks::cover;
+use crate::crop_geometry::framed_crop;
 use crate::state::{Photos, PictureSources, QuarterTurns};
+use crate::zoom_geometry::Area;
 
 pub(super) const ASSUMED_ASPECT: f32 = 1.5;
 
 pub(super) fn shown_aspect(pictures: PictureSources, index: usize) -> f32 {
-    decoded_shown_aspect(pictures, index).unwrap_or_else(|| {
+    pictures.decoded_aspect_of(index).unwrap_or_else(|| {
         let upright = assumed_aspect(pictures.photos, index);
-        turned_aspect(pictures.photos, index, upright)
+        pictures.turned_aspect(index, upright)
     })
 }
 
-pub(super) fn decoded_shown_aspect(pictures: PictureSources, index: usize) -> Option<f32> {
-    let loupe_picture = pictures
-        .loupe
-        .images
-        .get(&index)
-        .map(|image| image.textures.screen.clone());
-    let decoded = loupe_picture
-        .and_then(|texture| aspect_of(&texture))
-        .or_else(|| aspect_of(&pictures.thumbnails.peek(index)?))?;
-    Some(turned_aspect(pictures.photos, index, decoded))
-}
-
-fn turned_aspect(photos: &Photos, index: usize, upright: f32) -> f32 {
-    match photos.turns_of(index).swaps_sides() {
-        true => 1.0 / upright,
-        false => upright,
-    }
-}
-
-fn aspect_of(texture: &Pixels) -> Option<f32> {
-    let (width, height) = texture.size();
-    (width > 0 && height > 0).then(|| width as f32 / height as f32)
+// The shape a fitted picture takes: its crop's, where only that is shown.
+pub(super) fn framed_aspect(pictures: PictureSources, index: usize) -> f32 {
+    let whole = shown_aspect(pictures, index);
+    let area = Area {
+        origin: [0.0, 0.0],
+        size: [whole, 1.0],
+    };
+    let cropped = pictures
+        .shown_crop_of(index)
+        .and_then(|crop| framed_crop(crop, pictures.photos.orientation_of(index), whole, area));
+    cropped.map_or(whole, |framed| framed.frame.size[0] / framed.frame.size[1])
 }
 
 pub(super) fn fitted_size(aspect: f32, width: f32, height: f32) -> (f32, f32) {

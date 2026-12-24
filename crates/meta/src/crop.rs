@@ -1,15 +1,47 @@
 use crate::xml::XmlElement;
-use crate::xmp::{PropertySpec, property_texts, simple};
+use crate::xmp::{PropertySpec, described_text, remove_described, set_described_text, simple};
 
 pub const CAMERA_RAW_NAMESPACE: &str = "http://ns.adobe.com/camera-raw-settings/1.0/";
 
-const HAS_CROP_PROPERTY: PropertySpec = simple(CAMERA_RAW_NAMESPACE, "crs", "HasCrop");
-const CROP_LEFT_PROPERTY: PropertySpec = simple(CAMERA_RAW_NAMESPACE, "crs", "CropLeft");
-const CROP_TOP_PROPERTY: PropertySpec = simple(CAMERA_RAW_NAMESPACE, "crs", "CropTop");
-const CROP_RIGHT_PROPERTY: PropertySpec = simple(CAMERA_RAW_NAMESPACE, "crs", "CropRight");
-const CROP_BOTTOM_PROPERTY: PropertySpec = simple(CAMERA_RAW_NAMESPACE, "crs", "CropBottom");
-const CROP_ANGLE_PROPERTY: PropertySpec = simple(CAMERA_RAW_NAMESPACE, "crs", "CropAngle");
+const fn camera_raw(local: &'static str) -> PropertySpec {
+    simple(CAMERA_RAW_NAMESPACE, "crs", local)
+}
 
+const HAS_CROP_PROPERTY: PropertySpec = camera_raw("HasCrop");
+const CROP_LEFT_PROPERTY: PropertySpec = camera_raw("CropLeft");
+const CROP_TOP_PROPERTY: PropertySpec = camera_raw("CropTop");
+const CROP_RIGHT_PROPERTY: PropertySpec = camera_raw("CropRight");
+const CROP_BOTTOM_PROPERTY: PropertySpec = camera_raw("CropBottom");
+const CROP_ANGLE_PROPERTY: PropertySpec = camera_raw("CropAngle");
+const CONSTRAIN_TO_WARP_PROPERTY: PropertySpec = camera_raw("CropConstrainToWarp");
+const HAS_SETTINGS_PROPERTY: PropertySpec = camera_raw("HasSettings");
+const ALREADY_APPLIED_PROPERTY: PropertySpec = camera_raw("AlreadyApplied");
+
+// What Lightroom and Photo Mechanic put beside a crop they write.
+const COMPANIONS_OF_A_CROP: [(PropertySpec, &str); 3] = [
+    (CONSTRAIN_TO_WARP_PROPERTY, "0"),
+    (HAS_SETTINGS_PROPERTY, "False"),
+    (ALREADY_APPLIED_PROPERTY, "False"),
+];
+// The edges, the angle and Lightroom's export size for the crop they describe.
+const PROPERTIES_OF_ONE_CROP: [&str; 9] = [
+    "CropLeft",
+    "CropTop",
+    "CropRight",
+    "CropBottom",
+    "CropAngle",
+    "CropWidth",
+    "CropHeight",
+    "CropUnit",
+    "CropUnits",
+];
+// Lightroom writes six decimals.
+const EDGE_DECIMALS: usize = 6;
+// An `f32` angle holds no more: with six, writing what was read could change the last one.
+const ANGLE_DECIMALS: usize = 5;
+
+/// Two opposite corners as fractions of the stored, unrotated picture, the rectangle between
+/// them turned clockwise by the angle.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Crop {
     pub left: f32,
@@ -22,6 +54,19 @@ pub struct Crop {
 impl Eq for Crop {}
 
 impl Crop {
+    /// The crop a file holds once this one is written to it; none if it cuts nothing off.
+    pub fn as_written(self) -> Option<Crop> {
+        let edge = |value| rounded(value, EDGE_DECIMALS);
+        let crop = Crop {
+            left: edge(self.left),
+            top: edge(self.top),
+            right: edge(self.right),
+            bottom: edge(self.bottom),
+            angle_degrees: rounded(self.angle_degrees, ANGLE_DECIMALS),
+        };
+        (crop.has_two_distinct_corners() && !crop.is_the_whole_frame()).then_some(crop)
+    }
+
     fn is_the_whole_frame(&self) -> bool {
         self.angle_degrees == 0.0
             && self.left <= 0.0
@@ -35,8 +80,21 @@ impl Crop {
     }
 }
 
+fn number_text(value: f32, decimals: usize) -> String {
+    let fixed = format!("{value:.decimals$}");
+    let trimmed = fixed.trim_end_matches('0').trim_end_matches('.');
+    match trimmed {
+        "-0" => "0".to_owned(),
+        _ => trimmed.to_owned(),
+    }
+}
+
+fn rounded(value: f32, decimals: usize) -> f32 {
+    number_text(value, decimals).parse().unwrap_or(value)
+}
+
 pub(crate) fn crop_of(document: &XmlElement) -> Option<Crop> {
-    if crop_is_switched_off(document) {
+    if says_false(document, HAS_CROP_PROPERTY) || is_already_in_the_pixels(document) {
         return None;
     }
     let crop = Crop {
@@ -46,12 +104,59 @@ pub(crate) fn crop_of(document: &XmlElement) -> Option<Crop> {
         bottom: edge_of(document, CROP_BOTTOM_PROPERTY)?,
         angle_degrees: number_of(document, CROP_ANGLE_PROPERTY).unwrap_or(0.0),
     };
-    (crop.has_two_distinct_corners() && !crop.is_the_whole_frame()).then_some(crop)
+    crop.as_written()
 }
 
-fn crop_is_switched_off(document: &XmlElement) -> bool {
-    property_texts(document, HAS_CROP_PROPERTY)
-        .first()
+pub(crate) fn write_crop(document: &mut XmlElement, crop: Option<Crop>) {
+    match crop {
+        Some(crop) => state_crop(document, crop),
+        None => state_no_crop(document),
+    }
+}
+
+fn state_crop(document: &mut XmlElement, crop: Crop) {
+    if is_already_in_the_pixels(document) {
+        // Lightroom would develop the picture a second time with them.
+        remove_described(document, CAMERA_RAW_NAMESPACE, |_| true);
+    }
+    remove_properties_of_the_old_crop(document);
+    set_described_text(document, HAS_CROP_PROPERTY, "True");
+    for (property, value) in [
+        (CROP_LEFT_PROPERTY, crop.left),
+        (CROP_TOP_PROPERTY, crop.top),
+        (CROP_RIGHT_PROPERTY, crop.right),
+        (CROP_BOTTOM_PROPERTY, crop.bottom),
+    ] {
+        set_described_text(document, property, &number_text(value, EDGE_DECIMALS));
+    }
+    let angle = number_text(crop.angle_degrees, ANGLE_DECIMALS);
+    set_described_text(document, CROP_ANGLE_PROPERTY, &angle);
+    for (property, value) in COMPANIONS_OF_A_CROP {
+        if described_text(document, property).is_none() {
+            set_described_text(document, property, value);
+        }
+    }
+}
+
+fn state_no_crop(document: &mut XmlElement) {
+    remove_properties_of_the_old_crop(document);
+    set_described_text(document, HAS_CROP_PROPERTY, "False");
+}
+
+fn remove_properties_of_the_old_crop(document: &mut XmlElement) {
+    remove_described(document, CAMERA_RAW_NAMESPACE, |local| {
+        PROPERTIES_OF_ONE_CROP.contains(&local)
+    });
+}
+
+// Lightroom marks a picture it exported: the crop beside the mark is cut into the pixels.
+fn is_already_in_the_pixels(document: &XmlElement) -> bool {
+    described_text(document, ALREADY_APPLIED_PROPERTY)
+        .is_some_and(|text| text.trim().eq_ignore_ascii_case("true"))
+}
+
+fn says_false(document: &XmlElement, property: PropertySpec) -> bool {
+    described_text(document, property)
         .is_some_and(|text| matches!(text.trim().to_lowercase().as_str(), "false" | "0"))
 }
 
@@ -60,15 +165,18 @@ fn edge_of(document: &XmlElement, property: PropertySpec) -> Option<f32> {
 }
 
 fn number_of(document: &XmlElement, property: PropertySpec) -> Option<f32> {
-    let texts = property_texts(document, property);
-    let value: f32 = texts.first()?.trim().parse().ok()?;
+    let value: f32 = described_text(document, property)?.trim().parse().ok()?;
     value.is_finite().then_some(value)
 }
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
-    use crate::xmp::{parse_xmp, read_metadata};
+    use crate::change::MetadataChange;
+    use crate::jpeg::tests_support::{SCAN_AND_IMAGE_DATA, camera_jpeg_without_metadata};
+    use crate::xmp::{PhotoMetadata, parse_xmp, read_metadata};
 
     fn sidecar(properties: &str) -> XmlElement {
         parse_xmp(&format!(
@@ -97,6 +205,16 @@ mod tests {
                 angle_degrees: 0.0
             }
         );
+    }
+
+    // As Lightroom marks a file it exported.
+    #[test]
+    fn a_crop_already_cut_into_the_pixels_is_not_read_as_a_crop() {
+        let document = sidecar(
+            r#"crs:AlreadyApplied="True" crs:HasCrop="True" crs:CropLeft="0.1" crs:CropTop="0.2" crs:CropRight="0.9" crs:CropBottom="0.8""#,
+        );
+
+        assert_eq!(crop_of(&document), None);
     }
 
     #[test]
@@ -379,5 +497,208 @@ mod tests {
             metadata.orientation,
             Some(photorig_core::Orientation::Rotate90)
         );
+    }
+
+    fn a_new_crop() -> Crop {
+        Crop {
+            left: 0.125,
+            top: 0.2,
+            right: 0.875,
+            bottom: 0.7,
+            angle_degrees: -14.7646,
+        }
+    }
+
+    fn change_the_crop_of(photo: &Path, crop: Option<Crop>) {
+        let before = crate::read_photo_metadata(photo).unwrap();
+        let after = PhotoMetadata {
+            crop,
+            ..before.clone()
+        };
+        crate::write_metadata_change(photo, &MetadataChange::between(&before, &after)).unwrap();
+    }
+
+    fn crop_read_from(photo: &Path) -> Option<Crop> {
+        crate::read_photo_metadata(photo).unwrap().crop
+    }
+
+    fn assert_holds(xmp: &str, properties: &[(&str, &str)]) {
+        for (name, value) in properties {
+            let as_element = format!("<crs:{name}>{value}</crs:{name}>");
+            let as_attribute = format!("crs:{name}=\"{value}\"");
+            assert!(
+                xmp.contains(&as_element) || xmp.contains(&as_attribute),
+                "{name} is not {value} in {xmp}"
+            );
+        }
+    }
+
+    const PROPERTIES_OF_A_NEW_CROP: [(&str, &str); 9] = [
+        ("HasCrop", "True"),
+        ("CropLeft", "0.125"),
+        ("CropTop", "0.2"),
+        ("CropRight", "0.875"),
+        ("CropBottom", "0.7"),
+        ("CropAngle", "-14.7646"),
+        ("CropConstrainToWarp", "0"),
+        ("HasSettings", "False"),
+        ("AlreadyApplied", "False"),
+    ];
+
+    #[test]
+    fn a_raws_crop_goes_into_a_new_sidecar() {
+        let folder = tempfile::tempdir().unwrap();
+        let raw = folder.path().join("a.NEF");
+        std::fs::write(&raw, b"raw bytes").unwrap();
+
+        change_the_crop_of(&raw, Some(a_new_crop()));
+
+        let sidecar = std::fs::read_to_string(folder.path().join("a.xmp")).unwrap();
+        assert_holds(&sidecar, &PROPERTIES_OF_A_NEW_CROP);
+        assert_eq!(crop_read_from(&raw), Some(a_new_crop()));
+        assert_eq!(std::fs::read(&raw).unwrap(), b"raw bytes");
+    }
+
+    #[test]
+    fn a_jpegs_crop_goes_into_the_file_and_leaves_the_pixels_alone() {
+        let folder = tempfile::tempdir().unwrap();
+        let jpeg = folder.path().join("a.jpg");
+        std::fs::write(&jpeg, camera_jpeg_without_metadata()).unwrap();
+
+        change_the_crop_of(&jpeg, Some(a_new_crop()));
+
+        let written = std::fs::read(&jpeg).unwrap();
+        assert_holds(
+            &String::from_utf8_lossy(&written),
+            &PROPERTIES_OF_A_NEW_CROP,
+        );
+        assert_eq!(crop_read_from(&jpeg), Some(a_new_crop()));
+        assert!(written.ends_with(SCAN_AND_IMAGE_DATA));
+    }
+
+    // As Lightroom Classic lays out a developed, cropped photo with a snapshot of an earlier crop.
+    const DEVELOPED_IN_LIGHTROOM: &str = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/">
+ <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+  <rdf:Description rdf:about=""
+    xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
+    xmlns:crss="http://ns.adobe.com/camera-raw-saved-settings/1.0/"
+   crs:ProcessVersion="11.0"
+   crs:Exposure2012="+0.35"
+   crs:CropTop="0.1"
+   crs:CropLeft="0.1"
+   crs:CropBottom="0.9"
+   crs:CropRight="0.9"
+   crs:CropAngle="0"
+   crs:CropConstrainToWarp="1"
+   crs:CropWidth="16"
+   crs:CropHeight="9"
+   crs:CropUnit="3"
+   crs:HasCrop="True"
+   crs:HasSettings="True"
+   crs:AlreadyApplied="False">
+   <crs:ToneCurvePV2012><rdf:Seq><rdf:li>0, 0</rdf:li></rdf:Seq></crs:ToneCurvePV2012>
+   <crss:SavedSettings><rdf:Bag><rdf:li rdf:parseType="Resource">
+    <crss:Parameters rdf:parseType="Resource"><crs:CropLeft>0.3</crs:CropLeft></crss:Parameters>
+   </rdf:li></rdf:Bag></crss:SavedSettings>
+  </rdf:Description>
+ </rdf:RDF>
+</x:xmpmeta>"#;
+
+    const WHAT_A_CROP_CHANGE_KEEPS: [&str; 5] = [
+        r#"crs:ProcessVersion="11.0""#,
+        r#"crs:Exposure2012="+0.35""#,
+        r#"crs:HasSettings="True""#,
+        "<rdf:li>0, 0</rdf:li>",
+        "<crs:CropLeft>0.3</crs:CropLeft>",
+    ];
+
+    fn a_developed_raw(folder: &Path) -> std::path::PathBuf {
+        let raw = folder.join("a.NEF");
+        std::fs::write(folder.join("a.xmp"), DEVELOPED_IN_LIGHTROOM).unwrap();
+        raw
+    }
+
+    #[test]
+    fn changing_a_crop_lightroom_made_keeps_the_develop_settings_and_snapshots() {
+        let folder = tempfile::tempdir().unwrap();
+        let raw = a_developed_raw(folder.path());
+
+        change_the_crop_of(&raw, Some(a_new_crop()));
+
+        let sidecar = std::fs::read_to_string(folder.path().join("a.xmp")).unwrap();
+        for kept in WHAT_A_CROP_CHANGE_KEEPS {
+            assert!(sidecar.contains(kept), "{kept} is gone from {sidecar}");
+        }
+        assert_holds(&sidecar, &[("CropConstrainToWarp", "1")]);
+        assert!(!sidecar.contains("CropWidth") && !sidecar.contains("CropUnit"));
+        assert_eq!(crop_read_from(&raw), Some(a_new_crop()));
+    }
+
+    #[test]
+    fn removing_a_crop_states_that_there_is_none_as_lightroom_does() {
+        let folder = tempfile::tempdir().unwrap();
+        let raw = a_developed_raw(folder.path());
+
+        change_the_crop_of(&raw, None);
+
+        let sidecar = std::fs::read_to_string(folder.path().join("a.xmp")).unwrap();
+        for kept in WHAT_A_CROP_CHANGE_KEEPS {
+            assert!(sidecar.contains(kept), "{kept} is gone from {sidecar}");
+        }
+        assert_holds(&sidecar, &[("HasCrop", "False")]);
+        assert!(!sidecar.contains("crs:CropTop") && !sidecar.contains("crs:CropAngle"));
+        assert_eq!(crop_read_from(&raw), None);
+    }
+
+    // As Lightroom marks a file it exported.
+    fn exported_by_lightroom() -> String {
+        DEVELOPED_IN_LIGHTROOM.replace(r#"AlreadyApplied="False""#, r#"AlreadyApplied="True""#)
+    }
+
+    #[test]
+    fn cropping_an_exported_file_drops_the_settings_its_pixels_already_hold() {
+        let folder = tempfile::tempdir().unwrap();
+        let raw = folder.path().join("a.NEF");
+        std::fs::write(folder.path().join("a.xmp"), exported_by_lightroom()).unwrap();
+
+        change_the_crop_of(&raw, Some(a_new_crop()));
+
+        let sidecar = std::fs::read_to_string(folder.path().join("a.xmp")).unwrap();
+        assert!(!sidecar.contains("Exposure2012") && !sidecar.contains("ToneCurve"));
+        assert_holds(&sidecar, &PROPERTIES_OF_A_NEW_CROP);
+        assert_eq!(crop_read_from(&raw), Some(a_new_crop()));
+    }
+
+    #[test]
+    fn a_crop_read_and_written_again_keeps_every_number() {
+        for step in 0..=2000_u16 {
+            let fraction = f32::from(step) / 2000.0;
+            let crop = Crop {
+                left: fraction / 3.0,
+                top: fraction / 7.0,
+                right: 1.0 - fraction / 11.0,
+                bottom: 1.0 - fraction / 13.0,
+                angle_degrees: fraction * 90.0 - 45.0,
+            };
+            let written = crop.as_written().unwrap();
+
+            let mut document = crate::xmp::new_document();
+            write_crop(&mut document, Some(written));
+
+            assert_eq!(crop_of(&document), Some(written), "{crop:?}");
+        }
+    }
+
+    #[test]
+    fn a_crop_of_the_whole_picture_is_no_crop() {
+        let crop = Crop {
+            left: 0.000_000_1,
+            top: 0.0,
+            right: 0.999_999_9,
+            bottom: 1.0,
+            angle_degrees: -0.000_001,
+        };
+
+        assert_eq!(crop.as_written(), None);
     }
 }

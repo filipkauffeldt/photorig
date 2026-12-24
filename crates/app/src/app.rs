@@ -329,8 +329,10 @@ fn apply_pending_events(state: &mut State, now: f64, transaction: &mut Tx) -> bo
     state.check_folder_presence_when_due(now, transaction);
     state.reveal_the_open_folder_in_the_sidebar_once(transaction);
     name_the_window_after_a_nested_folder(state, transaction);
+    let crops_sharpened = state.sharpen_the_crops_on_screen();
     let details_vanished = state.forget_vanished_problem_details();
     let changed = loader_changed
+        || crops_sharpened
         || metadata_changed
         || view_restored
         || uploads_changed

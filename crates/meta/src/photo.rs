@@ -6,6 +6,7 @@ use photorig_core::MetadataFields;
 
 use crate::atomic_replace::{replace_file_with, replace_file_with_bytes};
 use crate::change::MetadataChange;
+use crate::crop::write_crop;
 use crate::error::{MetaError, Result};
 use crate::fields::{self, FieldName};
 use crate::iim::{decode_iim, encode_iim, encode_iim_merged, iptc_resources, split_date_created};
@@ -83,10 +84,16 @@ fn read_xmp_file_document(path: &Path) -> Result<XmlElement> {
     }
 }
 
+// A whole `PhotoMetadata` never writes a crop: a rendered copy, which has it cut into its pixels,
+// is written from one.
 fn merge_change(document: &mut XmlElement, change: &MetadataChange) {
     let mut changed = read_metadata(document);
+    let crop_before = changed.crop;
     change.apply_to(&mut changed);
     merge_metadata(document, &changed);
+    if changed.crop != crop_before {
+        write_crop(document, changed.crop);
+    }
 }
 
 fn read_jpeg_metadata(path: &Path) -> Result<PhotoMetadata> {

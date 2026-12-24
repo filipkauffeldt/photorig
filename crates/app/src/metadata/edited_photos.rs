@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use photorig_core::{ColorLabel, ImageId, ImageRecord, MetadataFields, Orientation, Rating};
-use photorig_meta::{MetaError, MetadataChange, MetadataPart, PhotoMetadata};
+use photorig_meta::{Crop, MetaError, MetadataChange, MetadataPart, PhotoMetadata};
 use rune::Waker;
 
 use super::background_open::{
@@ -59,6 +59,7 @@ pub(crate) enum MarkEdit {
     Label(Option<ColorLabel>),
     Tagged(bool),
     Orientation(Option<Orientation>),
+    Crop(Option<Crop>),
 }
 
 impl MarkEdit {
@@ -71,6 +72,7 @@ impl MarkEdit {
             MarkEdit::Rating(_) | MarkEdit::Label(_) => {}
             MarkEdit::Tagged(tagged) => metadata.tagged = tagged,
             MarkEdit::Orientation(orientation) => metadata.orientation = orientation,
+            MarkEdit::Crop(crop) => metadata.crop = crop,
         }
     }
 }
@@ -663,6 +665,10 @@ impl EditedPhotos {
             tagged: metadata.tagged,
             orientation: metadata.orientation,
         })
+    }
+
+    pub(crate) fn crop(&self, photo: ImageId) -> Option<Option<Crop>> {
+        self.open.get(&photo).map(|open| open.metadata.crop)
     }
 
     pub(crate) fn save_marks(&mut self, marked: Vec<(ImageId, MarkEdit)>) -> Option<StepId> {

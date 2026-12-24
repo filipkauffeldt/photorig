@@ -1,6 +1,7 @@
 use photorig_core::ImageRecord;
 use rune::{Color, El, Tx, col, el, row, spacer, text};
 
+use super::crop::crop_window;
 use super::marks::{label_dot, rating_stars, tag_square};
 use super::name_cut::cut_to;
 use super::no_picture;
@@ -12,6 +13,7 @@ use crate::loader::ThumbnailCache;
 use crate::settings::{NameKind, NameTruncation};
 use crate::state::{PictureSources, QuarterTurns, Selection, State, UploadMarks, ZoomedPicture};
 use crate::theme::{colors, size, space, type_};
+use crate::zoom_geometry::Area;
 
 struct PaneParts<'a> {
     pictures: PictureSources<'a>,
@@ -139,17 +141,29 @@ fn fitted_pane_picture(
     outline: Color,
     display_scale: f32,
 ) -> El {
+    let in_the_pane = Area {
+        origin: [0.0, 0.0],
+        size: [width, height],
+    };
+    let cropped = pictures.framed_crop_of(index, in_the_pane);
     let (photo_width, photo_height) = fitted_size(shown_aspect(pictures, index), width, height);
     let area = el().size(photo_width, photo_height);
-    let picture = match pictures.has_nothing_to_show_of(index) {
-        true => area.child(no_picture::placeholder(
+    let picture = match cropped {
+        _ if pictures.has_nothing_to_show_of(index) => area.child(no_picture::placeholder(
             pictures,
             index,
             photo_width,
             photo_height,
             format!("pane-unreadable{index}"),
         )),
-        false => photo_layers(
+        Some(framed) => {
+            let window = crop_window(framed, format!("pane-crop{index}"), |size| {
+                photo_layers(pictures, index, el(), size, display_scale)
+            });
+            el().size(framed.frame.size[0], framed.frame.size[1])
+                .child(window)
+        }
+        None => photo_layers(
             pictures,
             index,
             area,

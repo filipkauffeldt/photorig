@@ -97,6 +97,7 @@ pub enum Action {
     ShiftCaptureTime,
     FindReplace,
     ShowCodeReplacements,
+    Crop,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -231,6 +232,8 @@ impl Keymap {
             ("delete", DeleteSelection),
             ("f2", RenameSelection),
             ("f5", RefreshFolder),
+            ("c", Crop),
+            ("alt+c", Crop),
         ] {
             keymap.bind(chord, action);
         }

@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use photorig_meta::{FieldName, FieldSelection};
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::crop_shape::CustomRatio;
 use crate::info_rows::HiddenInfoRows;
 use crate::metadata::CaptionStartRules;
 use crate::saved_filters::SavedFilter;
@@ -197,6 +198,32 @@ pub(crate) struct General {
     pub(crate) spelling_languages: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) added_words: Vec<String>,
+    pub(crate) crop: CropSettings,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct CropSettings {
+    ratios: Vec<String>,
+}
+
+impl CropSettings {
+    pub(crate) fn saved_ratios(&self) -> Vec<CustomRatio> {
+        let typed = self.ratios.iter();
+        typed
+            .filter_map(|typed| CustomRatio::parse(typed))
+            .collect()
+    }
+
+    pub(crate) fn save_ratio(&mut self, ratio: CustomRatio) {
+        self.ratios.push(ratio.to_string());
+    }
+
+    pub(crate) fn forget_ratio(&mut self, removed: CustomRatio) {
+        self.ratios.retain(|typed| {
+            CustomRatio::parse(typed).is_none_or(|saved| !saved.is_as_wide_as(removed))
+        });
+    }
 }
 
 impl Default for General {
@@ -218,6 +245,7 @@ impl Default for General {
             check_spelling: true,
             spelling_languages: Vec::new(),
             added_words: Vec::new(),
+            crop: CropSettings::default(),
         }
     }
 }

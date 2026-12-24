@@ -1,6 +1,6 @@
 use super::{Browsing, ViewMode};
 use crate::state::zoom::{ACTUAL_SIZE, ZoomFrame};
-use crate::zoom_geometry::{Spot, Viewport};
+use crate::zoom_geometry::Spot;
 
 pub(super) struct Zoom {
     level: f32,
@@ -87,11 +87,11 @@ impl Browsing {
     pub(in crate::state) fn move_each_spot(
         &mut self,
         frames: &[ZoomFrame],
-        moved: impl Fn(Spot, [f32; 2], Viewport) -> Spot,
+        moved: impl Fn(Spot, [f32; 2], &ZoomFrame) -> Spot,
     ) {
         for (spot, frame) in self.frame_spots_mut().iter_mut().zip(frames) {
             if let Some(picture) = frame.picture_at_actual_size {
-                *spot = moved(*spot, picture, frame.viewport);
+                *spot = moved(*spot, picture, frame);
             }
         }
     }

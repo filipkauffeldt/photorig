@@ -33,13 +33,21 @@ struct Scene {
     sun_radius: f32,
 }
 
-pub(crate) fn landscape(index: u32, long_edge: u32, short_edge: u32) -> RgbaImage {
+pub(crate) fn full_picture_size(index: u32) -> (u32, u32) {
+    let (long_edge, short_edge) = FULL_EDGES;
+    standing(index, long_edge, short_edge)
+}
+
+fn standing(index: u32, long_edge: u32, short_edge: u32) -> (u32, u32) {
     let upright = index % 7 == 3;
-    let (width, height) = if upright {
-        (short_edge, long_edge)
-    } else {
-        (long_edge, short_edge)
-    };
+    match upright {
+        true => (short_edge, long_edge),
+        false => (long_edge, short_edge),
+    }
+}
+
+pub(crate) fn landscape(index: u32, long_edge: u32, short_edge: u32) -> RgbaImage {
+    let (width, height) = standing(index, long_edge, short_edge);
     let scene = compose_scene(index, width, height, short_edge);
     paint(&scene, width, height)
 }

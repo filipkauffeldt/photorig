@@ -7,6 +7,7 @@ mod compare;
 mod context_menu;
 mod copy_fields;
 mod crop;
+mod crop_tool;
 mod detail_filters;
 mod export;
 pub(crate) mod field_menu;
@@ -46,6 +47,7 @@ pub(crate) mod stops;
 mod template_editor;
 mod template_picker;
 mod toast;
+mod turn_cursor;
 mod unsaved_notice;
 mod update_notice;
 mod update_question;
@@ -193,6 +195,10 @@ fn dismiss_dialog(state: &mut State, transaction: &mut Tx) {
 }
 
 pub(crate) const FIND_SHEET: &str = find_replace::FIND_SHEET;
+pub(crate) const CROP_ANGLE: &str = crop_tool::ANGLE;
+pub(crate) const CROP_ANGLE_FIELD: &str = crop_tool::ANGLE_FIELD;
+pub(crate) const CROP_BAR: &str = crop_tool::BAR;
+pub(crate) const CROP_RATIO: &str = crop_tool::RATIO;
 
 const DIALOG_CORNER: &str = "dialog-corner";
 

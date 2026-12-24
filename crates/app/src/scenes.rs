@@ -70,6 +70,9 @@ pub(crate) const SCENES: &[Scene] = &[
     ("switcher-10", show_switcher_with_ten_views),
     ("cropped", show_cropped_grid),
     ("cropped-single", show_cropped_single_view),
+    ("cropped-straightened", show_straightened_crop),
+    ("cropped-portrait", show_portrait_crop),
+    ("cropped-compare", show_cropped_comparison),
     ("metadata-settings", show_metadata_settings),
     ("caption-start", show_stacked_caption_start_rules),
     ("caption-start-none", show_no_caption_start_rules),
@@ -332,10 +335,30 @@ fn show_cropped_single_view(state: &mut State) {
     state.open_single_view();
 }
 
+fn show_straightened_crop(state: &mut State) {
+    crop_a_few_photos(state);
+    state.select(4);
+    state.open_single_view();
+}
+
+fn show_portrait_crop(state: &mut State) {
+    crop_a_few_photos(state);
+    state.select(6);
+    state.open_single_view();
+}
+
+fn show_cropped_comparison(state: &mut State) {
+    crop_a_few_photos(state);
+    state.select(4);
+    state.extend_selection_to(6);
+    state.apply(Action::CompareView, &mut Tx::default());
+}
+
 fn crop_a_few_photos(state: &mut State) {
     let crops = [
         (0, straight_crop(0.12, 0.2, 0.82, 0.9)),
         (1, straight_crop(0.2, 0.1, 0.8, 0.7)),
+        (2, straight_crop(0.3, 0.2, 0.7, 0.8)),
         (3, straight_crop(0.1, 0.25, 0.9, 0.75)),
         (4, straightened_crop(0.05, 0.05, 0.95, 0.95, 3.5)),
         (6, straight_crop(0.3, 0.3, 0.7, 0.7)),

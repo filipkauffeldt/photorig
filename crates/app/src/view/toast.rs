@@ -51,6 +51,9 @@ fn passing_toast(shown: &crate::state::Toast) -> El {
             .icon(kit(), &icons::CHECK)
             .action(kit(), "Undo", true, undo);
     }
+    if shown.shows_hidden_crop {
+        toast = toast.action(kit(), "Show", true, show_hidden_crop);
+    }
     if shown.copies_diagnostics {
         toast = toast.action(kit(), "Copy diagnostics", true, copy_diagnostics);
     }
@@ -68,6 +71,11 @@ fn pressable_left_of(region: El, corner: &'static str) -> El {
 fn undo(state: &mut State, transaction: &mut Tx) {
     transaction.instant();
     state.undo_from_toast(transaction);
+}
+
+fn show_hidden_crop(state: &mut State, transaction: &mut Tx) {
+    transaction.instant();
+    state.show_hidden_crop();
 }
 
 fn copy_diagnostics(state: &mut State, transaction: &mut Tx) {

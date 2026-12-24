@@ -24,6 +24,9 @@ impl State {
             return false;
         }
         self.browsing.leave_the_cursor_to_the_user();
+        if let Some(handled) = self.apply_to_the_crop_tool(action, advance, transaction) {
+            return handled;
+        }
         match self.apply_window_action(action, transaction) {
             Some(handled) => handled,
             None => self.apply_photo_action(action, advance, transaction),

@@ -296,6 +296,7 @@ impl State {
         options: SendOptions,
         include_sidecar: bool,
     ) {
+        self.keep_open_crop();
         let preset = self.uploads_ui.presets().find(destination_name);
         let target = UploadTarget {
             destination,

@@ -9,6 +9,7 @@ use photorig_transfer::DestinationPreset;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+use crate::crop_shape::LastShape;
 use crate::folder_history::FolderHistory;
 use crate::folder_identity::ViewedFolders;
 use crate::ingest::IngestOptions;
@@ -49,6 +50,7 @@ pub(crate) struct SavedState {
     pub(crate) dialog_folders: DialogFolders,
     pub(crate) last_destination: Option<String>,
     pub(crate) panels: Panels,
+    pub(crate) last_crop_shape: LastShape,
     pub(crate) sidebar_layout: SidebarLayout,
     pub(crate) ingest_options: IngestOptions,
     pub(crate) active_template: Option<PathBuf>,
@@ -66,6 +68,7 @@ pub(crate) enum Change {
     DialogFolders(DialogFolders),
     LastDestination(String),
     Panels(Panels),
+    LastCropShape(LastShape),
     SidebarLayout(SidebarLayout),
     IngestOptions(IngestOptions),
     ActiveTemplate(Option<PathBuf>),
@@ -156,6 +159,7 @@ impl Records {
             dialog_folders: dialog_folders_of(database.dialog_folders()?),
             last_destination: database.last_destination()?,
             panels: decoded_or_default(database.panels()?),
+            last_crop_shape: decoded_or_default(database.last_crop_shape()?),
             sidebar_layout: decoded_or_default(database.sidebar_layout()?),
             ingest_options: decoded_or_default(database.ingest_options()?),
             active_template: database.active_template()?,
@@ -214,6 +218,7 @@ pub(super) fn write(
         Change::DialogFolders(folders) => write_dialog_folders(writing, folders)?,
         Change::LastDestination(name) => writing.set_last_destination(name)?,
         Change::Panels(panels) => writing.set_panels(&toml::to_string(panels)?)?,
+        Change::LastCropShape(last) => writing.set_last_crop_shape(&toml::to_string(last)?)?,
         Change::SidebarLayout(layout) => writing.set_sidebar_layout(&toml::to_string(layout)?)?,
         Change::IngestOptions(options) => writing.set_ingest_options(&toml::to_string(options)?)?,
         Change::ActiveTemplate(template) => writing.set_active_template(template.as_deref())?,

@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use photorig_core::{ColorLabel, ImageId, MetadataFields, Orientation, Rating};
-use photorig_meta::{decode_iim, iptc_resources, read_jpeg_segments, read_photo_metadata};
+use photorig_meta::{Crop, decode_iim, iptc_resources, read_jpeg_segments, read_photo_metadata};
 use photorig_preview::{RgbaImage, encode_jpeg};
 
 use super::edited_photos::{EditedPhotos, MarkEdit, Marks, TemplatedWrite};
@@ -146,6 +146,29 @@ fn a_rotation_leaves_the_jpegs_own_orientation_alone() {
         Some(Orientation::Rotate90)
     );
     assert_eq!(read_photo_metadata(&pair.jpeg()).unwrap().orientation, None);
+}
+
+#[test]
+fn a_crop_reaches_the_jpeg_and_undo_takes_it_back_from_both() {
+    let mut pair = a_pair_open_for_editing();
+    let crop = Crop {
+        left: 0.1,
+        top: 0.2,
+        right: 0.9,
+        bottom: 0.8,
+        angle_degrees: 2.5,
+    };
+    let crops_on_disk = |pair: &mut Pair| {
+        pair.settle();
+        [pair.raw(), pair.jpeg()].map(|file| read_photo_metadata(&file).unwrap().crop)
+    };
+
+    pair.photos
+        .save_marks(vec![(PHOTO, MarkEdit::Crop(Some(crop)))]);
+    assert_eq!(crops_on_disk(&mut pair), [Some(crop), Some(crop)]);
+
+    pair.photos.undo_latest();
+    assert_eq!(crops_on_disk(&mut pair), [None, None]);
 }
 
 #[test]

@@ -373,6 +373,34 @@ fn an_edit_after_the_join_is_written_to_both_files() {
 }
 
 #[test]
+fn a_crop_made_before_the_join_reaches_both_files() {
+    let crop = photorig_meta::Crop {
+        left: 0.1,
+        top: 0.2,
+        right: 0.9,
+        bottom: 0.8,
+        angle_degrees: 2.0,
+    };
+    for first in [HalfOf::Raw, HalfOf::Jpeg] {
+        let cards = TwoCards::landing_first(first);
+        let mut app = cards.ingest_the_first();
+        app.runtime.update(|state, _| {
+            state.crop_photo(state.browsing.cursor(), Some(crop));
+        });
+
+        cards.ingest_the_second(&mut app);
+        app.runtime.state.metadata.wait_for_saves();
+
+        let shown = app.state().photos.crop_of(app.state().browsing.cursor());
+        assert_eq!(shown, Some(crop), "{}", first.name());
+        for half in [HalfOf::Raw, HalfOf::Jpeg] {
+            let written = metadata_of(&cards.landed(half)).crop;
+            assert_eq!(written, Some(crop), "{}", half.name());
+        }
+    }
+}
+
+#[test]
 fn the_cameras_rating_stays_unless_the_user_set_another() {
     for first in [HalfOf::Raw, HalfOf::Jpeg] {
         for (pressed, expected) in [(None, 3), (Some("5"), 5), (Some("0"), 0)] {

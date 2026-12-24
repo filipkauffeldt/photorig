@@ -14,6 +14,8 @@ mod code_viewer;
 mod compare;
 mod connection_trust;
 mod context_menu;
+mod crop_tool;
+mod cropping;
 mod default_upload;
 mod detail_filters;
 mod diagnostics;
@@ -207,6 +209,7 @@ pub(crate) use voice_memo::voice_memo_of_focused_photo;
 
 pub(crate) use marking::{AutoAdvance, Mark};
 pub(crate) use menus::FolderMenuTarget;
+pub(crate) use pane_details::zoomed_detail_of;
 pub(crate) use watermark_choice::{MarkKind, WatermarkChoice};
 pub(crate) use wheel_travel::WheelTravel;
 pub(crate) use window::WindowLayout;
@@ -245,6 +248,7 @@ pub(crate) struct State {
     pub(crate) metadata: EditedPhotos,
     saving_metadata: SavingMetadata,
     background_opens: BackgroundOpens,
+    pub(crate) cropping: crop_tool::Cropping,
     pub(crate) inspector: Inspector,
     pub(crate) metadata_tools: MetadataTools,
     pub(crate) notices: Notices,
@@ -293,6 +297,7 @@ impl State {
             metadata: EditedPhotos::new(MemoryStore::default()),
             saving_metadata: SavingMetadata::default(),
             background_opens: BackgroundOpens::default(),
+            cropping: crop_tool::Cropping::new(),
             inspector: Inspector::default(),
             metadata_tools: MetadataTools::new(),
             histograms: Histograms::default(),
@@ -377,6 +382,7 @@ impl State {
     }
 
     pub(crate) fn return_to_grid(&mut self, transaction: &mut Tx) {
+        self.keep_open_crop();
         self.browsing.show_grid();
         self.keep_selection_around_the_cursor();
         self.release_loupe_window();

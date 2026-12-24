@@ -42,10 +42,10 @@ impl std::ops::DerefMut for Stripes {
     }
 }
 
-struct Drawn {
+pub(super) struct Drawn {
     order: usize,
     rect: [f32; 4],
-    transforms: Vec<[f32; 6]>,
+    pub(super) transforms: Vec<[f32; 6]>,
     size: [u32; 2],
     rgba: Arc<[u8]>,
 }
@@ -126,7 +126,7 @@ fn toggle_focus_peaking(app: &mut Harness) {
     app.settle();
 }
 
-fn drawn(app: &mut Harness, key: &str) -> Vec<Drawn> {
+pub(super) fn drawn(app: &mut Harness, key: &str) -> Vec<Drawn> {
     let snapshot = app.runtime.frame_snapshot(1.0 / 60.0).snapshot;
     let elements = app.runtime.elements();
     let mut pushed: Vec<Option<[f32; 6]>> = Vec::new();
@@ -234,6 +234,23 @@ fn f_turns_focus_peaking_on_and_off() {
 
     assert!(!app.shows("peaking0"));
     assert!(app.saved_settings().contains("show_focus_peaking = false"));
+}
+
+#[test]
+fn nothing_is_marked_while_the_crop_tool_is_open() {
+    let mut app = single_view_of_the_sharp_photo();
+    app.type_text("f");
+    wait_for_the_drawn(&mut app, "peaking0");
+
+    app.type_text("c");
+    app.wait_until("the crop tool", |state| state.crop_tool().is_some());
+    assert!(!app.shows("peaking0"));
+    app.type_text("ff");
+
+    assert!(app.state().crop_tool().is_some());
+    assert!(!app.shows("peaking0"));
+    app.press(Key::Enter);
+    wait_for_the_drawn(&mut app, "peaking0");
 }
 
 #[test]

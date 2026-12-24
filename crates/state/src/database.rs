@@ -11,7 +11,7 @@ const BUSY_TIMEOUT: Duration = Duration::from_secs(10);
 const SIDE_FILES: [&str; 2] = ["-wal", "-shm"];
 
 // `user_version` counts the steps applied: a change to the tables is a new step at the end.
-const SCHEMA_STEPS: [&str; 4] = [
+const SCHEMA_STEPS: [&str; 5] = [
     "
     CREATE TABLE imported_sources (source TEXT PRIMARY KEY);
     CREATE TABLE recent_folders (entry PRIMARY KEY, position INTEGER NOT NULL);
@@ -61,6 +61,9 @@ const SCHEMA_STEPS: [&str; 4] = [
         imported_as TEXT
     );
     CREATE TABLE known_hosts (line TEXT NOT NULL);
+",
+    "
+    CREATE TABLE last_crop_shape (only INTEGER PRIMARY KEY CHECK (only = 0), shape TEXT NOT NULL);
 ",
 ];
 

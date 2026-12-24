@@ -1,6 +1,12 @@
 use photorig_core::Orientation;
 use photorig_meta::Crop;
 
+use crate::detail_region::Region;
+use crate::zoom_geometry::Area;
+
+// Nobody frames less than this share of a side, and a sidecar may ask for next to nothing.
+const SMALLEST_SHARE_SHOWN_CROPPED: f32 = 0.01;
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct CropRectangle {
     pub(crate) center_x: f32,
@@ -8,6 +14,90 @@ pub(crate) struct CropRectangle {
     pub(crate) width: f32,
     pub(crate) height: f32,
     pub(crate) clockwise_degrees: f32,
+}
+
+// The whole picture, laid behind an upright frame so that only its crop shows.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct FramedCrop {
+    pub(crate) frame: Area,
+    pub(crate) picture_size: [f32; 2],
+    pub(crate) clockwise_degrees: f32,
+    crop_middle: [f32; 2],
+}
+
+impl FramedCrop {
+    // The picture is turned back by the crop's angle about its own middle.
+    pub(crate) fn picture_origin_in_frame(&self) -> [f32; 2] {
+        let from_picture_middle =
+            [0, 1].map(|axis| (self.crop_middle[axis] - 0.5) * self.picture_size[axis]);
+        let (right, down) = rotated(
+            from_picture_middle[0],
+            from_picture_middle[1],
+            -self.clockwise_degrees,
+        );
+        [(0, right), (1, down)]
+            .map(|(axis, offset)| (self.frame.size[axis] - self.picture_size[axis]) / 2.0 - offset)
+    }
+
+    // Which point of the whole picture is drawn at `point`, as fractions of its sides.
+    pub(crate) fn picture_point_at(&self, point: [f32; 2]) -> [f32; 2] {
+        let from_frame_middle =
+            [0, 1].map(|axis| point[axis] - self.frame.origin[axis] - self.frame.size[axis] / 2.0);
+        let (right, down) = rotated(
+            from_frame_middle[0],
+            from_frame_middle[1],
+            self.clockwise_degrees,
+        );
+        [(0, right), (1, down)]
+            .map(|(axis, offset)| self.crop_middle[axis] + offset / self.picture_size[axis])
+    }
+
+    pub(crate) fn middle(&self) -> [f32; 2] {
+        self.crop_middle
+    }
+
+    pub(crate) fn part_of_picture_shown(&self) -> Region {
+        let (sin, cos) = self.clockwise_degrees.to_radians().sin_cos();
+        let (sin, cos) = (sin.abs(), cos.abs());
+        let [width, height] = self.frame.size;
+        let reach = [width * cos + height * sin, width * sin + height * cos];
+        let half = [0, 1].map(|axis| reach[axis] / 2.0 / self.picture_size[axis]);
+        let edge =
+            |axis: usize, side: f32| (self.crop_middle[axis] + side * half[axis]).clamp(0.0, 1.0);
+        Region {
+            left: edge(0, -1.0),
+            top: edge(1, -1.0),
+            right: edge(0, 1.0),
+            bottom: edge(1, 1.0),
+        }
+    }
+}
+
+// The crop as large as it fits in `area`, in its middle. `picture_aspect` is width by height of the
+// whole picture as shown.
+pub(crate) fn framed_crop(
+    crop: Crop,
+    orientation: Orientation,
+    picture_aspect: f32,
+    area: Area,
+) -> Option<FramedCrop> {
+    let rectangle = crop_rectangle_in_picture(crop, orientation, picture_aspect, 1.0)?;
+    let is_too_small = rectangle.width < picture_aspect * SMALLEST_SHARE_SHOWN_CROPPED
+        || rectangle.height < SMALLEST_SHARE_SHOWN_CROPPED;
+    let points_per_unit = (area.size[0] / rectangle.width).min(area.size[1] / rectangle.height);
+    if is_too_small || !(points_per_unit > 0.0 && points_per_unit.is_finite()) {
+        return None;
+    }
+    let size = [rectangle.width, rectangle.height].map(|length| length * points_per_unit);
+    Some(FramedCrop {
+        frame: Area {
+            origin: [0, 1].map(|axis| area.origin[axis] + (area.size[axis] - size[axis]) / 2.0),
+            size,
+        },
+        picture_size: [picture_aspect * points_per_unit, points_per_unit],
+        clockwise_degrees: rectangle.clockwise_degrees,
+        crop_middle: [rectangle.center_x / picture_aspect, rectangle.center_y],
+    })
 }
 
 pub(crate) fn crop_rectangle_in_picture(
@@ -24,6 +114,23 @@ pub(crate) fn crop_rectangle_in_picture(
         (picture_width, picture_height),
         orientation,
     ))
+}
+
+// The way back from the screen: the crop which `crop_rectangle_in_picture` shows as `rectangle`.
+pub(crate) fn crop_from_rectangle_in_picture(
+    rectangle: CropRectangle,
+    orientation: Orientation,
+    picture_width: f32,
+    picture_height: f32,
+) -> Crop {
+    let (sensor_width, sensor_height) = sensor_size(orientation, picture_width, picture_height);
+    let on_sensor = turned_onto_sensor(
+        rectangle,
+        (picture_width, picture_height),
+        (sensor_width, sensor_height),
+        orientation,
+    );
+    crop_of_rectangle_on_sensor(on_sensor, sensor_width, sensor_height)
 }
 
 pub(crate) fn sensor_size(
@@ -65,6 +172,30 @@ fn crop_rectangle_on_sensor(
     (rectangle.width > 0.0 && rectangle.height > 0.0).then_some(rectangle)
 }
 
+fn crop_of_rectangle_on_sensor(
+    rectangle: CropRectangle,
+    sensor_width: f32,
+    sensor_height: f32,
+) -> Crop {
+    let (half_width, half_height) = rotated(
+        rectangle.width / 2.0,
+        rectangle.height / 2.0,
+        rectangle.clockwise_degrees,
+    );
+    Crop {
+        left: (rectangle.center_x - half_width) / sensor_width,
+        top: (rectangle.center_y - half_height) / sensor_height,
+        right: (rectangle.center_x + half_width) / sensor_width,
+        bottom: (rectangle.center_y + half_height) / sensor_height,
+        angle_degrees: rectangle.clockwise_degrees,
+    }
+}
+
+pub(crate) fn rotated(x: f32, y: f32, clockwise_degrees: f32) -> (f32, f32) {
+    let (sin, cos) = clockwise_degrees.to_radians().sin_cos();
+    (x * cos - y * sin, x * sin + y * cos)
+}
+
 fn unrotated(x: f32, y: f32, clockwise_degrees: f32) -> (f32, f32) {
     let (sin, cos) = clockwise_degrees.to_radians().sin_cos();
     (x * cos + y * sin, -x * sin + y * cos)
@@ -100,6 +231,46 @@ fn turned_into_picture(
     }
 }
 
+fn turned_onto_sensor(
+    in_picture: CropRectangle,
+    (picture_width, picture_height): (f32, f32),
+    (sensor_width, sensor_height): (f32, f32),
+    orientation: Orientation,
+) -> CropRectangle {
+    let (center_x, center_y) = picture_point_on_sensor(
+        (
+            in_picture.center_x / picture_width,
+            in_picture.center_y / picture_height,
+        ),
+        orientation,
+    );
+    let (width, height) = match orientation.swaps_dimensions() {
+        true => (in_picture.height, in_picture.width),
+        false => (in_picture.width, in_picture.height),
+    };
+    let clockwise_degrees = match is_mirrored(orientation) {
+        true => -in_picture.clockwise_degrees,
+        false => in_picture.clockwise_degrees,
+    };
+    CropRectangle {
+        center_x: center_x * sensor_width,
+        center_y: center_y * sensor_height,
+        width,
+        height,
+        clockwise_degrees,
+    }
+}
+
+fn picture_point_on_sensor(point: (f32, f32), orientation: Orientation) -> (f32, f32) {
+    // Every other orientation undoes itself.
+    let undoing = match orientation {
+        Orientation::Rotate90 => Orientation::Rotate270,
+        Orientation::Rotate270 => Orientation::Rotate90,
+        own_inverse => own_inverse,
+    };
+    sensor_point_in_picture(point, undoing)
+}
+
 pub(crate) fn sensor_point_in_picture((x, y): (f32, f32), orientation: Orientation) -> (f32, f32) {
     match orientation {
         Orientation::Normal => (x, y),
@@ -126,21 +297,20 @@ mod tests {
 
     const TOLERANCE: f32 = 0.01;
 
-    fn crop_of_rectangle_on_sensor(
+    fn crop_on_sensor(
         (center_x, center_y): (f32, f32),
         (width, height): (f32, f32),
         clockwise_degrees: f32,
         (sensor_width, sensor_height): (f32, f32),
     ) -> Crop {
-        let (sin, cos) = clockwise_degrees.to_radians().sin_cos();
-        let (half_width, half_height) = (width / 2.0, height / 2.0);
-        Crop {
-            left: (center_x - half_width * cos + half_height * sin) / sensor_width,
-            top: (center_y - half_width * sin - half_height * cos) / sensor_height,
-            right: (center_x + half_width * cos - half_height * sin) / sensor_width,
-            bottom: (center_y + half_width * sin + half_height * cos) / sensor_height,
-            angle_degrees: clockwise_degrees,
-        }
+        let rectangle = CropRectangle {
+            center_x,
+            center_y,
+            width,
+            height,
+            clockwise_degrees,
+        };
+        crop_of_rectangle_on_sensor(rectangle, sensor_width, sensor_height)
     }
 
     fn straight_crop(left: f32, top: f32, right: f32, bottom: f32) -> Crop {
@@ -220,7 +390,7 @@ mod tests {
     #[test]
     fn a_straightened_crop_recovers_its_size_and_angle() {
         let sensor = (400.0, 200.0);
-        let crop = crop_of_rectangle_on_sensor((200.0, 100.0), (240.0, 120.0), 10.0, sensor);
+        let crop = crop_on_sensor((200.0, 100.0), (240.0, 120.0), 10.0, sensor);
 
         let rectangle =
             crop_rectangle_in_picture(crop, Orientation::Normal, sensor.0, sensor.1).unwrap();
@@ -231,7 +401,7 @@ mod tests {
     #[test]
     fn a_straightened_crop_in_a_portrait_keeps_its_angle_and_swaps_its_sides() {
         let sensor = (300.0, 200.0);
-        let crop = crop_of_rectangle_on_sensor((150.0, 100.0), (180.0, 90.0), -4.0, sensor);
+        let crop = crop_on_sensor((150.0, 100.0), (180.0, 90.0), -4.0, sensor);
 
         let rectangle =
             crop_rectangle_in_picture(crop, Orientation::Rotate90, sensor.1, sensor.0).unwrap();
@@ -242,7 +412,7 @@ mod tests {
     #[test]
     fn a_mirrored_photo_reverses_the_straightening_angle() {
         let sensor = (400.0, 200.0);
-        let crop = crop_of_rectangle_on_sensor((200.0, 100.0), (240.0, 120.0), 10.0, sensor);
+        let crop = crop_on_sensor((200.0, 100.0), (240.0, 120.0), 10.0, sensor);
 
         let rectangle =
             crop_rectangle_in_picture(crop, Orientation::FlipH, sensor.0, sensor.1).unwrap();
@@ -273,5 +443,129 @@ mod tests {
             crop_rectangle_in_picture(crop, Orientation::Normal, 400.0, 200.0),
             None
         );
+    }
+
+    const EVERY_ORIENTATION: [Orientation; 8] = [
+        Orientation::Normal,
+        Orientation::FlipH,
+        Orientation::Rotate180,
+        Orientation::FlipV,
+        Orientation::Transpose,
+        Orientation::Rotate90,
+        Orientation::Transverse,
+        Orientation::Rotate270,
+    ];
+
+    #[test]
+    fn a_crop_goes_to_the_screen_and_back_in_every_orientation_and_at_any_angle() {
+        let sensor = (600.0, 400.0);
+        for orientation in EVERY_ORIENTATION {
+            let (picture_width, picture_height) = sensor_size(orientation, sensor.0, sensor.1);
+            for angle in [-45.0, -14.7646, -1.0, 0.0, 0.5, 7.0, 45.0] {
+                // Taller than wide, so the steep angles put the left corner right of the right one.
+                let crop = crop_on_sensor((230.0, 190.0), (90.0, 180.0), angle, sensor);
+
+                let rectangle =
+                    crop_rectangle_in_picture(crop, orientation, picture_width, picture_height)
+                        .unwrap();
+                let back = crop_from_rectangle_in_picture(
+                    rectangle,
+                    orientation,
+                    picture_width,
+                    picture_height,
+                );
+
+                let pairs = [
+                    (back.left, crop.left),
+                    (back.top, crop.top),
+                    (back.right, crop.right),
+                    (back.bottom, crop.bottom),
+                    (back.angle_degrees, crop.angle_degrees),
+                ];
+                for (back, original) in pairs {
+                    assert!(
+                        (back - original).abs() < 0.0001,
+                        "{orientation:?} at {angle}: {back} != {original}"
+                    );
+                }
+            }
+        }
+    }
+
+    fn framed(crop: Crop, orientation: Orientation, aspect: f32, area: [f32; 2]) -> FramedCrop {
+        let area = Area {
+            origin: [0.0, 0.0],
+            size: area,
+        };
+        framed_crop(crop, orientation, aspect, area).unwrap()
+    }
+
+    fn assert_near(actual: [f32; 2], expected: [f32; 2]) {
+        for (actual, expected) in actual.into_iter().zip(expected) {
+            assert!(
+                (actual - expected).abs() < TOLERANCE,
+                "{actual} != {expected}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_framed_crop_fills_the_area_by_its_own_shape_with_the_picture_behind_it() {
+        let right_half = straight_crop(0.5, 0.0, 1.0, 1.0);
+
+        let framed = framed(right_half, Orientation::Normal, 2.0, [300.0, 100.0]);
+
+        assert_near(framed.frame.size, [100.0, 100.0]);
+        assert_near(framed.frame.origin, [100.0, 0.0]);
+        assert_near(framed.picture_size, [200.0, 100.0]);
+        assert_near(framed.picture_origin_in_frame(), [-100.0, 0.0]);
+        assert_near(framed.picture_point_at([100.0, 0.0]), [0.5, 0.0]);
+    }
+
+    #[test]
+    fn a_straightened_crop_turns_the_picture_about_the_middle_of_the_frame() {
+        let sensor = (400.0, 200.0);
+        let crop = crop_on_sensor((250.0, 80.0), (100.0, 60.0), 10.0, sensor);
+
+        let framed = framed(crop, Orientation::Normal, 2.0, [100.0, 60.0]);
+
+        let turned_middle = {
+            let from_picture_middle = (250.0 - 200.0, 80.0 - 100.0);
+            let (right, down) = rotated(from_picture_middle.0, from_picture_middle.1, -10.0);
+            let origin = framed.picture_origin_in_frame();
+            [origin[0] + 200.0 + right, origin[1] + 100.0 + down]
+        };
+        assert_near(turned_middle, [50.0, 30.0]);
+        assert_near(framed.picture_point_at([50.0, 30.0]), [0.625, 0.4]);
+        let shown = framed.part_of_picture_shown();
+        assert!(shown.left < 0.5 && shown.right > 0.75 && shown.top < 0.25 && shown.bottom > 0.55);
+    }
+
+    #[test]
+    fn a_crop_of_almost_nothing_is_not_framed() {
+        let sliver = straight_crop(0.5, 0.2, 0.501, 0.6);
+        let area = Area {
+            origin: [0.0, 0.0],
+            size: [100.0, 100.0],
+        };
+
+        assert_eq!(framed_crop(sliver, Orientation::Normal, 1.5, area), None);
+    }
+
+    // The numbers Lightroom Classic 8.0 wrote for a straightened 4 x 5 crop of a 3:2 picture.
+    #[test]
+    fn a_straightened_crop_lightroom_wrote_has_the_shape_chosen_there() {
+        let crop = Crop {
+            left: 0.372586,
+            top: 0.268112,
+            right: 0.835012,
+            bottom: 0.782795,
+            angle_degrees: -14.7646,
+        };
+
+        let rectangle =
+            crop_rectangle_in_picture(crop, Orientation::Normal, 6000.0, 4000.0).unwrap();
+
+        assert!((rectangle.width / rectangle.height - 0.8).abs() < 0.0001);
     }
 }

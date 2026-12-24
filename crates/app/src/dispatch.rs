@@ -4,6 +4,7 @@ use rune::{Key, KeyEvent, Modifier, Mods, Tx};
 use crate::keys::belongs_to_a_text_field;
 use crate::state::{CodeStep, CursorMove, Overlay, State, SwitcherStep, UnsavedAnswer};
 use crate::stop_geometry::Arrow;
+use crate::view::{CROP_ANGLE, CROP_ANGLE_FIELD, CROP_BAR, CROP_RATIO};
 
 pub(crate) fn dispatch_key(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {
     let handled = route_key(state, event, transaction);
@@ -126,11 +127,60 @@ fn dispatch_to_library_or_text_field(
 }
 
 fn dispatch_to_library(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {
+    if let Some(handled) = dispatch_to_crop_tool(state, event, transaction) {
+        return handled;
+    }
     let handled = match state.keys.action(event, transaction) {
         Some(action) => state.apply(action, transaction),
         None => extend_selection(state, event, transaction),
     };
     handled || leave_full_screen_on_escape(state, event, transaction)
+}
+
+fn dispatch_to_crop_tool(
+    state: &mut State,
+    event: &KeyEvent,
+    transaction: &mut Tx,
+) -> Option<bool> {
+    if !state.cropping.is_active() {
+        return None;
+    }
+    debug_assert!(state.cropping.tool().is_none() || state.crop_tool().is_some());
+    let plain = event.mods == Mods::default();
+    let only_shift_held = event.mods
+        == Mods {
+            shift: event.mods.shift,
+            ..Mods::default()
+        };
+    let moves_the_angle = matches!(
+        event.key,
+        Key::Left | Key::Right | Key::Up | Key::Down | Key::Home | Key::End
+    );
+    if moves_the_angle && transaction.focus_within(CROP_ANGLE) {
+        return Some(false);
+    }
+    match event.key {
+        Key::Escape if plain => drop(state.cropping.close()),
+        // Enter presses a focused button of the tool's bar.
+        Key::Enter if plain && !transaction.focus_within(CROP_BAR) => state.keep_open_crop(),
+        _ => {
+            let arrow = nudging_arrow(&event.key).filter(|_| only_shift_held)?;
+            if let Some(tool) = state.cropping.tool_mut() {
+                tool.nudge(arrow, event.mods.shift);
+            }
+        }
+    }
+    Some(true)
+}
+
+fn nudging_arrow(key: &Key) -> Option<Arrow> {
+    match key {
+        Key::Left => Some(Arrow::Left),
+        Key::Right => Some(Arrow::Right),
+        Key::Up => Some(Arrow::Up),
+        Key::Down => Some(Arrow::Down),
+        _ => None,
+    }
 }
 
 fn leave_full_screen_on_escape(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {
@@ -162,6 +212,17 @@ fn extend_selection(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -
 }
 
 fn dispatch_past_text_field(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {
+    if event.key == Key::Escape && transaction.focus_within(CROP_RATIO) {
+        if let Some(tool) = state.cropping.tool_mut() {
+            tool.stop_typing_a_ratio();
+        }
+        transaction.blur();
+        return true;
+    }
+    if event.key == Key::Escape && transaction.focus_within(CROP_ANGLE_FIELD) {
+        transaction.blur();
+        return true;
+    }
     if event.key == Key::Escape && transaction.focus_within("search") {
         state.close_search(transaction);
         return true;

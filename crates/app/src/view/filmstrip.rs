@@ -4,12 +4,12 @@ use photorig_core::ImageRecord;
 use rune::{El, SurfaceFit, Tx, col, el, row, spacer, text};
 use rune_kit::ScrollBar;
 
-use super::crop::crop_outline;
+use super::crop::crop_window;
 use super::grid::selection_outline;
 use super::marks::{cover, picture_opacity, rejected_mark, speaker_mark, upload_mark_of};
 use super::no_picture;
 use super::photo_name::photo_accessible_name;
-use super::picture::{ASSUMED_ASPECT, shown_aspect, turned_picture};
+use super::picture::{ASSUMED_ASPECT, framed_aspect, turned_picture};
 use super::video::video_tile;
 use crate::loader::Loader;
 use crate::panels::{PanelEdge, Panels};
@@ -18,6 +18,7 @@ use crate::strip_geometry::{
     FittedMarks, MarksWanted, StarsShown, StripMetrics, marks_that_fit, stars_text,
 };
 use crate::theme::{self, colors, size, type_};
+use crate::zoom_geometry::Area;
 
 const OVERSCAN_VIEWPORTS: f32 = 0.5;
 const OVERSCAN_EDGE_VIEWPORTS: f32 = 0.25;
@@ -29,7 +30,6 @@ struct StripParts<'a> {
     upload_marks: &'a UploadMarks,
     loader: &'a Loader,
     browsing: &'a Browsing,
-    show_crop: bool,
     display_scale: f32,
 }
 
@@ -41,7 +41,6 @@ impl<'a> StripParts<'a> {
             upload_marks: &state.uploads.marks,
             loader: &state.loader,
             browsing: &state.browsing,
-            show_crop: state.settings.general.show_crop,
             display_scale: state.window.display_scale(),
         }
     }
@@ -129,7 +128,7 @@ fn frame_at(state: &State, position: usize) -> El {
 }
 
 fn frame_width(metrics: &StripMetrics, pictures: PictureSources, index: usize) -> f32 {
-    metrics.frame_width(shown_aspect(pictures, index))
+    metrics.frame_width(framed_aspect(pictures, index))
 }
 
 fn marks_under_frame(parts: &StripParts, index: usize, record: &ImageRecord) -> FittedMarks {
@@ -217,20 +216,22 @@ fn filmstrip_picture(parts: &StripParts, index: usize, width: f32) -> El {
         return frame.child(video.opacity(picture_opacity(parts.pictures.photos, index)));
     }
     let turns = parts.pictures.photos.turns_of(index);
-    let picture = match texture.size() {
-        (0, 0) => cover().pixels_fit(&texture, SurfaceFit::Fit),
-        _ => turned_picture(&texture, turns, width, frame_height),
+    let tile = Area {
+        origin: [0.0, 0.0],
+        size: [width, frame_height],
     };
-    let picture = picture.opacity(picture_opacity(parts.pictures.photos, index));
-    let outline = crop_outline(
-        parts.show_crop,
-        parts.pictures,
-        index,
-        width,
-        frame_height,
-        format!("strip-crop{index}"),
-    );
-    frame.child(picture).children(outline)
+    let picture = match (parts.pictures.framed_crop_of(index, tile), texture.size()) {
+        (_, (0, 0)) => cover().pixels_fit(&texture, SurfaceFit::Fit),
+        (Some(framed), _) => {
+            let [left, top] = framed.frame.origin;
+            crop_window(framed, format!("strip-crop{index}"), |[width, height]| {
+                el().child(turned_picture(&texture, turns, width, height))
+            })
+            .absolute(left, top)
+        }
+        (None, _) => turned_picture(&texture, turns, width, frame_height),
+    };
+    frame.child(picture.opacity(picture_opacity(parts.pictures.photos, index)))
 }
 
 fn filmstrip_marks(
