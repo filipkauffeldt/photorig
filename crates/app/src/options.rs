@@ -1,6 +1,8 @@
 use std::path::PathBuf;
 use std::str::FromStr;
 
+use photorig_core::Channel;
+
 use crate::error::AppError;
 use crate::update_source::SuppliedUpdateSource;
 
@@ -8,6 +10,8 @@ const SYNTHETIC_COUNT_FOR_SCENES_AND_BENCH: u32 = 10_000;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Options {
+    pub(crate) channel: Channel,
+    pub(crate) prints_channel: bool,
     pub(crate) folder: Option<PathBuf>,
     pub(crate) synthetic_count: u32,
     pub(crate) keymap: Option<PathBuf>,
@@ -27,6 +31,8 @@ pub(crate) struct Options {
 impl Default for Options {
     fn default() -> Self {
         Self {
+            channel: Channel::Release,
+            prints_channel: false,
             folder: None,
             synthetic_count: 0,
             keymap: None,
@@ -48,6 +54,7 @@ impl Default for Options {
 pub(crate) fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Options, AppError> {
     let mut arguments = arguments.into_iter();
     let mut options = Options {
+        channel: Channel::CURRENT,
         watches_for_cards: true,
         ..Options::default()
     };
@@ -60,6 +67,7 @@ pub(crate) fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Optio
                 .ok_or_else(|| AppError::MissingFlagValue { flag: flag.clone() })
         };
         match flag.as_str() {
+            "--channel" => options.prints_channel = true,
             "--folder" => options.folder = Some(PathBuf::from(value()?)),
             "--card" => options.card_folders.push(PathBuf::from(value()?)),
             "--keymap" => options.keymap = Some(PathBuf::from(value()?)),

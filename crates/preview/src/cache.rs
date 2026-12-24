@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use photorig_core::Channel;
+
 use crate::{
     RawFile, Result, RgbaImage, SCREEN_EDGE, THUMBNAIL_EDGE, decode_jpeg, encode_jpeg,
     resize_to_fit,
@@ -72,7 +74,8 @@ impl PreviewCache {
 
     pub fn in_user_cache_directory() -> Option<Self> {
         dirs::cache_dir().map(|user_cache_directory| {
-            Self::new(user_cache_directory.join("photorig").join("previews"))
+            let app_folder = user_cache_directory.join(Channel::CURRENT.cache_folder());
+            Self::new(app_folder.join("previews"))
         })
     }
 

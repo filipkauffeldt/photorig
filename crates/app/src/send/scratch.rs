@@ -3,9 +3,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 
+use photorig_core::Channel;
+
 use super::error::SendError;
 
-const SCRATCH_FOLDER: &str = "photorig-uploads";
+const SCRATCH_FOLDER: &str = Channel::CURRENT.temporary_uploads_folder();
 const IN_USE_LOCK: &str = "in-use.lock";
 
 static SCRATCH_SEQUENCE: AtomicU64 = AtomicU64::new(0);

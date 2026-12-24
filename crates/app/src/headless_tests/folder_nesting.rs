@@ -168,7 +168,7 @@ impl Harness {
         texts.into_iter().map(|(text, _)| text).collect()
     }
 
-    fn window_title(&self) -> String {
+    pub(super) fn window_title(&self) -> String {
         let window = self.runtime.accessibility_json();
         window["name"].as_str().unwrap_or_default().to_owned()
     }

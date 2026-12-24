@@ -8,7 +8,7 @@ use crate::view::stops::switch_stop;
 use crate::view::update_status::{update_reading, update_status};
 
 pub(crate) const UPDATE_CONTROLS: &str = "update-controls";
-const DEVELOPMENT_BUILD: &str = "Update checks are off in development builds";
+const DEVELOPMENT_BUILD: &str = "Development build";
 
 pub(super) fn update_controls(state: &State) -> El {
     let controls = col()

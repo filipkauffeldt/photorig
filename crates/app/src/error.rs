@@ -6,6 +6,14 @@ use photorig_preview::Error as PreviewError;
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum AppError {
+    #[error(
+        "{} belongs to the released PhotoRig, which {app_name} never opens",
+        photorig_core::path::display_path(path)
+    )]
+    ReleaseData {
+        path: PathBuf,
+        app_name: &'static str,
+    },
     #[error("{flag} needs a value")]
     MissingFlagValue { flag: String },
     #[error("{flag} needs a number, got {value:?}")]

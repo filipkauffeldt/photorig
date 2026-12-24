@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use photorig_core::channel;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, TransactionBehavior, params};
 
 mod pairing;
@@ -41,7 +42,10 @@ const SCHEMA: &str = "
 ";
 
 pub fn default_ledger_path() -> Option<PathBuf> {
-    dirs::data_dir().map(|data| data.join("photorig").join("ingest-ledger.sqlite"))
+    dirs::data_dir().map(|data| {
+        data.join(channel::current_data_folder())
+            .join("ingest-ledger.sqlite")
+    })
 }
 
 pub(crate) fn read_next_sequence_number(path: &Path) -> Result<u32, IngestError> {

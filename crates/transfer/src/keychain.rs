@@ -1,12 +1,13 @@
 use std::sync::{Arc, LazyLock};
 
 use keyring_core::{CredentialStore, Entry};
+use photorig_core::Channel;
 
 use crate::{Result, Secret, TransferError};
 
-const SERVICE: &str = "photorig";
+const SERVICE: &str = Channel::CURRENT.keychain_service();
 // A service of its own, so that a destination keeps both secrets under its one account.
-const PASSPHRASE_SERVICE: &str = "photorig-passphrase";
+const PASSPHRASE_SERVICE: &str = Channel::CURRENT.keychain_passphrase_service();
 // A stored password starts with this and then names the one host it is for, on a line of its own.
 // Passwords stored before that have neither, and go to any host.
 const HOST_MARK: &str = "\u{1}photorig-host\u{1}";

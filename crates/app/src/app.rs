@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use photorig_core::{Channel, channel};
 use rune::{
     App, AppSpec, CloseResponse, Cx, El, QuitReason, QuitResponse, Tx, Waker, WindowPlacement,
 };
@@ -10,6 +11,7 @@ use crate::error::{AppError, describe};
 use crate::keys::Keys;
 use crate::library::{self, Item};
 use crate::loader::Loader;
+use crate::local_first_run;
 use crate::options::Options;
 use crate::problem::Problem;
 use crate::saved_state::{OldData, OldSettingsState, StateAtStart};
@@ -20,7 +22,6 @@ use crate::voice_memo::Speaker;
 use crate::{scenes, spelling, theme, view};
 
 pub(crate) const WINDOW: (f32, f32) = (1440.0, 900.0);
-const WINDOW_TITLE: &str = "PhotoRig";
 const SYNTHETIC_FOLDER: &str = "2026-12-01 Match day";
 
 pub(crate) fn build(options: &Options) -> Result<App<State>, AppError> {
@@ -33,7 +34,12 @@ pub(crate) fn build(options: &Options) -> Result<App<State>, AppError> {
         on_key: Some(dispatch_modifier_key),
         fonts: theme::FONTS,
         families: theme::FAMILIES,
-        ..AppSpec::new(WINDOW_TITLE, WINDOW, state_is_built_by_init, render)
+        ..AppSpec::new(
+            window_title(&options),
+            WINDOW,
+            state_is_built_by_init,
+            render,
+        )
     };
     // Capture: a clicked cell takes focus and would otherwise swallow Return, Tab and arrows.
     Ok(App::new(spec)
@@ -47,6 +53,10 @@ pub(crate) fn build(options: &Options) -> Result<App<State>, AppError> {
         .on_close_request(ask_before_closing)
         .on_quit_request_with_reason(ask_before_quitting)
         .on_close(save_before_closing))
+}
+
+fn window_title(options: &Options) -> String {
+    options.channel.window_title(channel::LOCAL_BRANCH)
 }
 
 fn items_before_any_folder_opens(options: &Options) -> Arc<[Item]> {
@@ -80,6 +90,7 @@ fn initial_state(options: &Options, items: &Arc<[Item]>) -> State {
     spelling::hand_to_the_checker(&settings.general);
     let loader = Arc::new(Loader::new(items.clone(), is_headless_run));
     let mut state = State::new(items, loader, load_keys(&config), WINDOW.0);
+    state.window.app_title = window_title(options);
     state.ingest.use_ledger(config.ingest_ledger.clone());
     state
         .ingest
@@ -106,6 +117,7 @@ fn initial_state(options: &Options, items: &Arc<[Item]>) -> State {
     state.announce_the_crash_from_the_last_run();
     state.restore_the_upload_queue(queued_uploads);
     state.begin_updates(update_source_for_this_run(
+        options.channel,
         options.update_source.as_ref(),
         is_headless_run || options.bench,
     ));
@@ -149,6 +161,9 @@ fn synthetic_folder() -> Folder {
 
 fn config_files_for(options: &Options, is_headless_run: bool) -> ConfigFiles {
     let writable = options.config_directory.is_some() || !(is_headless_run || options.bench);
+    if writable && options.config_directory.is_none() && options.channel == Channel::Local {
+        copy_from_dev_into_a_new_local_branch();
+    }
     let directory = options
         .config_directory
         .clone()
@@ -161,6 +176,7 @@ fn config_files_for(options: &Options, is_headless_run: bool) -> ConfigFiles {
         config.ingest_ledger = photorig_ingest::default_ledger_path();
         config.state_database = photorig_state::default_path();
     }
+    config.starts_over_from_a_newer_database = starts_over_from_a_newer_database(options);
     if let Some(settings) = &options.settings {
         config.settings = Some(settings.clone());
     }
@@ -168,6 +184,21 @@ fn config_files_for(options: &Options, is_headless_run: bool) -> ConfigFiles {
         config.keymap = Some(keymap.clone());
     }
     config
+}
+
+// Dev data may come from any branch. A folder the user chose, and the other channels', keep it.
+fn starts_over_from_a_newer_database(options: &Options) -> bool {
+    options.channel == Channel::Dev && options.config_directory.is_none()
+}
+
+fn copy_from_dev_into_a_new_local_branch() {
+    if let (Some(config_root), Some(data_root)) = (dirs::config_dir(), dirs::data_dir()) {
+        local_first_run::copy_from_dev_on_the_first_run(
+            &config_root,
+            &data_root,
+            channel::LOCAL_BRANCH,
+        );
+    }
 }
 
 fn load_settings_or_use_defaults(
@@ -298,8 +329,8 @@ fn save_before_closing(state: &mut State, transaction: &mut Tx) {
 
 fn name_the_window_after_a_nested_folder(state: &State, transaction: &mut Tx) {
     match state.nested_name_of_the_open_folder() {
-        Some(name) => transaction.set_title(format!("{name} — {WINDOW_TITLE}")),
-        None => transaction.set_title(WINDOW_TITLE),
+        Some(name) => transaction.set_title(format!("{name} — {}", state.window.app_title)),
+        None => transaction.set_title(state.window.app_title.clone()),
     }
 }
 
@@ -356,4 +387,25 @@ fn apply_pending_events(state: &mut State, now: f64, transaction: &mut Tx) -> bo
         || details_vanished;
     state.check_invariants();
     changed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_dev_starts_over_from_a_newer_database_and_only_in_its_own_folder() {
+        let starts_over = |channel, config_directory: Option<&str>| {
+            starts_over_from_a_newer_database(&Options {
+                channel,
+                config_directory: config_directory.map(Into::into),
+                ..Options::default()
+            })
+        };
+
+        assert!(starts_over(Channel::Dev, None));
+        assert!(!starts_over(Channel::Dev, Some("chosen")));
+        assert!(!starts_over(Channel::Local, None));
+        assert!(!starts_over(Channel::Release, None));
+    }
 }
