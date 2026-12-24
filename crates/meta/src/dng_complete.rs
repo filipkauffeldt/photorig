@@ -11,7 +11,30 @@ use crate::dng::{
 use crate::error::{MetaError, Result};
 
 // TIFF 6.0 "StripOffsets", "TileOffsets" and "JPEGInterchangeFormat", each with its byte counts.
-const IMAGE_DATA_TAGS: [(u16, u16); 3] = [(0x0111, 0x0117), (0x0144, 0x0145), (0x0201, 0x0202)];
+const IMAGE_DATA_TAGS: [(u16, u16); 3] = [
+    (STRIP_OFFSETS_TAG, 0x0117),
+    (0x0144, 0x0145),
+    (0x0201, 0x0202),
+];
+// TIFF 6.0 §8 "Baseline Field Reference" and §21 "YCbCr Images": what sizes an uncompressed strip.
+const IMAGE_WIDTH_TAG: u16 = 0x0100;
+const IMAGE_LENGTH_TAG: u16 = 0x0101;
+const BITS_PER_SAMPLE_TAG: u16 = 0x0102;
+const COMPRESSION_TAG: u16 = 0x0103;
+const PHOTOMETRIC_TAG: u16 = 0x0106;
+const ROWS_PER_STRIP_TAG: u16 = 0x0116;
+const PLANAR_CONFIGURATION_TAG: u16 = 0x011C;
+const SUBSAMPLING_TAG: u16 = 0x0212;
+const STRIP_OFFSETS_TAG: u16 = 0x0111;
+const UNCOMPRESSED: u64 = 1;
+const YCBCR: u64 = 6;
+const SAMPLES_TOGETHER: u64 = 1;
+// Two bytes a sample: subsampled, such a strip is as long as an unsubsampled one of single bytes.
+const SIXTEEN_BITS: u64 = 16;
+const YCBCR_SAMPLES: u64 = 3;
+const SUBSAMPLING_FACTORS: [u64; 3] = [1, 2, 4];
+// TIFF 6.0 §21 "YCbCrSubSampling": the default.
+const DEFAULT_SUBSAMPLING: u64 = 2;
 // Adobe PageMaker 6.0 TIFF technical notes, "SubIFDs": DNG keeps the raw image there.
 const SUB_IFDS_TAG: u16 = 0x014A;
 const LONG_TYPE: u16 = 4;
@@ -88,7 +111,10 @@ fn image_data_of(
     let mut image_data = Vec::new();
     for (offsets_tag, byte_counts_tag) in IMAGE_DATA_TAGS {
         let offsets = numbers_of(dng, directory, offsets_tag, numbers_left)?;
-        let byte_counts = numbers_of(dng, directory, byte_counts_tag, numbers_left)?;
+        let mut byte_counts = numbers_of(dng, directory, byte_counts_tag, numbers_left)?;
+        if offsets_tag == STRIP_OFFSETS_TAG {
+            cap_at_what_subsampling_needs(dng, directory, &mut byte_counts, numbers_left)?;
+        }
         image_data.extend(
             offsets
                 .into_iter()
@@ -98,6 +124,91 @@ fn image_data_of(
         );
     }
     Ok(image_data)
+}
+
+struct YcbcrStrips {
+    width: u64,
+    length: u64,
+    rows_per_strip: u64,
+    across: u64,
+    down: u64,
+}
+
+impl YcbcrStrips {
+    fn bytes_needed_of(&self, strip: u64, declared: u64) -> u64 {
+        let rows_before = strip.saturating_mul(self.rows_per_strip);
+        let rows = self.length.saturating_sub(rows_before);
+        let rows = rows.min(self.rows_per_strip);
+        let unsubsampled = self
+            .width
+            .saturating_mul(rows)
+            .saturating_mul(YCBCR_SAMPLES);
+        if unsubsampled == 0 || !declared.is_multiple_of(unsubsampled) {
+            return declared;
+        }
+        // A data unit holds across × down luma samples and one of each chroma sample.
+        let subsampled = self
+            .width
+            .div_ceil(self.across)
+            .saturating_mul(rows.div_ceil(self.down))
+            .saturating_mul(self.across * self.down + 2);
+        declared.min(subsampled.saturating_mul(declared / unsubsampled))
+    }
+}
+
+// why: Samsung phones declare a thumbnail's unsubsampled size and write only the subsampled one
+fn cap_at_what_subsampling_needs(
+    dng: &mut (impl Read + Seek),
+    directory: &FirstDirectory,
+    byte_counts: &mut [u64],
+    numbers_left: &mut u64,
+) -> Result<()> {
+    let Some(strips) = uncompressed_ycbcr_strips(dng, directory, numbers_left)? else {
+        return Ok(());
+    };
+    for (strip, byte_count) in (0..).zip(byte_counts) {
+        *byte_count = strips.bytes_needed_of(strip, *byte_count);
+    }
+    Ok(())
+}
+
+fn uncompressed_ycbcr_strips(
+    dng: &mut (impl Read + Seek),
+    directory: &FirstDirectory,
+    numbers_left: &mut u64,
+) -> Result<Option<YcbcrStrips>> {
+    let mut numbers = |tag| numbers_of(dng, directory, tag, numbers_left);
+    let is_uncompressed_ycbcr = numbers(PHOTOMETRIC_TAG)?.first() == Some(&YCBCR)
+        && numbers(COMPRESSION_TAG)?
+            .first()
+            .is_none_or(|&compression| compression == UNCOMPRESSED)
+        && numbers(PLANAR_CONFIGURATION_TAG)?
+            .first()
+            .is_none_or(|&planar| planar == SAMPLES_TOGETHER);
+    if !is_uncompressed_ycbcr {
+        return Ok(None);
+    }
+    let bits = numbers(BITS_PER_SAMPLE_TAG)?;
+    let subsampling = numbers(SUBSAMPLING_TAG)?;
+    let across = subsampling.first().copied().unwrap_or(DEFAULT_SUBSAMPLING);
+    let down = subsampling.get(1).copied().unwrap_or(DEFAULT_SUBSAMPLING);
+    let width = numbers(IMAGE_WIDTH_TAG)?.first().copied();
+    let length = numbers(IMAGE_LENGTH_TAG)?.first().copied();
+    let rows_per_strip = numbers(ROWS_PER_STRIP_TAG)?.first().copied();
+    // why: Samsung's BitsPerSample says 12 over single bytes, so only 16 is taken at its word
+    let is_sizeable = !bits.contains(&SIXTEEN_BITS)
+        && SUBSAMPLING_FACTORS.contains(&across)
+        && SUBSAMPLING_FACTORS.contains(&down);
+    Ok(width
+        .zip(length)
+        .filter(|_| is_sizeable)
+        .map(|(width, length)| YcbcrStrips {
+            width,
+            length,
+            rows_per_strip: rows_per_strip.unwrap_or(length),
+            across,
+            down,
+        }))
 }
 
 // The next directory of the chain and the SubIFDs; zero names none.

@@ -3,7 +3,7 @@ use std::io::Cursor;
 
 use super::*;
 use crate::capture_time::Endian;
-use crate::dng::tests::{dng_beside, iim_block, long, packet, short};
+use crate::dng::tests::{dng_beside, iim_block, long, packet, short, tiff_holding};
 use crate::dng::{IPTC_TAG, XMP_TAG};
 use crate::dng_rewrite::{NewBlocks, rewrite_dng_file};
 
@@ -187,4 +187,79 @@ fn bytes_a_later_directory_points_at_are_not_blanked() {
     assert!(written.unwrap());
     let held = PACKET..PACKET + 8;
     assert_eq!(after[held.clone()], file[held]);
+}
+
+// A 4 by 4 YCbCr thumbnail declaring three bytes a pixel, holding `held` bytes of its 4:2:0 24.
+fn dng_with_a_ycbcr_thumbnail(
+    bits: &[u16],
+    compression: u16,
+    subsampling: Option<[u16; 2]>,
+    strips: u32,
+    held: u32,
+) -> Vec<u8> {
+    let shorts = |values: &[u16]| {
+        values
+            .iter()
+            .flat_map(|&value| short(ORDER, value))
+            .collect::<Vec<u8>>()
+    };
+    let declared_per_strip = 4 * 4 * 3 / strips;
+    let longs = |first: u32, step: u32| {
+        (0..strips)
+            .flat_map(|strip| long(ORDER, first + strip * step))
+            .collect::<Vec<u8>>()
+    };
+    let with_strips_at = |start: u32| {
+        let mut entries = vec![
+            (0x0100, 3, shorts(&[4])),
+            (0x0101, 3, shorts(&[4])),
+            (0x0102, 3, shorts(bits)),
+            (0x0103, 3, shorts(&[compression])),
+            (0x0106, 3, shorts(&[6])),
+            (0x0111, 4, longs(start, 24 / strips)),
+            (0x0116, 3, shorts(&[4 / strips as u16])),
+            (0x0117, 4, longs(declared_per_strip, 0)),
+            (XMP_TAG, 1, packet("").into_bytes()),
+        ];
+        if let Some(subsampling) = subsampling {
+            entries.push((0x0212, 3, shorts(&subsampling)));
+        }
+        tiff_holding(ORDER, &entries)
+    };
+    let mut file = with_strips_at(with_strips_at(0).len() as u32);
+    file.resize(file.len() + held as usize, 7);
+    file
+}
+
+#[test]
+fn a_thumbnail_declaring_more_than_its_subsampling_needs_is_cut_only_when_short_of_that() {
+    let eight: &[u16] = &[8, 8, 8];
+    let cases = [
+        ("4:2:0 by default", eight, 1, None, 1, 24, true),
+        ("4:2:0 cut into", eight, 1, None, 1, 23, false),
+        ("Samsung's 12 bits", &[12], 1, None, 1, 24, true),
+        ("16 bits", &[16, 16, 16], 1, None, 1, 24, false),
+        ("in two strips", eight, 1, None, 2, 24, true),
+        ("the second strip cut into", eight, 1, None, 2, 23, false),
+        ("4:2:2", eight, 1, Some([2, 1]), 1, 32, true),
+        ("4:2:2 cut into", eight, 1, Some([2, 1]), 1, 31, false),
+        ("compressed", eight, 7, None, 1, 24, false),
+    ];
+
+    for (name, bits, compression, subsampling, strips, held, is_whole) in cases {
+        let file = dng_with_a_ycbcr_thumbnail(bits, compression, subsampling, strips, held);
+
+        let (written, after) = written_into(&file);
+
+        match is_whole {
+            true => assert!(written.is_ok(), "{name}: {written:?}"),
+            false => {
+                assert!(
+                    matches!(written, Err(MetaError::DngIncomplete)),
+                    "{name}: {written:?}"
+                );
+                assert_eq!(after, file, "{name}");
+            }
+        }
+    }
 }
