@@ -1,4 +1,5 @@
 pub mod channel;
+pub mod clip_picture;
 pub mod file_replacement;
 pub mod gps;
 pub mod image;
@@ -10,6 +11,10 @@ pub mod path;
 pub mod shooting;
 
 pub use channel::Channel;
+pub use clip_picture::{
+    CLIP_PICTURE_EXTENSION, LARGEST_CLIP_PICTURE, another_clip_has_the_name, clip_picture,
+    clip_picture_beside, is_clip_picture_path,
+};
 pub use gps::GpsFix;
 pub use image::{CameraInfo, ColorLabel, ImageId, ImageRecord, Orientation, Rating, SourceInfo};
 pub use ingest::{CardId, FileCounts, FileTiming, IngestEvent};
