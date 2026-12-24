@@ -2,11 +2,11 @@ use std::collections::{HashSet, VecDeque};
 use std::io::{Read, Seek};
 use std::ops::Range;
 
-use crate::capture_time::{read_u16, read_u32};
+use crate::capture_time::{Endian, read_u16, read_u32};
 use crate::dng::{
-    ENTRY_TYPE_POSITION, ENTRY_VALUE_COUNT_POSITION, ENTRY_VALUE_POSITION, Entry, FirstDirectory,
-    HEADER_BYTES, INLINE_VALUE_BYTES, SHORT_TYPE, read_directory, read_exactly_at, type_bytes,
-    value_range,
+    ENTRY_BYTES, ENTRY_COUNT_BYTES, ENTRY_TYPE_POSITION, ENTRY_VALUE_COUNT_POSITION,
+    ENTRY_VALUE_POSITION, Entry, FirstDirectory, HEADER_BYTES, INLINE_VALUE_BYTES, SHORT_TYPE,
+    read_directory, read_exactly_at, type_bytes, value_range,
 };
 use crate::error::{MetaError, Result};
 
@@ -43,6 +43,13 @@ const IFD_TYPE: u16 = 13;
 // these bound what a hostile file makes us read.
 const MOST_DIRECTORIES: usize = 64;
 const MOST_NUMBERS: u64 = 1 << 20;
+// dcraw's and LibRaw's `parse_tiff_ifd` take more entries than this for no directory at all.
+const MOST_ENTRIES: u16 = 512;
+
+enum Named {
+    SubDirectory(u64),
+    NextDirectory(u64),
+}
 
 #[derive(Default)]
 pub(crate) struct PointedAt {
@@ -73,7 +80,17 @@ pub(crate) fn what_a_whole_file_points_at(
             later.push(directory.bytes());
             later.extend(values_of(&directory));
         }
-        for offset in directories_named_by(dng, &directory, &mut numbers_left)? {
+        for named in directories_named_by(dng, &directory, &mut numbers_left)? {
+            let offset = match named {
+                Named::SubDirectory(offset) => offset,
+                Named::NextDirectory(offset) => {
+                    // why: phone apps leave junk there, which ExifTool and LibRaw ignore
+                    if !starts_a_directory(dng, directory.byte_order, offset)? {
+                        continue;
+                    }
+                    offset
+                }
+            };
             if !found.insert(offset) {
                 continue;
             }
@@ -211,16 +228,41 @@ fn uncompressed_ycbcr_strips(
         }))
 }
 
-// The next directory of the chain and the SubIFDs; zero names none.
+// The SubIFDs and the next directory of the chain; zero names none.
 fn directories_named_by(
     dng: &mut (impl Read + Seek),
     directory: &FirstDirectory,
     numbers_left: &mut u64,
-) -> Result<Vec<u64>> {
-    let mut offsets = numbers_of(dng, directory, SUB_IFDS_TAG, numbers_left)?;
-    offsets.extend(read_u32(&directory.next_offset, directory.byte_order, 0).map(u64::from));
-    offsets.retain(|&offset| offset >= HEADER_BYTES);
-    Ok(offsets)
+) -> Result<Vec<Named>> {
+    let sub_directories = numbers_of(dng, directory, SUB_IFDS_TAG, numbers_left)?;
+    let next = read_u32(&directory.next_offset, directory.byte_order, 0).map(u64::from);
+    Ok(sub_directories
+        .into_iter()
+        .filter(|&offset| offset >= HEADER_BYTES)
+        .map(Named::SubDirectory)
+        .chain(
+            next.filter(|&offset| offset >= HEADER_BYTES)
+                .map(Named::NextDirectory),
+        )
+        .collect())
+}
+
+// Judged by the entry count and first entry alone, so a directory cut off further on still is one.
+fn starts_a_directory(
+    dng: &mut (impl Read + Seek),
+    byte_order: Endian,
+    offset: u64,
+) -> Result<bool> {
+    let start_bytes = ENTRY_COUNT_BYTES + ENTRY_BYTES as u64;
+    let start = read_exactly_at(dng, offset, start_bytes)?.ok_or(MetaError::DngIncomplete)?;
+    let count = read_u16(&start, byte_order, 0).unwrap_or_default();
+    let first_type = read_u16(
+        &start,
+        byte_order,
+        ENTRY_COUNT_BYTES as usize + ENTRY_TYPE_POSITION,
+    );
+    let has_a_plausible_count = (1..=MOST_ENTRIES).contains(&count);
+    Ok(has_a_plausible_count && first_type.and_then(type_bytes).is_some())
 }
 
 fn numbers_of(

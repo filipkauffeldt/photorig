@@ -263,3 +263,58 @@ fn a_thumbnail_declaring_more_than_its_subsampling_needs_is_cut_only_when_short_
         }
     }
 }
+
+// The complete DNG with its chain led on from the last directory to `tail`.
+fn chained_on_to(tail: &[u8]) -> Vec<u8> {
+    let complete = complete_dng();
+    let mut file = patched(CHAINED + 2 + 2 * 12, complete.len() as u32);
+    file.extend(tail);
+    file
+}
+
+fn start_of_a_directory(count: u16, first_type: u16) -> Vec<u8> {
+    let mut bytes = short(ORDER, count);
+    bytes.extend(short(ORDER, 0x0100));
+    bytes.extend(short(ORDER, first_type));
+    bytes.resize(2 + 12, 0);
+    bytes
+}
+
+#[test]
+fn a_next_directory_that_is_none_is_ignored_but_a_cut_one_is_refused() {
+    let cases = [
+        (
+            "no known type",
+            start_of_a_directory(u16::MAX, u16::MAX),
+            true,
+        ),
+        (
+            "too many entries",
+            start_of_a_directory(600, LONG_TYPE),
+            true,
+        ),
+        (
+            "cut after its first entry",
+            start_of_a_directory(5, LONG_TYPE),
+            false,
+        ),
+        ("cut within its first entry", short(ORDER, 5), false),
+    ];
+
+    for (name, tail, is_whole) in cases {
+        let file = chained_on_to(&tail);
+
+        let (written, after) = written_into(&file);
+
+        match is_whole {
+            true => assert!(written.is_ok(), "{name}: {written:?}"),
+            false => {
+                assert!(
+                    matches!(written, Err(MetaError::DngIncomplete)),
+                    "{name}: {written:?}"
+                );
+                assert_eq!(after, file, "{name}");
+            }
+        }
+    }
+}
