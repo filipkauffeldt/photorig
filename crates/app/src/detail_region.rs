@@ -96,11 +96,21 @@ pub(crate) fn shown_region(origin: [f32; 2], picture: [f32; 2], viewport: Viewpo
 }
 
 pub(crate) fn pixel_bounds(region: &Region, (width, height): (u32, u32)) -> PixelBounds {
+    // `fraction * length` can round onto a whole pixel that divides back to inside the region.
     let first = |fraction: f32, length: u32| {
-        ((fraction * length as f32).floor() as u32).min(length.saturating_sub(1))
+        let pixel = ((fraction * length as f32).floor() as u32).min(length.saturating_sub(1));
+        match pixel as f32 / length as f32 > fraction {
+            true => pixel.saturating_sub(1),
+            false => pixel,
+        }
     };
-    let past_last =
-        |fraction: f32, length: u32| ((fraction * length as f32).ceil() as u32).min(length);
+    let past_last = |fraction: f32, length: u32| {
+        let pixel = ((fraction * length as f32).ceil() as u32).min(length);
+        match (pixel as f32 / length as f32) < fraction {
+            true => (pixel + 1).min(length),
+            false => pixel,
+        }
+    };
     let left = first(region.left, width);
     let top = first(region.top, height);
     PixelBounds {
@@ -256,6 +266,30 @@ mod tests {
                 height: 1,
             }
         );
+    }
+
+    #[test]
+    fn the_pixels_cut_for_a_region_hold_all_of_it() {
+        let asked_for_on_a_3872_by_2592_picture = Region {
+            left: 0.2771178,
+            top: 0.2210648,
+            right: 0.7228823,
+            bottom: 0.7789352,
+        };
+        let held = pixel_bounds(&asked_for_on_a_3872_by_2592_picture, (3872, 2592))
+            .as_region((3872, 2592));
+        assert!(held.contains(&asked_for_on_a_3872_by_2592_picture));
+
+        for size in [2592, 3872, 4024, 6048, 8256] {
+            for edge in 1..size {
+                let exact = edge as f32 / size as f32;
+                for fraction in [exact.next_down(), exact, exact.next_up()] {
+                    let region = Region::at([fraction, fraction]);
+                    let held = pixel_bounds(&region, (size, size)).as_region((size, size));
+                    assert!(held.contains(&region), "{fraction} of {size}: {held:?}");
+                }
+            }
+        }
     }
 
     #[test]
