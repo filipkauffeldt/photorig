@@ -36,10 +36,9 @@ pub(super) fn crop_stage(
         .min_h(0.0)
         .clip_rounded(0.0)
         .on_layout(|state: &mut State, rect| state.window.resize_stage(rect[2], rect[3]))
-        .cursor(turn_cursor())
-        .on_drag(drag_by(Grip::Turn))
         .child(turned_photo(tool, pictures, index, &shown))
         .children(dimmed_surround(stage_size, &shown))
+        .children(turning_zones(stage_size, &shown))
         .child(frame(tool, &shown))
         .children(tool.is_being_dragged().then(|| thirds(&shown)))
         .children(corner_marks(&shown))
@@ -173,6 +172,31 @@ fn grips(shown: &OnStage) -> impl Iterator<Item = El> {
             .label(name)
             .cursor(cursor)
             .on_drag(drag_by(Grip::Side(Side { across, down })))
+    })
+}
+
+fn turning_zones(
+    [stage_width, stage_height]: [f32; 2],
+    shown: &OnStage,
+) -> impl Iterator<Item = El> + use<'_> {
+    let lengths = move |frame_start: f32, frame_length: f32, whole: f32| {
+        move |side: i8| match side {
+            -1 => frame_start.max(0.0),
+            1 => (whole - frame_start - frame_length).max(0.0),
+            _ => frame_length,
+        }
+    };
+    let ([left, top], [width, height]) = (shown.frame_origin, shown.frame_size);
+    let width_of = lengths(left, width, stage_width);
+    let height_of = lengths(top, height, stage_height);
+    SIDES.into_iter().map(move |(across, down, name, _)| {
+        let side = Side { across, down };
+        let [left, top] = shown.origin_of_what_lies_beyond(side);
+        el().key(format!("Turn at {name}"))
+            .absolute(left, top)
+            .size(width_of(across), height_of(down))
+            .cursor(turn_cursor(across, down))
+            .on_drag(drag_by(Grip::Turn(side)))
     })
 }
 

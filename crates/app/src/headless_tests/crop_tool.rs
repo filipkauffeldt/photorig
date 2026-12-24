@@ -397,8 +397,69 @@ fn outside_the_frame_the_cursor_is_an_image_for_the_whole_turning_drag() {
     assert!(!shows_an_image(&app));
 }
 
+#[test]
+fn each_side_and_corner_outside_the_frame_has_its_own_turning_cursor() {
+    let folder = one_jpeg();
+    let mut app = open_the_tool(&folder);
+    let [left, top, width, height] = rect_of(&app, "crop-stage");
+    let (middle_x, middle_y) = app.position("crop-frame");
+    let across = [left + 4.0, middle_x, left + width - 4.0];
+    let down = [top + 4.0, middle_y, top + height - 4.0];
+
+    let mut seen = Vec::new();
+    for (x, y) in across.into_iter().flat_map(|x| down.map(|y| (x, y))) {
+        app.runtime.pointer_move(x, y);
+        app.settle();
+        let cursor = app.runtime.cursor();
+        assert!(
+            !seen.contains(&cursor),
+            "the cursor at {x}, {y} is a repeat"
+        );
+        assert_eq!(
+            matches!(cursor, Cursor::Image(_)),
+            (x, y) != (middle_x, middle_y)
+        );
+        seen.push(cursor);
+    }
+}
+
 fn turn_of(app: &Harness) -> f32 {
     app.state().crop_tool().expect("the tool is open").turn()
+}
+
+#[test]
+fn a_drag_round_the_frame_turns_as_far_from_every_side_and_corner() {
+    let folder = one_jpeg();
+    let mut app = open_the_tool(&folder);
+    let [_, _, width, height] = rect_of(&app, "crop-stage");
+    let (middle_x, middle_y) = app.position("crop-frame");
+    let (reach_x, reach_y) = (width / 2.0 - 4.0, height / 2.0 - 4.0);
+
+    let around = [
+        (-1, -1),
+        (0, -1),
+        (1, -1),
+        (1, 0),
+        (1, 1),
+        (0, 1),
+        (-1, 1),
+        (-1, 0),
+    ];
+    for (step, (across, down)) in around.into_iter().enumerate() {
+        let turned: f32 = if step % 2 == 0 { 10.0 } else { -10.0 };
+        let (sin, cos) = turned.to_radians().sin_cos();
+        let (x, y) = (across as f32 * reach_x, down as f32 * reach_y);
+        let before = turn_of(&app);
+
+        app.runtime.pointer_down(middle_x + x, middle_y + y);
+        let end = (middle_x + x * cos - y * sin, middle_y + x * sin + y * cos);
+        app.runtime.pointer_move(end.0, end.1);
+        app.runtime.pointer_up(end.0, end.1);
+        app.settle();
+
+        let actual = turn_of(&app) - before;
+        assert!((actual - turned).abs() < 0.11, "{across}, {down}: {actual}");
+    }
 }
 
 #[test]

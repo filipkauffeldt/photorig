@@ -33,7 +33,7 @@ pub(crate) struct RatioEntry {
 pub(crate) enum Grip {
     Move,
     Side(Side),
-    Turn,
+    Turn(Side),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -52,6 +52,7 @@ struct Press {
     draws: bool,
     frame: Frame,
     pivot: [f32; 2],
+    turning_zone_origin: [f32; 2],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -61,6 +62,19 @@ pub(crate) struct OnStage {
     pub(crate) picture_size: [f32; 2],
     pub(crate) frame_origin: [f32; 2],
     pub(crate) frame_size: [f32; 2],
+}
+
+impl OnStage {
+    pub(crate) fn origin_of_what_lies_beyond(&self, side: Side) -> [f32; 2] {
+        let ([left, top], [width, height]) = (self.frame_origin, self.frame_size);
+        [(side.across, left, width), (side.down, top, height)].map(|(side, start, length)| {
+            match side {
+                -1 => 0.0,
+                1 => start + length,
+                _ => start,
+            }
+        })
+    }
 }
 
 #[derive(Debug)]
@@ -338,6 +352,10 @@ impl CropTool {
             (Grip::Side(_), Some(ratio)) => shaped(self.frame(), ratio),
             _ => self.frame(),
         };
+        let turning_zone_origin = match grip {
+            Grip::Turn(side) => shown.origin_of_what_lies_beyond(side),
+            Grip::Side(_) | Grip::Move => [0.0, 0.0],
+        };
         self.press = Some(Press {
             grip,
             before: self.setting,
@@ -345,6 +363,7 @@ impl CropTool {
             draws: grip == Grip::Move && self.draws(),
             frame,
             pivot,
+            turning_zone_origin,
         });
     }
 
@@ -359,7 +378,8 @@ impl CropTool {
         let pixels = travel.map(|points| points / points_per_pixel);
         let turn = self.setting.turn;
         match press.grip {
-            Grip::Turn => {
+            Grip::Turn(_) => {
+                let start = [0, 1].map(|axis| press.turning_zone_origin[axis] + start[axis]);
                 let angle_from_pivot = |point: [f32; 2]| {
                     (point[1] - press.pivot[1])
                         .atan2(point[0] - press.pivot[0])
@@ -485,6 +505,10 @@ mod tests {
         origin: [0.0, 0.0],
         size: [600.0, 400.0],
     };
+    const TOP_LEFT: Side = Side {
+        across: -1,
+        down: -1,
+    };
     const BOTTOM_RIGHT: Grip = Grip::Side(Side { across: 1, down: 1 });
 
     fn tool_on(crop: Option<Crop>, last_shape: CropShape) -> CropTool {
@@ -576,10 +600,15 @@ mod tests {
     fn dragging_round_outside_the_frame_turns_the_picture_the_same_way() {
         let mut tool = tool_on(None, CropShape::Original);
 
-        drag(&mut tool, Grip::Turn, [500.0, 200.0], [0.0, 35.0]);
+        drag(&mut tool, Grip::Turn(TOP_LEFT), [500.0, 200.0], [0.0, 35.0]);
 
         assert_eq!(tool.turn(), 9.9);
-        drag(&mut tool, Grip::Turn, [500.0, 200.0], [-200.0, 400.0]);
+        drag(
+            &mut tool,
+            Grip::Turn(TOP_LEFT),
+            [500.0, 200.0],
+            [-200.0, 400.0],
+        );
         assert_eq!(tool.turn(), MOST_STRAIGHTENING_DEGREES);
     }
 

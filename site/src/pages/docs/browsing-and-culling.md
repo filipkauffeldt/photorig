@@ -55,7 +55,7 @@ Press <kbd data-windows="C" data-mac="C">C</kbd> to crop the current photo, or c
 - **Draw:** on an uncropped photo, drag on the picture.
 - **Resize:** drag a side or a corner. Dragging a corner of a fixed shape past the diagonal swaps landscape and portrait.
 - **Move:** drag inside a crop, or use the arrow keys (<kbd data-windows="Shift" data-mac="⇧">Shift</kbd> for one pixel).
-- **Straighten:** drag outside the frame, where the cursor is a curved arrow, use the slider, or type the angle, in steps of 0.1° up to 45°. Double-click the slider to level the picture. The frame never takes in the empty corners.
+- **Straighten:** drag outside the frame, where the cursor is an arrow curving around it, use the slider, or type the angle, in steps of 0.1° up to 45°. Double-click the slider to level the picture. The frame never takes in the empty corners.
 - **Shape:** Original, Free, 3:2, 4:3, 5:4, 1:1 or 16:9, with **Swap** for the other way up. **Custom…** takes a ratio such as `7:5`, `4x5` or `1.91:1`, up to 20:1, and keeps it in the list until you remove it with **✕**. The next photo starts with the shape used last.
 
 <kbd data-windows="Enter" data-mac="↵">Enter</kbd> or **Done** keeps the crop, as does moving to another photo or sending. <kbd data-windows="Esc" data-mac="Esc">Esc</kbd> drops it. Each kept crop is one undo step. **Reset** followed by **Done** removes the crop.

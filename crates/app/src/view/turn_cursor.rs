@@ -18,23 +18,36 @@ const HEAD_LENGTH: f32 = 4.5;
 const HEAD_HALF_WIDTH: f32 = 3.5;
 const DARK_EDGE: f32 = 1.3;
 
-// A light arrow with a dark edge, to show on any picture.
-pub(super) fn turn_cursor() -> Cursor {
-    static IMAGE: LazyLock<CursorImage> = LazyLock::new(|| {
-        let middle = [SIDE / 2; 2];
-        CursorImage::rgba(SIDE, SIDE, &pixels(), middle, PIXELS_PER_POINT)
-            .expect("the cursor's constant size is within Rune's limits")
+const FACINGS: usize = 8;
+const FACING_STEP: f32 = 2.0 * PI / FACINGS as f32;
+
+// A light arrow with a dark edge, to show on any picture. It bends round what lies on the other
+// side of it: `across` and `down` say which side or corner of the frame the pointer is at.
+pub(super) fn turn_cursor(across: i8, down: i8) -> Cursor {
+    static IMAGES: LazyLock<[CursorImage; FACINGS]> = LazyLock::new(|| {
+        std::array::from_fn(|facing| {
+            let middle = [SIDE / 2; 2];
+            let pixels = pixels(facing as f32 * FACING_STEP);
+            CursorImage::rgba(SIDE, SIDE, &pixels, middle, PIXELS_PER_POINT)
+                .expect("the cursor's constant size is within Rune's limits")
+        })
     });
-    Cursor::Image(*IMAGE)
+    let clockwise_from_the_top = f32::from(across).atan2(-f32::from(down));
+    let facing = (clockwise_from_the_top / FACING_STEP).round() as i32;
+    Cursor::Image(IMAGES[facing.rem_euclid(FACINGS as i32) as usize])
 }
 
-fn pixels() -> Vec<u8> {
-    let at = |index: u32| (index as f32 + 0.5) / PIXELS_PER_POINT;
+fn pixels(clockwise: f32) -> Vec<u8> {
+    let (sin, cos) = clockwise.sin_cos();
+    let from_middle = |index: u32| (index as f32 + 0.5) / PIXELS_PER_POINT - SIDE_IN_POINTS / 2.0;
+    let turned_back = |[x, y]: [f32; 2]| {
+        [x * cos + y * sin, y * cos - x * sin].map(|offset| offset + SIDE_IN_POINTS / 2.0)
+    };
     let covered = |distance: f32| (0.5 - distance * PIXELS_PER_POINT).clamp(0.0, 1.0);
     (0..SIDE)
-        .flat_map(|row| (0..SIDE).map(move |column| [at(column), at(row)]))
+        .flat_map(|row| (0..SIDE).map(move |column| [from_middle(column), from_middle(row)]))
         .flat_map(|point| {
-            let distance = distance_to_the_arrow(point);
+            let distance = distance_to_the_arrow(turned_back(point));
             let (light, opaque) = (covered(distance), covered(distance - DARK_EDGE));
             let shade = match opaque > 0.0 {
                 true => (light / opaque * 255.0).round() as u8,
