@@ -1,0 +1,140 @@
+name: Dev builds
+
+# Keeps the "PhotoRig Dev" pre-release, which PhotoRig Dev updates itself from: a build of main and
+# one of every open pull request from this repository, never a fork's. The builds are the installers
+# the Package workflow made. Every 12 hours, and by hand, it publishes a new signed list if
+# something changed.
+#
+# The job that has the signing key runs nothing from a pull request: it checks out main, and takes
+# the installers only as files to sign. On a pull request that changes this workflow or its tools,
+# only the first job runs, which needs no key and publishes nothing.
+#
+# To take back a bad publish: delete dev-list.json from the pre-release (PhotoRig Dev then says
+# there are no Dev builds), or delete the whole pre-release, and disable this workflow. Close or
+# revert the change that was bad; the next run lists only what is open. A PhotoRig Dev that can no
+# longer update itself is installed again by hand from a Package run.
+on:
+  schedule:
+    - cron: '17 */12 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Show what would be listed, and publish nothing
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - '.github/workflows/dev-builds.yml'
+      - 'crates/dev-publish/**'
+      - 'packaging/dev-builds/**'
+
+# One at a time: a second run waits, and reads what the first published.
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('dev-builds-{0}', github.ref) || 'dev-builds' }}
+  cancel-in-progress: false
+
+permissions: {}
+
+env:
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  collect:
+    name: Collect the builds
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      changed: ${{ steps.collect.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install the tools that unpack installers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends p7zip-full rpm2cpio cpio squashfs-tools
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: dev-builds
+      - name: Build the collector
+        run: cargo build --release --locked -p photorig-dev-publish
+      - name: Collect the builds of main and of every open pull request
+        id: collect
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          target/release/photorig-dev-publish collect "$RUNNER_TEMP/publication" | tee collected.txt
+          {
+            echo '```'
+            cat collected.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: publication
+          path: ${{ runner.temp }}/publication
+          retention-days: 3
+          compression-level: 0
+
+  sign:
+    name: Sign the builds and the list
+    needs: collect
+    if: >-
+      needs.collect.outputs.changed == 'true' && github.event_name != 'pull_request'
+      && github.ref == 'refs/heads/main' && !inputs.dry_run
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # Only main may deploy to it, and only it has the key.
+    environment: dev-builds
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install minisign
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends minisign
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-packager@0.11.8
+      - uses: actions/download-artifact@v8
+        with:
+          name: publication
+          path: ${{ runner.temp }}/publication
+      - name: Sign with the key PhotoRig Dev trusts
+        env:
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY: ${{ secrets.DEV_SIGN_PRIVATE_KEY }}
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD: ${{ secrets.DEV_SIGN_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [ -z "$CARGO_PACKAGER_SIGN_PRIVATE_KEY" ]; then
+            echo "::error::The dev-builds environment has no DEV_SIGN_PRIVATE_KEY."
+            exit 1
+          fi
+          packaging/dev-builds/check-key.sh packaging/dev-builds/key.pub
+          packaging/dev-builds/sign.sh "$RUNNER_TEMP/publication"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: signed-publication
+          path: ${{ runner.temp }}/publication
+          retention-days: 3
+          compression-level: 0
+
+  publish:
+    name: Publish the pre-release
+    needs: sign
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: signed-publication
+          path: ${{ runner.temp }}/publication
+      - name: Upload the files, then the list, then remove what it no longer names
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: packaging/dev-builds/publish.sh "$RUNNER_TEMP/publication"

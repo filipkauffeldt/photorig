@@ -17,6 +17,21 @@ on:
         type: string
         required: false
         default: ''
+      build-source:
+        description: main or pr-<number>, for a PhotoRig Dev that updates itself
+        type: string
+        required: false
+        default: ''
+      build-commit:
+        description: The commit that build-source stands for, in full
+        type: string
+        required: false
+        default: ''
+      build-time:
+        description: When the build was made, in seconds since 1970
+        type: string
+        required: false
+        default: ''
 
 env:
   PHOTORIG_VERSION: ${{ inputs.version }}
@@ -29,6 +44,13 @@ env:
   # What the installers say their version is. Every Dev one says the same, so that any of them
   # installs over any other; see packaging/channels/dev.toml.
   PACKAGER_VERSION: ${{ inputs.release-tag != '' && inputs.version || '0.0.0-dev' }}
+  # Compiled into PhotoRig Dev by crates/app/build.rs; the release ignores them.
+  PHOTORIG_BUILD: ${{ inputs.build-source }}
+  PHOTORIG_BUILD_COMMIT: ${{ inputs.build-commit }}
+  PHOTORIG_BUILD_TIME: ${{ inputs.build-time }}
+  # Builds that know what they are go under names of their own, which is all the Dev builds
+  # workflow takes: one without could not switch back.
+  ARTIFACT: ${{ inputs.release-tag != '' && 'photorig' || inputs.build-source != '' && 'photorig-dev-updating' || 'photorig-dev' }}
 
 jobs:
   macos:
@@ -76,27 +98,25 @@ jobs:
           codesign -dv "$app" 2>&1 | tee signature.txt
           grep -q "Signature=adhoc" signature.txt
       - name: Make the update archive
-        if: inputs.release-tag != ''
         # The updater replaces PhotoRig.app with the one folder in this archive, so it holds the
         # app from the dmg, before anything runs it. cargo-packager makes such an archive only
         # while it signs, and the release signs in a job of its own, away from the build.
         # COPYFILE_DISABLE and --no-mac-metadata keep macOS's ._ files and extended attributes out.
         run: |
           COPYFILE_DISABLE=1 tar --no-mac-metadata --no-xattrs --format ustar -czf \
-            "dist/photorig-$PHOTORIG_VERSION-mac-arm64.app.tar.gz" -C "$RUNNER_TEMP/Applications" PhotoRig.app
+            "dist/$BINARY-$PHOTORIG_VERSION-mac-arm64.app.tar.gz" -C "$RUNNER_TEMP/Applications" "$APP_NAME.app"
       - name: Check the update archive
-        if: inputs.release-tag != ''
         run: |
-          archive="dist/photorig-$PHOTORIG_VERSION-mac-arm64.app.tar.gz"
+          archive="dist/$BINARY-$PHOTORIG_VERSION-mac-arm64.app.tar.gz"
           tar -tzf "$archive" > archive-files.txt
-          if grep -v '^PhotoRig\.app/' archive-files.txt; then
-            echo "::error::The update archive holds more than PhotoRig.app."
+          if grep -v "^$APP_NAME\.app/" archive-files.txt; then
+            echo "::error::The update archive holds more than $APP_NAME.app."
             exit 1
           fi
           mkdir "$RUNNER_TEMP/update"
           tar -xzf "$archive" -C "$RUNNER_TEMP/update"
-          diff -r "$RUNNER_TEMP/update/PhotoRig.app" "$RUNNER_TEMP/Applications/PhotoRig.app"
-          codesign --verify --deep --strict --verbose=2 "$RUNNER_TEMP/update/PhotoRig.app"
+          diff -r "$RUNNER_TEMP/update/$APP_NAME.app" "$RUNNER_TEMP/Applications/$APP_NAME.app"
+          codesign --verify --deep --strict --verbose=2 "$RUNNER_TEMP/update/$APP_NAME.app"
       - name: Check the version and the licences
         run: |
           app="$RUNNER_TEMP/Applications/$APP_NAME.app"
@@ -119,8 +139,10 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: inputs.release-tag == ''
         with:
-          name: ${{ env.BINARY }}-macos-arm64-dmg
-          path: dist/*.dmg
+          name: ${{ env.ARTIFACT }}-macos-arm64-dmg
+          path: |
+            dist/*.dmg
+            dist/*.app.tar.gz
           if-no-files-found: error
 
   windows:
@@ -189,7 +211,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: inputs.release-tag == ''
         with:
-          name: ${{ env.BINARY }}-windows-x64-installer
+          name: ${{ env.ARTIFACT }}-windows-x64-installer
           path: dist/*.exe
           if-no-files-found: error
 
@@ -286,7 +308,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: inputs.release-tag == ''
         with:
-          name: ${{ env.BINARY }}-linux-x64-rpm-appimage
+          name: ${{ env.ARTIFACT }}-linux-x64-rpm-appimage
           path: |
             dist/*.rpm
             dist/*.AppImage
