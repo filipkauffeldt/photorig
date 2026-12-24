@@ -1,6 +1,6 @@
 use photorig_core::Action;
 use photorig_meta::{Crop, read_photo_metadata};
-use rune::{Key, Mods};
+use rune::{Cursor, Key, Mods};
 use tempfile::TempDir;
 
 use super::metadata::{caption, captioned_folder};
@@ -370,6 +370,31 @@ fn a_kept_crop_shows_at_once_in_single_view_the_strip_and_the_grid() {
     assert!(app.shows("crop0"));
     app.command_key('z');
     assert!(!app.shows("crop0"));
+}
+
+#[test]
+fn outside_the_frame_the_cursor_is_an_image_for_the_whole_turning_drag() {
+    let folder = one_jpeg();
+    let mut app = open_the_tool(&folder);
+    let [left, top, _, _] = rect_of(&app, "crop-stage");
+    let outside = (left + 8.0, top + 8.0);
+    let inside = app.position("crop-frame");
+    let shows_an_image = |app: &Harness| matches!(app.runtime.cursor(), Cursor::Image(_));
+
+    app.runtime.pointer_move(inside.0, inside.1);
+    app.settle();
+    assert!(!shows_an_image(&app));
+    app.runtime.pointer_move(outside.0, outside.1);
+    app.settle();
+    assert!(shows_an_image(&app));
+    app.runtime.pointer_down(outside.0, outside.1);
+    app.runtime.pointer_move(inside.0, inside.1);
+    app.settle();
+    assert!(shows_an_image(&app));
+    app.runtime.pointer_up(inside.0, inside.1);
+    app.settle();
+
+    assert!(!shows_an_image(&app));
 }
 
 fn turn_of(app: &Harness) -> f32 {

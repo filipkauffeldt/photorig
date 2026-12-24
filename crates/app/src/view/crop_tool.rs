@@ -6,6 +6,7 @@ use rune_kit::{
 use rune_theme_opencode::icons;
 
 use super::single::unmarked_layers;
+use super::turn_cursor::turn_cursor;
 use crate::crop_frame::{MOST_STRAIGHTENING_DEGREES, Side};
 use crate::crop_shape::{CropShape, CustomRatio};
 use crate::crop_tool::{ANGLE_STEPS_PER_DEGREE, CropTool, Grip, OnStage, RatioEntry};
@@ -35,7 +36,7 @@ pub(super) fn crop_stage(
         .min_h(0.0)
         .clip_rounded(0.0)
         .on_layout(|state: &mut State, rect| state.window.resize_stage(rect[2], rect[3]))
-        .cursor(Cursor::Grab)
+        .cursor(turn_cursor())
         .on_drag(drag_by(Grip::Turn))
         .child(turned_photo(tool, pictures, index, &shown))
         .children(dimmed_surround(stage_size, &shown))
