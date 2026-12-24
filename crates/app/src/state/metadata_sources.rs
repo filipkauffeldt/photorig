@@ -4,7 +4,7 @@ use photorig_core::{ImageId, Orientation};
 use photorig_meta::{FieldMode, MetadataTemplate, load_template};
 use rune::{Tx, Waker};
 
-use super::{BackgroundOpens, State};
+use super::{BackgroundOpens, State, ViewMode};
 use crate::metadata::{
     EditedPhotos, MarkEdit, Marks, MemoryStore, SaveFence, ScannedPhoto, TurnedFile,
 };
@@ -264,6 +264,9 @@ impl State {
             {
                 self.decode_again(index);
             }
+        }
+        if self.browsing.view_mode() != ViewMode::Grid {
+            self.load_loupe_window();
         }
         true
     }
