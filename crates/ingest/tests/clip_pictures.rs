@@ -169,3 +169,19 @@ fn a_card_whose_thm_was_copied_as_a_file_of_its_own_copies_nothing_again() {
         named(&[("MVI_1.AVI", "clip"), ("MVI_1.THM", "picture")])
     );
 }
+
+#[test]
+fn ingesting_a_card_again_adds_the_pictures_its_copied_clips_lack() {
+    let root = tempfile::tempdir().unwrap();
+    let card = root.path().join("card");
+    write(&card, &[(CLIP, "clip")]);
+    ingest(plan(root.path()), &card);
+    write(&card, &[(PICTURE, "picture")]);
+
+    let again = ingest(plan(root.path()), &card);
+
+    assert_eq!(again.counts.copied, 0);
+    let copied = named(&[("C0001.MP4", "clip"), ("C0001.THM", "picture")]);
+    assert_eq!(files(&root.path().join("destination")), copied);
+    assert_eq!(files(&root.path().join("backup")), copied);
+}

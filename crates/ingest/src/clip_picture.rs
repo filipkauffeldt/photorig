@@ -12,11 +12,12 @@ use xxhash_rust::xxh3::xxh3_64;
 
 use crate::IngestError;
 use crate::claim::{StemState, stem_key};
-use crate::copy::CopyContext;
+use crate::copy::{CopyContext, PendingShot};
 use crate::destination::{
     Content, OutputFile, Target, file_path, inspect_file_name, publish_missing_files,
 };
 use crate::ledger::FileKey;
+use crate::listing::FileKind;
 use crate::presence::DESTINATION;
 
 // A clip matters and its picture does not, so nothing here fails one: it is only logged.
@@ -100,6 +101,36 @@ pub(crate) fn leaves_the_picture_name_free(
         }
     }
     Ok(true)
+}
+
+// A clip copied before its picture was taken along stands without one, and gets it when its card
+// is ingested again.
+pub(crate) fn add_missing_clip_pictures(context: &CopyContext, pending: &PendingShot) {
+    if pending.shot.primary.kind != FileKind::Video {
+        return;
+    }
+    let Some(checked) = pending.check.files.first() else {
+        return;
+    };
+    let standing = [&checked.path_in_destination, &checked.path_in_backup];
+    let mut picture = None;
+    for (position, (root, kept)) in context.settings.roots.iter().zip(standing).enumerate() {
+        let is_being_written = pending.work[0].writes_to(position);
+        let Some(kept) = kept.as_ref().filter(|_| !is_being_written) else {
+            continue;
+        };
+        let clip = root.join(kept);
+        if clip_picture_beside(&clip).is_some() || another_clip_has_the_name(&clip) {
+            continue;
+        }
+        let (Some(folder), Some(stem)) = (kept.parent(), kept.file_stem()) else {
+            continue;
+        };
+        let source = &pending.shot.primary.path;
+        if let Some(picture) = picture.get_or_insert_with(|| read_clip_picture(source)) {
+            write_clip_picture(context, picture, root, folder, &stem.to_string_lossy());
+        }
+    }
 }
 
 // Each root is written by itself, so that a failing backup leaves the destination its picture.
