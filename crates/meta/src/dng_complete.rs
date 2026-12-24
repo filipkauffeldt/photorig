@@ -1,5 +1,6 @@
 use std::collections::{HashSet, VecDeque};
 use std::io::{Read, Seek};
+use std::ops::Range;
 
 use crate::capture_time::{read_u16, read_u32};
 use crate::dng::{
@@ -20,18 +21,35 @@ const IFD_TYPE: u16 = 13;
 const MOST_DIRECTORIES: usize = 64;
 const MOST_NUMBERS: u64 = 1 << 20;
 
-/// Refuses a file cut off before the end of its values or image data, reading none of the latter.
-pub(crate) fn refuse_a_cut_off_file(
+#[derive(Default)]
+pub(crate) struct PointedAt {
+    pub(crate) image_data: Vec<Range<u64>>,
+    // The directories after the first one and their values: the first one's are at hand.
+    pub(crate) by_later_directories: Vec<Range<u64>>,
+}
+
+// Refuses a file cut off before the end of its values or image data, reading none of the latter.
+pub(crate) fn what_a_whole_file_points_at(
     dng: &mut (impl Read + Seek),
     first_directory: &FirstDirectory,
     length: u64,
-) -> Result<()> {
+) -> Result<PointedAt> {
+    let mut pointed_at = PointedAt::default();
     let mut numbers_left = MOST_NUMBERS;
     let mut found = HashSet::from([first_directory.offset]);
     let mut pending = VecDeque::from([first_directory.clone()]);
     while let Some(directory) = pending.pop_front() {
         refuse_values_past_the_end(&directory, length)?;
-        refuse_image_data_past_the_end(dng, &directory, length, &mut numbers_left)?;
+        let image_data = image_data_of(dng, &directory, &mut numbers_left)?;
+        if image_data.iter().any(|range| range.end > length) {
+            return Err(MetaError::DngIncomplete);
+        }
+        pointed_at.image_data.extend(image_data);
+        if directory.offset != first_directory.offset {
+            let later = &mut pointed_at.by_later_directories;
+            later.push(directory.bytes());
+            later.extend(values_of(&directory));
+        }
         for offset in directories_named_by(dng, &directory, &mut numbers_left)? {
             if !found.insert(offset) {
                 continue;
@@ -43,40 +61,43 @@ pub(crate) fn refuse_a_cut_off_file(
             pending.push_back(named.ok_or(MetaError::DngIncomplete)?);
         }
     }
-    Ok(())
+    Ok(pointed_at)
+}
+
+fn values_of(directory: &FirstDirectory) -> impl Iterator<Item = Range<u64>> + '_ {
+    directory
+        .entries
+        .iter()
+        .filter_map(|entry| value_range(directory.byte_order, entry))
 }
 
 // Appending to such a file would fill the gap the value points at.
 fn refuse_values_past_the_end(directory: &FirstDirectory, length: u64) -> Result<()> {
-    let reaches_past_the_end = directory
-        .entries
-        .iter()
-        .filter_map(|entry| value_range(directory.byte_order, entry))
-        .any(|range| range.end > length);
+    let reaches_past_the_end = values_of(directory).any(|range| range.end > length);
     match reaches_past_the_end {
         true => Err(MetaError::DngIncomplete),
         false => Ok(()),
     }
 }
 
-fn refuse_image_data_past_the_end(
+fn image_data_of(
     dng: &mut (impl Read + Seek),
     directory: &FirstDirectory,
-    length: u64,
     numbers_left: &mut u64,
-) -> Result<()> {
+) -> Result<Vec<Range<u64>>> {
+    let mut image_data = Vec::new();
     for (offsets_tag, byte_counts_tag) in IMAGE_DATA_TAGS {
         let offsets = numbers_of(dng, directory, offsets_tag, numbers_left)?;
         let byte_counts = numbers_of(dng, directory, byte_counts_tag, numbers_left)?;
-        let reaches_past_the_end = offsets
-            .into_iter()
-            .zip(byte_counts)
-            .any(|(offset, byte_count)| byte_count > 0 && offset + byte_count > length);
-        if reaches_past_the_end {
-            return Err(MetaError::DngIncomplete);
-        }
+        image_data.extend(
+            offsets
+                .into_iter()
+                .zip(byte_counts)
+                .filter(|&(_, byte_count)| byte_count > 0)
+                .map(|(offset, byte_count)| offset..offset + byte_count),
+        );
     }
-    Ok(())
+    Ok(image_data)
 }
 
 // The next directory of the chain and the SubIFDs; zero names none.

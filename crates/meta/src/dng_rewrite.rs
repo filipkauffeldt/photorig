@@ -16,7 +16,7 @@ use crate::dng::{
     read_directory, read_exactly_at, read_header, tag_of, type_bytes, value_range,
     writable_first_directory,
 };
-use crate::dng_complete::refuse_a_cut_off_file;
+use crate::dng_complete::{PointedAt, what_a_whole_file_points_at};
 use crate::error::{MetaError, Result};
 
 /// What an edit puts in place of what the DNG holds; `None` keeps what is there.
@@ -115,7 +115,7 @@ pub(crate) fn plan_rewrite(
 ) -> Result<Option<Rewrite>> {
     let old_length = dng.seek(SeekFrom::End(0))?;
     let directory = writable_first_directory(dng)?;
-    refuse_a_cut_off_file(dng, &directory, old_length)?;
+    let pointed_at = what_a_whole_file_points_at(dng, &directory, old_length)?;
     refuse_a_repeated_tag_we_change(&directory)?;
     let existing = blocks_in(dng, &directory)?;
     refuse_blocks_out_of_reach(&directory, &existing)?;
@@ -124,7 +124,8 @@ pub(crate) fn plan_rewrite(
         return Ok(None);
     }
     refuse_blocks_too_large_to_read_back(&new)?;
-    let replaced = ranges_replaced_by(&directory, &new, old_length);
+    let replaced = ranges_replaced_by(&directory, &pointed_at, &new, old_length);
+    refuse_to_overwrite_image_data(&pointed_at, &replaced)?;
     let (appended, new_directory_offset) = appendage(&directory, &new, old_length)?;
     let expected = blocks_after(existing, new);
     Ok(Some(Rewrite {
@@ -184,9 +185,22 @@ fn blocks_after(mut blocks: DngBlocks, new: NewBlocks) -> DngBlocks {
     blocks
 }
 
-// The old values may be zeroed only where nothing else the directory holds lies.
+// The header pointer is rewritten and the replaced values are zeroed.
+fn refuse_to_overwrite_image_data(pointed_at: &PointedAt, replaced: &[Range<u64>]) -> Result<()> {
+    let header = 0..HEADER_BYTES;
+    let overwrites_image_data = pointed_at.image_data.iter().any(|image_data| {
+        overlap(image_data, &header) || replaced.iter().any(|range| overlap(image_data, range))
+    });
+    match overwrites_image_data {
+        true => Err(MetaError::DngDirectoryDamaged),
+        false => Ok(()),
+    }
+}
+
+// The old values may be zeroed only where nothing else a directory points at lies.
 fn ranges_replaced_by(
     directory: &FirstDirectory,
+    pointed_at: &PointedAt,
     new: &NewBlocks,
     old_length: u64,
 ) -> Vec<Range<u64>> {
@@ -203,6 +217,10 @@ fn ranges_replaced_by(
         let is_shared = overlap(&range, &header)
             || overlap(&range, &directory.bytes())
             || range.end > old_length
+            || pointed_at
+                .by_later_directories
+                .iter()
+                .any(|other| overlap(&range, other))
             || directory
                 .entries
                 .iter()
