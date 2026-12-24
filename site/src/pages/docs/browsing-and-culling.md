@@ -24,7 +24,7 @@ While the switcher is open, press <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</
 
 | View | Shortcut | Behavior |
 | --- | --- | --- |
-| Grid | <kbd data-windows="G" data-mac="G">G</kbd> | Uncropped thumbnail grid. Scale thumbnails with the footer slider, <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> + scroll wheel, trackpad pinch, or <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="=" data-mac="=">=</kbd> / <kbd data-windows="-" data-mac="-">-</kbd>. |
+| Grid | <kbd data-windows="G" data-mac="G">G</kbd> | Thumbnail grid of whole pictures, or of their crops where a photo has one. Scale thumbnails with the footer slider, <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> + scroll wheel, trackpad pinch, or <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="=" data-mac="=">=</kbd> / <kbd data-windows="-" data-mac="-">-</kbd>. |
 | Single | <kbd data-windows="E" data-mac="E">E</kbd> or <kbd data-windows="Enter" data-mac="↵">Enter</kbd> | Full-stage preview with a filmstrip below. Scroll the mouse wheel or use mouse Back and Forward buttons to move between photos. |
 | Compare | <kbd data-windows="V" data-mac="V">V</kbd> | Shows up to four selected photos side by side, or the current photo paired with its neighbor when only one is selected. Zoom and pan stay synchronized across panes. |
 
@@ -60,7 +60,7 @@ Press <kbd data-windows="C" data-mac="C">C</kbd> to crop the current photo, or c
 
 <kbd data-windows="Enter" data-mac="↵">Enter</kbd> or **Done** keeps the crop, as does moving to another photo or sending. <kbd data-windows="Esc" data-mac="Esc">Esc</kbd> drops it. Each kept crop is one undo step. **Reset** followed by **Done** removes the crop.
 
-The crop is written as Lightroom's crop settings (`crs:`), to the sidecar of a RAW file and inside a JPEG, and the picture's pixels are not changed. PhotoRig outlines crops made here or in Lightroom; switch the outlines off in **Settings → General → Show crop**. A photo exported from Lightroom with its crop already applied shows no outline.
+The crop is written as Lightroom's crop settings (`crs:`), to the sidecar of a RAW file and inside a JPEG, and the picture's pixels are not changed. A photo with a crop made here or in Lightroom is shown cropped and straightened in the grid, the filmstrip, Single and Compare; turn **Settings → General → Show crop** off to see whole pictures. Zooming in shows the whole picture, unstraightened: a double-click keeps the point you clicked under the pointer, and <kbd data-windows="Z" data-mac="Z">Z</kbd> opens on the focus point or else the middle of the crop. The histogram is of the whole picture. A photo exported from Lightroom with its crop already applied is shown as it is.
 
 DNG files cannot be cropped yet, and neither can a RAW + JPEG pair whose two pictures have different shapes. A video cannot be cropped.
 

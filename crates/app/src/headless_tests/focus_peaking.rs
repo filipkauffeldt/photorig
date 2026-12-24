@@ -42,10 +42,10 @@ impl std::ops::DerefMut for Stripes {
     }
 }
 
-struct Drawn {
+pub(super) struct Drawn {
     order: usize,
     rect: [f32; 4],
-    transforms: Vec<[f32; 6]>,
+    pub(super) transforms: Vec<[f32; 6]>,
     size: [u32; 2],
     rgba: Arc<[u8]>,
 }
@@ -126,7 +126,7 @@ fn toggle_focus_peaking(app: &mut Harness) {
     app.settle();
 }
 
-fn drawn(app: &mut Harness, key: &str) -> Vec<Drawn> {
+pub(super) fn drawn(app: &mut Harness, key: &str) -> Vec<Drawn> {
     let snapshot = app.runtime.frame_snapshot(1.0 / 60.0).snapshot;
     let elements = app.runtime.elements();
     let mut pushed: Vec<Option<[f32; 6]>> = Vec::new();

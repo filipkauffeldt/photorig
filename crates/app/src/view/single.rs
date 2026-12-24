@@ -1,6 +1,6 @@
 use rune::{Cursor, El, Pixels, Tx, col, el};
 
-use super::crop::crop_outline;
+use super::crop::crop_window;
 use super::crop_tool::{crop_bar, crop_stage};
 use super::filmstrip::filmstrip;
 use super::focus::focus_frames;
@@ -14,8 +14,10 @@ use super::video::video_tile;
 use crate::crop_tool::CropTool;
 use crate::loader::ThumbnailCache;
 use crate::panels::PanelEdge;
-use crate::state::{PictureSources, QuarterTurns, State, ZoomedDetail, ZoomedPicture};
-use crate::zoom_geometry::fitted_area;
+use crate::state::{
+    PictureSources, QuarterTurns, State, ZoomedDetail, ZoomedPicture, zoomed_detail_of,
+};
+use crate::zoom_geometry::{Area, fitted_area};
 
 pub(super) fn single_view(state: &State, zoomed: bool, display_scale: f32) -> El {
     let photo = match state.crop_tool() {
@@ -61,7 +63,6 @@ fn stage(state: &State, zoomed: bool, display_scale: f32) -> El {
                 pictures,
                 state.window.stage_size(),
                 cursor,
-                state.settings.general.show_crop,
                 show_focus_point,
                 !zoomed,
                 display_scale,
@@ -147,7 +148,6 @@ fn fitted_picture(
     pictures: PictureSources,
     stage_size: [f32; 2],
     index: usize,
-    show_crop: bool,
     show_focus_point: bool,
     draggable_out: bool,
     display_scale: f32,
@@ -155,31 +155,33 @@ fn fitted_picture(
     let fitted = fitted_area(stage_size);
     let ([left, top], [width, height]) = (fitted.origin, fitted.size);
     let area = el().key("fitted").absolute(left, top).size(width, height);
-    let outline = crop_outline(
-        show_crop,
-        pictures,
-        index,
-        width,
-        height,
-        "stage-crop".to_owned(),
-    );
-    let picture = match pictures.has_nothing_to_show_of(index) {
-        true => area.child(no_picture::placeholder(
+    let whole_picture =
+        |area: El, [width, height]: [f32; 2]| {
+            photo_layers(pictures, index, area, [width, height], display_scale).children(
+                focus_frames(show_focus_point, pictures, index, width, height),
+            )
+        };
+    let in_the_area = Area {
+        origin: [0.0, 0.0],
+        size: [width, height],
+    };
+    let cropped = pictures.framed_crop_of(index, in_the_area);
+    let picture = match cropped {
+        _ if pictures.has_nothing_to_show_of(index) => area.child(no_picture::placeholder(
             pictures,
             index,
             width,
             height,
             "stage-unreadable".to_owned(),
         )),
-        false => photo_layers(pictures, index, area, [width, height], display_scale)
-            .children(outline)
-            .children(focus_frames(
-                show_focus_point,
-                pictures,
-                index,
-                width,
-                height,
-            )),
+        Some(framed) => {
+            let [left, top] = framed.frame.origin;
+            let window = crop_window(framed, "stage-crop".to_owned(), |size| {
+                whole_picture(el(), size)
+            });
+            area.child(window.absolute(left, top))
+        }
+        None => whole_picture(area, [width, height]),
     }
     .on_double_press(State::double_click_fitted_picture);
     match draggable_out {
@@ -201,12 +203,19 @@ pub(super) fn photo_layers(
     }
     let turns = pictures.photos.turns_of(index);
     let image = pictures.loupe.images.get(&index);
-    let marks = image.and_then(|image| {
-        let textures = &image.textures;
-        textures.screen_marks.over(&textures.screen)
-    });
+    // A crop may be shown from more pixels than the screen picture has, whose marks would not
+    // be those of these.
+    let marks = image
+        .filter(|image| image.detail_requested().is_none())
+        .and_then(|image| {
+            let textures = &image.textures;
+            textures.screen_marks.over(&textures.screen)
+        });
+    let detail = zoomed_detail_of(pictures.photos, pictures.loupe, index)
+        .map(|detail| detail_layer(index, turns, &detail, [width, height]));
     unmarked_layers(pictures, index, area, [width, height])
         .children(peaking_overlay(marks, index, turns, width, height))
+        .children(detail)
 }
 
 pub(super) fn unmarked_layers(

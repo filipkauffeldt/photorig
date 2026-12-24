@@ -3,9 +3,11 @@ use rune::{Drag, MagnifyEvent, Phase, Pixels, Tx, WheelEvent};
 use super::compare::compare_pane_size_in;
 use super::pane_details::zoomed_detail_of;
 use super::{Browsing, Loupe, Photos, PictureSources, State, ViewMode};
+use crate::crop_geometry::FramedCrop;
 use crate::detail_region::Region;
 use crate::zoom_geometry::{
     Spot, Viewport, fit_level, fitted_area, picture_origin, spot_after_pan, spot_keeping_anchor,
+    spot_with_point_at,
 };
 
 const ZOOM_STEPS: [f32; 8] = [0.25, 1.0 / 3.0, 0.5, 2.0 / 3.0, 1.0, 2.0, 3.0, 4.0];
@@ -98,6 +100,18 @@ pub(super) struct ZoomFrame {
     pub(super) index: usize,
     pub(super) viewport: Viewport,
     pub(super) picture_at_actual_size: Option<[f32; 2]>,
+    pub(super) crop: Option<FramedCrop>,
+}
+
+impl ZoomFrame {
+    // The level the picture is drawn at while fitted, which a shown crop makes larger.
+    fn level_at_fit(&self) -> Option<f32> {
+        let picture = self.picture_at_actual_size?;
+        Some(match self.crop {
+            Some(crop) => crop.picture_size[0] / picture[0],
+            None => fit_level(picture, self.viewport),
+        })
+    }
 }
 
 fn asks_to_zoom(wheel: &WheelEvent) -> bool {
@@ -268,15 +282,21 @@ impl State {
     ) {
         if let Some(to) = target {
             let shown_level = self.browsing.zoomed_level();
-            self.move_each_spot(display_scale, |spot, picture, viewport| {
-                let from = shown_level.unwrap_or_else(|| fit_level(picture, viewport));
-                spot_keeping_anchor(
-                    spot,
-                    anchor_in(&viewport),
-                    scaled(picture, from),
-                    scaled(picture, to),
-                    viewport,
-                )
+            self.move_each_spot(display_scale, |spot, picture, frame| {
+                let viewport = frame.viewport;
+                let anchor = anchor_in(&viewport);
+                let larger = scaled(picture, to);
+                match (shown_level, frame.crop) {
+                    (None, Some(crop)) => {
+                        let point = crop.picture_point_at(anchor);
+                        spot_with_point_at(spot, point, anchor, larger, viewport)
+                    }
+                    _ => {
+                        let from = shown_level.unwrap_or_else(|| fit_level(picture, viewport));
+                        let shown = scaled(picture, from);
+                        spot_keeping_anchor(spot, anchor, shown, larger, viewport)
+                    }
+                }
             });
         }
         self.show_zoom(target);
@@ -299,8 +319,8 @@ impl State {
         let Some(level) = self.browsing.zoomed_level() else {
             return;
         };
-        self.move_each_spot(display_scale, |spot, picture, viewport| {
-            spot_after_pan(spot, travel, scaled(picture, level), viewport)
+        self.move_each_spot(display_scale, |spot, picture, frame| {
+            spot_after_pan(spot, travel, scaled(picture, level), frame.viewport)
         });
         self.load_loupe_window();
     }
@@ -308,7 +328,7 @@ impl State {
     fn move_each_spot(
         &mut self,
         display_scale: f32,
-        moved: impl Fn(Spot, [f32; 2], Viewport) -> Spot,
+        moved: impl Fn(Spot, [f32; 2], &ZoomFrame) -> Spot,
     ) {
         let frames = self.zoom_frames(display_scale);
         self.browsing.move_each_spot(&frames, moved);
@@ -323,9 +343,16 @@ impl State {
         )
     }
 
+    // Without a focus point, the middle of what is shown.
     fn open_each_frame_on_its_focus_point(&mut self) {
-        self.browsing
-            .aim_each_frame_at(|index| focus_spot(&self.photos, index));
+        let frames = self.zoom_frames(self.window.display_scale());
+        let middle_of_the_crop = |index: usize| {
+            let frame = frames.iter().find(|frame| frame.index == index)?;
+            frame.crop.map(|crop| Spot(crop.middle()))
+        };
+        self.browsing.aim_each_frame_at(|index| {
+            focus_spot(&self.photos, index).or_else(|| middle_of_the_crop(index))
+        });
     }
 
     fn fit_zoom(&self, display_scale: f32) -> Option<f32> {
@@ -333,7 +360,7 @@ impl State {
             .zoom_frames(display_scale)
             .into_iter()
             .find(|frame| frame.index == self.browsing.cursor())?;
-        Some(fit_level(active.picture_at_actual_size?, active.viewport))
+        active.level_at_fit()
     }
 }
 
@@ -379,6 +406,7 @@ pub(super) fn zoom_frames(
             index,
             display_scale,
         ),
+        crop: pictures.framed_crop_of(index, viewport.fitted()),
     };
     match browsing.view_mode() {
         ViewMode::Compare { .. } => {

@@ -47,6 +47,10 @@ impl Viewport {
         }
     }
 
+    pub(crate) fn fitted(&self) -> Area {
+        self.fitted
+    }
+
     pub(crate) fn middle(&self) -> [f32; 2] {
         [self.size[0] / 2.0, self.size[1] / 2.0]
     }
@@ -96,9 +100,21 @@ pub(crate) fn spot_keeping_anchor(
     viewport: Viewport,
 ) -> Spot {
     let origin = picture_origin(spot, from_picture, viewport);
+    let anchored_point =
+        std::array::from_fn(|axis| (anchor[axis] - origin[axis]) / from_picture[axis]);
+    spot_with_point_at(spot, anchored_point, anchor, to_picture, viewport)
+}
+
+// `point` is in fractions of the picture's sides.
+pub(crate) fn spot_with_point_at(
+    spot: Spot,
+    point: [f32; 2],
+    anchor: [f32; 2],
+    to_picture: [f32; 2],
+    viewport: Viewport,
+) -> Spot {
     Spot(std::array::from_fn(|axis| {
-        let anchored_fraction = (anchor[axis] - origin[axis]) / from_picture[axis];
-        let wanted_origin = anchor[axis] - anchored_fraction * to_picture[axis];
+        let wanted_origin = anchor[axis] - point[axis] * to_picture[axis];
         spot_showing_origin_on_axis(
             wanted_origin,
             spot.0[axis],

@@ -7,7 +7,7 @@ use rune::{
 };
 use rune_kit::{Button, ButtonVariant, ScrollBar};
 
-use super::crop::crop_outline;
+use super::crop::crop_window;
 use super::files_not_shown::empty_grid_details;
 use super::marks::grouped_thousands;
 use super::marks::{
@@ -26,6 +26,7 @@ use crate::state::{
 };
 use crate::theme::{self, colors, kit, size, space, type_};
 use crate::thumbnails_per_row::ThumbnailsPerRow;
+use crate::zoom_geometry::Area;
 
 const WHEEL_POINTS_FOR_THE_WHOLE_SIZE_RANGE: f32 = 600.0;
 const NOTCHES_ACROSS_THE_WHOLE_SIZE_RANGE: u32 =
@@ -295,6 +296,7 @@ impl<'a> CellParts<'a> {
             loupe: self.loupe,
             thumbnails: self.thumbnails,
             loader: self.loader,
+            show_crop: self.show_crop,
         }
     }
 }
@@ -380,24 +382,28 @@ fn picture_frame(parts: &CellParts, index: usize) -> El {
             let opacity = picture_opacity(parts.photos, index);
             // The loading square would show through a dimmed picture.
             let square = (opacity == 1.0 || texture.size() == (0, 0)).then(placeholder);
-            let picture = turned_picture(
-                &texture,
-                parts.photos.turns_of(index),
-                layout.cell_width,
-                layout.frame_height,
-            );
+            let turns = parts.photos.turns_of(index);
+            let cell = Area {
+                origin: [0.0, 0.0],
+                size: [layout.cell_width, layout.frame_height],
+            };
+            let cropped = parts.pictures().framed_crop_of(index, cell);
+            // It would show around a crop.
+            let square = square.filter(|_| cropped.is_none() || texture.size() == (0, 0));
+            let picture = match cropped {
+                Some(framed) => {
+                    let [left, top] = framed.frame.origin;
+                    crop_window(framed, format!("crop{index}"), |[width, height]| {
+                        el().child(turned_picture(&texture, turns, width, height))
+                    })
+                    .absolute(left, top)
+                }
+                None => turned_picture(&texture, turns, layout.cell_width, layout.frame_height),
+            };
             frame
                 .radius(size::IMAGE_RADIUS)
                 .children(square)
                 .child(picture.opacity(opacity))
-                .children(crop_outline(
-                    parts.show_crop,
-                    parts.pictures(),
-                    index,
-                    layout.cell_width,
-                    layout.frame_height,
-                    format!("crop{index}"),
-                ))
         }
     };
     frame.outline(

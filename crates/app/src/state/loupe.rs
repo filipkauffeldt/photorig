@@ -16,7 +16,7 @@ pub(crate) struct LoupeImage {
 }
 
 impl LoupeImage {
-    pub(super) fn detail_requested(&self) -> Option<Region> {
+    pub(crate) fn detail_requested(&self) -> Option<Region> {
         match self.resolution {
             LoupeResolution::Detail(region) => Some(region),
             LoupeResolution::Screen | LoupeResolution::Stage => None,
@@ -134,9 +134,7 @@ impl State {
     }
 
     fn single_view_resolution_of(&self, index: usize) -> LoupeResolution {
-        let is_zoomed_in_on =
-            index == self.browsing.cursor() && self.browsing.zoomed_level().is_some();
-        match is_zoomed_in_on {
+        match index == self.browsing.cursor() {
             true => self
                 .detail_of_the_single_view()
                 .map_or(LoupeResolution::Stage, LoupeResolution::Detail),

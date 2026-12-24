@@ -362,10 +362,14 @@ fn a_kept_crop_shows_at_once_in_single_view_the_strip_and_the_grid() {
     draw_a_frame(&mut app);
     app.press(Key::Enter);
 
-    assert!(app.shows("stage-crop"));
+    let [_, _, window, _] = rect_of(&app, "stage-crop");
+    let [_, _, picture, _] = rect_of(&app, "stage-crop-picture");
+    assert!(picture > 1.5 * window, "{picture} behind {window}");
     assert!(app.shows("strip-crop0"));
     app.press(Key::Escape);
     assert!(app.shows("crop0"));
+    app.command_key('z');
+    assert!(!app.shows("crop0"));
 }
 
 fn turn_of(app: &Harness) -> f32 {

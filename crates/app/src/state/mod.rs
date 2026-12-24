@@ -209,6 +209,7 @@ pub(crate) use voice_memo::voice_memo_of_focused_photo;
 
 pub(crate) use marking::{AutoAdvance, Mark};
 pub(crate) use menus::FolderMenuTarget;
+pub(crate) use pane_details::zoomed_detail_of;
 pub(crate) use watermark_choice::{MarkKind, WatermarkChoice};
 pub(crate) use wheel_travel::WheelTravel;
 pub(crate) use window::WindowLayout;

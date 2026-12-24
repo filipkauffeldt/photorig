@@ -1,41 +1,22 @@
 use rune::{El, el};
 
-use super::marks::cover;
-use super::picture::{decoded_shown_aspect, fitted_size};
-use crate::crop_geometry::crop_rectangle_in_picture;
-use crate::state::PictureSources;
-use crate::theme::{colors, size};
+use crate::crop_geometry::FramedCrop;
 
-pub(super) fn crop_outline(
-    show_crop: bool,
-    pictures: PictureSources,
-    index: usize,
-    frame_width: f32,
-    frame_height: f32,
+// `whole` draws the picture as large as it is told to; the window keeps what the crop keeps.
+pub(super) fn crop_window(
+    framed: FramedCrop,
     key: String,
-) -> Option<El> {
-    if !show_crop {
-        return None;
-    }
-    let crop = pictures.photos.crop_of(index)?;
-    let aspect = decoded_shown_aspect(pictures, index)?;
-    let (picture_width, picture_height) = fitted_size(aspect, frame_width, frame_height);
-    let rectangle = crop_rectangle_in_picture(
-        crop,
-        pictures.photos.orientation_of(index),
-        picture_width,
-        picture_height,
-    )?;
-    let picture_left = (frame_width - picture_width) / 2.0;
-    let picture_top = (frame_height - picture_height) / 2.0;
-    let outline = el()
-        .key(key)
-        .absolute(
-            picture_left + rectangle.center_x - rectangle.width / 2.0,
-            picture_top + rectangle.center_y - rectangle.height / 2.0,
-        )
-        .size(rectangle.width, rectangle.height)
-        .border(size::CROP_LINE, colors().crop_line)
-        .rotate(rectangle.clockwise_degrees.to_radians());
-    Some(cover().child(outline))
+    whole: impl FnOnce([f32; 2]) -> El,
+) -> El {
+    let [left, top] = framed.picture_origin_in_frame();
+    let [width, height] = framed.picture_size;
+    let picture = whole(framed.picture_size)
+        .key(format!("{key}-picture"))
+        .absolute(left, top)
+        .size(width, height)
+        .rotate(-framed.clockwise_degrees.to_radians());
+    el().key(key)
+        .size(framed.frame.size[0], framed.frame.size[1])
+        .clip_rounded(0.0)
+        .child(picture)
 }
