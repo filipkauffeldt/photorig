@@ -196,7 +196,7 @@ fn publish_under_a_free_name(
                 stem,
                 &extension,
                 clip_picture,
-            )?
+            )
         {
             state = StemState::Occupied;
         }

@@ -185,3 +185,22 @@ fn ingesting_a_card_again_adds_the_pictures_its_copied_clips_lack() {
     assert_eq!(files(&root.path().join("destination")), copied);
     assert_eq!(files(&root.path().join("backup")), copied);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_picture_that_cannot_be_inspected_takes_the_name_but_never_fails_the_clip() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = tempfile::tempdir().unwrap();
+    let card = root.path().join("card");
+    write(&card, &[(CLIP, "clip"), (PICTURE, "picture")]);
+    let standing = root.path().join("destination/C0001.THM");
+    write(root.path(), &[("destination/C0001.THM", "picture")]);
+    fs::set_permissions(&standing, fs::Permissions::from_mode(0o000)).unwrap();
+
+    let summary = ingest(plan(root.path()), &card);
+
+    assert_eq!(summary.counts.failed, 0);
+    assert_eq!(summary.counts.copied, 1);
+    assert!(root.path().join("destination/C0001_1.MP4").is_file());
+}

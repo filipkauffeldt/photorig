@@ -10,7 +10,6 @@ use photorig_core::{
 };
 use xxhash_rust::xxh3::xxh3_64;
 
-use crate::IngestError;
 use crate::claim::{StemState, stem_key};
 use crate::copy::{CopyContext, PendingShot};
 use crate::destination::{
@@ -50,7 +49,8 @@ fn read_within_limit(source: &Path) -> io::Result<OutputFile<'static>> {
     })
 }
 
-// A clip must not take a name under which it would be shown with another clip's picture.
+// A clip must not take a name under which it would be shown with another clip's picture, and a
+// picture that cannot be inspected counts as another's.
 pub(crate) fn leaves_the_picture_name_free(
     context: &CopyContext,
     own_files: &[FileKey],
@@ -59,7 +59,7 @@ pub(crate) fn leaves_the_picture_name_free(
     stem: &str,
     clip_extension: &str,
     picture: Option<&OutputFile>,
-) -> Result<bool, IngestError> {
+) -> bool {
     let picture_name = format!("{stem}.{CLIP_PICTURE_EXTENSION}");
     let key = stem_key(&context.settings.roots[DESTINATION], folder, &picture_name);
     // Another card may be about to write a clip of this stem and another extension.
@@ -70,23 +70,23 @@ pub(crate) fn leaves_the_picture_name_free(
             .is_reserved_by_others(&key, own_files),
     };
     if !is_free_of_other_claims {
-        return Ok(false);
+        return false;
     }
     let content = picture.map(|picture| Content {
         length: picture.bytes.len() as u64,
         hash: picture.hash,
     });
-    for root in roots {
+    roots.iter().all(|root| {
         let directory = root.join(folder);
         let clip = file_path(&directory, stem, clip_extension);
         if content.is_some() && another_clip_has_the_name(&clip) {
-            return Ok(false);
+            return false;
         }
         let Some(standing) = clip_picture_beside(&clip) else {
-            continue;
+            return true;
         };
         let Some(content) = content else {
-            return Ok(false);
+            return false;
         };
         let extension = standing.extension().unwrap_or_default().to_string_lossy();
         let found = inspect_file_name(
@@ -95,12 +95,9 @@ pub(crate) fn leaves_the_picture_name_free(
             stem,
             &extension,
             content,
-        )?;
-        if found != StemState::HoldsSameContent {
-            return Ok(false);
-        }
-    }
-    Ok(true)
+        );
+        matches!(found, Ok(StemState::HoldsSameContent))
+    })
 }
 
 // A clip copied before its picture was taken along stands without one, and gets it when its card
