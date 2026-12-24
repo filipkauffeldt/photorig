@@ -2,7 +2,9 @@ name: Build packages
 
 # Builds an installable package per OS and smoke-tests the packaged app. The Package workflow
 # calls it for pull requests and pushes to main, and the Release workflow calls it for a release.
-# Which token permissions the jobs get is up to the caller.
+# Only a run that fills a draft release packages PhotoRig; every other run packages PhotoRig Dev,
+# which installs beside it and has its own data. Which token permissions the jobs get is up to the
+# caller.
 on:
   workflow_call:
     inputs:
@@ -19,6 +21,14 @@ on:
 env:
   PHOTORIG_VERSION: ${{ inputs.version }}
   CARGO_INCREMENTAL: 0
+  PHOTORIG_CHANNEL: ${{ inputs.release-tag != '' && 'release' || 'dev' }}
+  APP_NAME: ${{ inputs.release-tag != '' && 'PhotoRig' || 'PhotoRig Dev' }}
+  APP_ID: ${{ inputs.release-tag != '' && 'app.photorig.PhotoRig' || 'app.photorig.PhotoRigDev' }}
+  # The executable, and the start of every package and artifact name.
+  BINARY: ${{ inputs.release-tag != '' && 'photorig' || 'photorig-dev' }}
+  # What the installers say their version is. Every Dev one says the same, so that any of them
+  # installs over any other; see packaging/channels/dev.toml.
+  PACKAGER_VERSION: ${{ inputs.release-tag != '' && inputs.version || '0.0.0-dev' }}
 
 jobs:
   macos:
@@ -39,8 +49,10 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-packager@0.11.8
-      - name: Write the version into Cargo.toml
-        run: packaging/stamp-version.sh "$PHOTORIG_VERSION"
+      - name: Write the version and the channel's packaging into Cargo.toml
+        run: |
+          packaging/stamp-version.sh "$PHOTORIG_VERSION"
+          packaging/set-channel.sh "$PHOTORIG_CHANNEL"
       - name: Build the app
         run: cargo build -p photorig-app --release --locked
       - name: Build the dmg
@@ -49,21 +61,22 @@ jobs:
         run: |
           packaging/build-dmg.sh
           mkdir dist
-          mv "target/release/PhotoRig_${PHOTORIG_VERSION}_aarch64.dmg" "dist/photorig-$PHOTORIG_VERSION-mac-arm64.dmg"
+          mv "target/release/${APP_NAME}_${PACKAGER_VERSION}_aarch64.dmg" "dist/$BINARY-$PHOTORIG_VERSION-mac-arm64.dmg"
       - name: Install the app from the dmg
         run: |
-          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg" "dist/photorig-$PHOTORIG_VERSION-mac-arm64.dmg"
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg" "dist/$BINARY-$PHOTORIG_VERSION-mac-arm64.dmg"
           mkdir "$RUNNER_TEMP/Applications"
-          cp -R "$RUNNER_TEMP/dmg/PhotoRig.app" "$RUNNER_TEMP/Applications/"
+          cp -R "$RUNNER_TEMP/dmg/$APP_NAME.app" "$RUNNER_TEMP/Applications/"
           test -L "$RUNNER_TEMP/dmg/Applications"
           hdiutil detach "$RUNNER_TEMP/dmg"
       - name: Check the ad-hoc signature
         run: |
-          app="$RUNNER_TEMP/Applications/PhotoRig.app"
+          app="$RUNNER_TEMP/Applications/$APP_NAME.app"
           codesign --verify --deep --strict --verbose=2 "$app"
           codesign -dv "$app" 2>&1 | tee signature.txt
           grep -q "Signature=adhoc" signature.txt
       - name: Make the update archive
+        if: inputs.release-tag != ''
         # The updater replaces PhotoRig.app with the one folder in this archive, so it holds the
         # app from the dmg, before anything runs it. cargo-packager makes such an archive only
         # while it signs, and the release signs in a job of its own, away from the build.
@@ -72,6 +85,7 @@ jobs:
           COPYFILE_DISABLE=1 tar --no-mac-metadata --no-xattrs --format ustar -czf \
             "dist/photorig-$PHOTORIG_VERSION-mac-arm64.app.tar.gz" -C "$RUNNER_TEMP/Applications" PhotoRig.app
       - name: Check the update archive
+        if: inputs.release-tag != ''
         run: |
           archive="dist/photorig-$PHOTORIG_VERSION-mac-arm64.app.tar.gz"
           tar -tzf "$archive" > archive-files.txt
@@ -85,14 +99,15 @@ jobs:
           codesign --verify --deep --strict --verbose=2 "$RUNNER_TEMP/update/PhotoRig.app"
       - name: Check the version and the licences
         run: |
-          app="$RUNNER_TEMP/Applications/PhotoRig.app"
-          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")" = "$PHOTORIG_VERSION"
-          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Contents/Info.plist")" = app.photorig.PhotoRig
-          grep -qaF "$PHOTORIG_VERSION" "$app/Contents/MacOS/photorig"
+          app="$RUNNER_TEMP/Applications/$APP_NAME.app"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")" = "$PACKAGER_VERSION"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Contents/Info.plist")" = "$APP_ID"
+          test "$("$app/Contents/MacOS/$BINARY" --channel)" = "$PHOTORIG_CHANNEL"
+          grep -qaF "$PHOTORIG_VERSION" "$app/Contents/MacOS/$BINARY"
           cmp LICENSE "$app/Contents/Resources/LICENSE"
           cmp THIRD_PARTY_NOTICES.txt "$app/Contents/Resources/THIRD_PARTY_NOTICES.txt"
       - name: Smoke test the installed app
-        run: packaging/smoke-test.sh "$RUNNER_TEMP/Applications/PhotoRig.app/Contents/MacOS/photorig"
+        run: packaging/smoke-test.sh "$RUNNER_TEMP/Applications/$APP_NAME.app/Contents/MacOS/$BINARY"
       - name: Package sizes
         run: ls -lh dist
       - name: Upload to the draft release
@@ -104,10 +119,8 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: inputs.release-tag == ''
         with:
-          name: photorig-macos-arm64-dmg
-          path: |
-            dist/*.dmg
-            dist/*.app.tar.gz
+          name: ${{ env.BINARY }}-macos-arm64-dmg
+          path: dist/*.dmg
           if-no-files-found: error
 
   windows:
@@ -129,8 +142,10 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-packager@0.11.8
-      - name: Write the version into Cargo.toml
-        run: packaging/stamp-version.sh "$PHOTORIG_VERSION"
+      - name: Write the version and the channel's packaging into Cargo.toml
+        run: |
+          packaging/stamp-version.sh "$PHOTORIG_VERSION"
+          packaging/set-channel.sh "$PHOTORIG_CHANNEL"
       - name: Build the app
         run: cargo build -p photorig-app --release --locked
       - name: Build the installer
@@ -140,19 +155,29 @@ jobs:
         run: |
           cargo packager -p photorig-app --release --formats nsis
           mkdir dist
-          mv "target/release/photorig_${PHOTORIG_VERSION}_x64-setup.exe" "dist/photorig-$PHOTORIG_VERSION-win-x64.exe"
+          mv "target/release/${BINARY}_${PACKAGER_VERSION}_x64-setup.exe" "dist/$BINARY-$PHOTORIG_VERSION-win-x64.exe"
       - name: Install the app
-        # /S installs silently, for the current user, into %LOCALAPPDATA%\PhotoRig.
-        run: MSYS_NO_PATHCONV=1 "dist/photorig-$PHOTORIG_VERSION-win-x64.exe" /S
-      - name: Check the version and the licences
+        # /S installs silently, for the current user, into %LOCALAPPDATA%\<app name>.
+        run: MSYS_NO_PATHCONV=1 "dist/$BINARY-$PHOTORIG_VERSION-win-x64.exe" /S
+      - name: Check the channel, the version and the licences
         run: |
-          installed="$LOCALAPPDATA/PhotoRig"
-          grep -qaF "$PHOTORIG_VERSION" "$installed/photorig.exe"
+          installed="$LOCALAPPDATA/$APP_NAME"
+          test "$("$installed/$BINARY.exe" --channel)" = "$PHOTORIG_CHANNEL"
+          grep -qaF "$PHOTORIG_VERSION" "$installed/$BINARY.exe"
           cmp LICENSE "$installed/LICENSE"
           cmp THIRD_PARTY_NOTICES.txt "$installed/THIRD_PARTY_NOTICES.txt"
-          reg query 'HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\PhotoRig' //v DisplayVersion | grep -F "$PHOTORIG_VERSION"
+          reg query "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\$APP_NAME" //v DisplayVersion | grep -F "$PACKAGER_VERSION"
       - name: Smoke test the installed app
-        run: packaging/smoke-test.sh "$LOCALAPPDATA/PhotoRig/photorig.exe"
+        run: packaging/smoke-test.sh "$LOCALAPPDATA/$APP_NAME/$BINARY.exe"
+      - name: Install beside the released app, and uninstall again
+        if: inputs.release-tag == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          MSYS_NO_PATHCONV=1 "$LOCALAPPDATA/$APP_NAME/uninstall.exe" /S
+          timeout 60 bash -c 'while [ -e "$LOCALAPPDATA/$APP_NAME/$BINARY.exe" ]; do sleep 1; done'
+          gh release download --repo "$GITHUB_REPOSITORY" --pattern 'photorig-*-win-x64.exe' --dir "$RUNNER_TEMP/released"
+          packaging/side-by-side-test.sh "$RUNNER_TEMP"/released/*.exe "dist/$BINARY-$PHOTORIG_VERSION-win-x64.exe"
       - name: Package sizes
         run: ls -lh dist
       - name: Upload to the draft release
@@ -164,7 +189,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: inputs.release-tag == ''
         with:
-          name: photorig-windows-x64-installer
+          name: ${{ env.BINARY }}-windows-x64-installer
           path: dist/*.exe
           if-no-files-found: error
 
@@ -189,8 +214,10 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-packager@0.11.8,cargo-generate-rpm@0.21.1
-      - name: Write the version into Cargo.toml
-        run: packaging/stamp-version.sh "$PHOTORIG_VERSION"
+      - name: Write the version and the channel's packaging into Cargo.toml
+        run: |
+          packaging/stamp-version.sh "$PHOTORIG_VERSION"
+          packaging/set-channel.sh "$PHOTORIG_CHANNEL"
       - name: Build the app
         run: cargo build -p photorig-app --release --locked
       - name: Fetch the AppImage tools
@@ -204,45 +231,50 @@ jobs:
           rpm_version=$(echo "$PHOTORIG_VERSION" | tr - '~')
           cargo generate-rpm -p crates/app --set-metadata "version = \"$rpm_version\""
           mkdir dist
-          mv "target/release/photorig_${PHOTORIG_VERSION}_x86_64.AppImage" "dist/photorig-$PHOTORIG_VERSION-linux-x86_64.AppImage"
-          mv "target/generate-rpm/photorig-$rpm_version-1.x86_64.rpm" "dist/photorig-$PHOTORIG_VERSION-linux-x86_64.rpm"
+          mv "target/release/${BINARY}_${PACKAGER_VERSION}_x86_64.AppImage" "dist/$BINARY-$PHOTORIG_VERSION-linux-x86_64.AppImage"
+          mv "target/generate-rpm/$BINARY-$rpm_version-1.x86_64.rpm" "dist/$BINARY-$PHOTORIG_VERSION-linux-x86_64.rpm"
       - name: Check the packages
         run: |
-          test -x "dist/photorig-$PHOTORIG_VERSION-linux-x86_64.AppImage"
-          grep -qaF "$PHOTORIG_VERSION" target/release/photorig
-          rpm -qip "dist/photorig-$PHOTORIG_VERSION-linux-x86_64.rpm"
-          rpm -qRp "dist/photorig-$PHOTORIG_VERSION-linux-x86_64.rpm"
-          rpm -qlp "dist/photorig-$PHOTORIG_VERSION-linux-x86_64.rpm" | tee rpm-files.txt
-          for file in /usr/bin/photorig /usr/share/applications/app.photorig.PhotoRig.desktop \
-              /usr/share/icons/hicolor/256x256/apps/photorig.png /usr/share/licenses/photorig/LICENSE \
-              /usr/share/licenses/photorig/THIRD_PARTY_NOTICES.txt; do
+          appimage="$PWD/dist/$BINARY-$PHOTORIG_VERSION-linux-x86_64.AppImage"
+          rpm="dist/$BINARY-$PHOTORIG_VERSION-linux-x86_64.rpm"
+          test -x "$appimage"
+          test "$(APPIMAGE_EXTRACT_AND_RUN=1 "$appimage" --channel)" = "$PHOTORIG_CHANNEL"
+          grep -qaF "$PHOTORIG_VERSION" "target/release/$BINARY"
+          rpm -qip "$rpm"
+          rpm -qRp "$rpm"
+          rpm -qlp "$rpm" | tee rpm-files.txt
+          for file in "/usr/bin/$BINARY" "/usr/share/applications/$APP_ID.desktop" \
+              "/usr/share/icons/hicolor/256x256/apps/$BINARY.png" "/usr/share/licenses/$BINARY/LICENSE" \
+              "/usr/share/licenses/$BINARY/THIRD_PARTY_NOTICES.txt"; do
             grep -qx "$file" rpm-files.txt
           done
-          (cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/dist/photorig-$PHOTORIG_VERSION-linux-x86_64.AppImage" --appimage-extract >/dev/null)
-          cmp LICENSE "$RUNNER_TEMP/squashfs-root/usr/lib/photorig/LICENSE"
-          cmp THIRD_PARTY_NOTICES.txt "$RUNNER_TEMP/squashfs-root/usr/lib/photorig/THIRD_PARTY_NOTICES.txt"
-          echo "Newest glibc symbol the app needs: $(objdump -T target/release/photorig | grep -o 'GLIBC_[0-9.]*' | sort -V | tail -1)"
+          (cd "$RUNNER_TEMP" && "$appimage" --appimage-extract >/dev/null)
+          cmp LICENSE "$RUNNER_TEMP/squashfs-root/usr/lib/$BINARY/LICENSE"
+          cmp THIRD_PARTY_NOTICES.txt "$RUNNER_TEMP/squashfs-root/usr/lib/$BINARY/THIRD_PARTY_NOTICES.txt"
+          echo "Newest glibc symbol the app needs: $(objdump -T "target/release/$BINARY" | grep -o 'GLIBC_[0-9.]*' | sort -V | tail -1)"
       - name: Smoke test the AppImage under Xvfb
         # Extracting instead of mounting needs no FUSE on the runner.
         env:
           APPIMAGE_EXTRACT_AND_RUN: 1
           SCREENSHOT: ${{ runner.temp }}/appimage.png
-        run: xvfb-run -a --server-args='-screen 0 1920x1080x24' packaging/smoke-test.sh "$PWD/dist/photorig-$PHOTORIG_VERSION-linux-x86_64.AppImage"
+        run: xvfb-run -a --server-args='-screen 0 1920x1080x24' packaging/smoke-test.sh "$PWD/dist/$BINARY-$PHOTORIG_VERSION-linux-x86_64.AppImage"
       - name: Install the rpm on Fedora and smoke test it under Xvfb
+        # Fedora's images leave documentation out, licences included; tsflags= puts it back.
         run: |
-          docker run --rm -v "$PWD:/work" -w /work -e PHOTORIG_VERSION fedora:latest bash -c '
-            dnf install -y --setopt=install_weak_deps=False "dist/photorig-$PHOTORIG_VERSION-linux-x86_64.rpm" \
+          docker run --rm -v "$PWD:/work" -w /work -e PHOTORIG_VERSION -e PHOTORIG_CHANNEL -e BINARY fedora:latest bash -ec '
+            dnf install -y --setopt=install_weak_deps=False --setopt=tsflags= "dist/$BINARY-$PHOTORIG_VERSION-linux-x86_64.rpm" \
               xorg-x11-server-Xvfb xorg-x11-xauth mesa-vulkan-drivers vulkan-loader >/dev/null
-            rpm -q photorig
-            test -f /usr/share/licenses/photorig/LICENSE
-            test -f /usr/share/licenses/photorig/THIRD_PARTY_NOTICES.txt
-            xvfb-run -a --server-args="-screen 0 1920x1080x24" packaging/smoke-test.sh photorig'
+            rpm -q "$BINARY"
+            test -f "/usr/share/licenses/$BINARY/LICENSE"
+            test -f "/usr/share/licenses/$BINARY/THIRD_PARTY_NOTICES.txt"
+            test "$("$BINARY" --channel)" = "$PHOTORIG_CHANNEL"
+            xvfb-run -a --server-args="-screen 0 1920x1080x24" packaging/smoke-test.sh "$BINARY"'
       - name: Package sizes
         run: ls -lh dist
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: photorig-linux-smoke-test-screen
+          name: ${{ env.BINARY }}-linux-smoke-test-screen
           path: ${{ runner.temp }}/appimage.png
           if-no-files-found: ignore
       - name: Upload to the draft release
@@ -254,7 +286,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: inputs.release-tag == ''
         with:
-          name: photorig-linux-x64-rpm-appimage
+          name: ${{ env.BINARY }}-linux-x64-rpm-appimage
           path: |
             dist/*.rpm
             dist/*.AppImage

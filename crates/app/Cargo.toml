@@ -60,45 +60,12 @@ windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_Pr
 libc = "0.2"
 
 [package.metadata.packager]
-productName = "PhotoRig"
-identifier = "app.photorig.PhotoRig"
-publisher = "Filip Kauffeldt"
-copyright = "Copyright (C) 2026 Filip Kauffeldt"
-description = "PhotoRig"
-category = "Photography"
-icons = ["../../assets/icon/photorig.ico", "../../assets/icon/hicolor/*/apps/photorig.png"]
-binaries = [{ path = "photorig", main = true }]
-resources = ["../../LICENSE", "../../THIRD_PARTY_NOTICES.txt"]
-beforePackagingCommand = "cargo build -p photorig-app --release --locked"
-
-[package.metadata.packager.nsis]
-installMode = "currentUser"
-installerIcon = "../../assets/icon/photorig.ico"
-
-[package.metadata.packager.macos]
-signingIdentity = "-"
-
-# The AppImage takes its desktop entry from here too.
-[package.metadata.packager.deb]
-desktopTemplate = "../../packaging/linux/photorig.desktop"
+# PhotoRig Local has no package. packaging/set-channel.sh writes the release's or PhotoRig Dev's
+# metadata here, from packaging/channels; until then packaging refuses.
+productName = "PhotoRig Local"
+identifier = "app.photorig.PhotoRigLocal"
+beforePackagingCommand = "echo PhotoRig Local has no package: run packaging/set-channel.sh first && exit 1"
 
 [package.metadata.generate-rpm]
-name = "photorig"
-summary = "Ingest and cull photos"
-url = "https://photorig.app"
-assets = [
-    { source = "target/release/photorig", dest = "/usr/bin/photorig", mode = "755" },
-    { source = "../../packaging/linux/photorig.desktop", dest = "/usr/share/applications/app.photorig.PhotoRig.desktop", mode = "644" },
-    { source = "../../assets/icon/hicolor/*/apps/photorig.png", dest = "/usr/share/icons/hicolor/", mode = "644" },
-    { source = "../../LICENSE", dest = "/usr/share/licenses/photorig/LICENSE", mode = "644", doc = true },
-    { source = "../../THIRD_PARTY_NOTICES.txt", dest = "/usr/share/licenses/photorig/THIRD_PARTY_NOTICES.txt", mode = "644", doc = true },
-]
-
-# Rune opens these at run time, so rpm's automatic dependencies cannot see them.
-[package.metadata.generate-rpm.requires]
-"libX11.so.6()(64bit)" = "*"
-"libxcb.so.1()(64bit)" = "*"
-"libxkbcommon.so.0()(64bit)" = "*"
-"libxkbcommon-x11.so.0()(64bit)" = "*"
-"libwayland-client.so.0()(64bit)" = "*"
-"libvulkan.so.1()(64bit)" = "*"
+name = "photorig-local"
+assets = [{ source = "run packaging/set-channel.sh first", dest = "/dev/null", mode = "644" }]

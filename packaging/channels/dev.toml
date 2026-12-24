@@ -1,0 +1,46 @@
+[package.metadata.packager]
+productName = "PhotoRig Dev"
+identifier = "app.photorig.PhotoRigDev"
+# Every Dev installer carries this one version, so installing one pull request's build over
+# another never stops at NSIS's "a newer version is installed" page. About shows the exact build.
+version = "0.0.0-dev"
+publisher = "Filip Kauffeldt"
+copyright = "Copyright (C) 2026 Filip Kauffeldt"
+description = "PhotoRig Dev"
+category = "Photography"
+icons = ["../../assets/icon/photorig-dev.ico", "../../assets/icon/hicolor/*/apps/photorig-dev.png"]
+binaries = [{ path = "photorig-dev", main = true }]
+resources = ["../../LICENSE", "../../THIRD_PARTY_NOTICES.txt"]
+beforePackagingCommand = "cargo build -p photorig-app --release --locked"
+
+[package.metadata.packager.nsis]
+installMode = "currentUser"
+installerIcon = "../../assets/icon/photorig-dev.ico"
+
+[package.metadata.packager.macos]
+signingIdentity = "-"
+
+# The AppImage takes its desktop entry from here too.
+[package.metadata.packager.deb]
+desktopTemplate = "../../packaging/linux/photorig-dev.desktop"
+
+[package.metadata.generate-rpm]
+name = "photorig-dev"
+summary = "Ingest and cull photos (development build)"
+url = "https://photorig.app"
+assets = [
+    { source = "target/release/photorig-dev", dest = "/usr/bin/photorig-dev", mode = "755" },
+    { source = "../../packaging/linux/photorig-dev.desktop", dest = "/usr/share/applications/app.photorig.PhotoRigDev.desktop", mode = "644" },
+    { source = "../../assets/icon/hicolor/*/apps/photorig-dev.png", dest = "/usr/share/icons/hicolor/", mode = "644" },
+    { source = "../../LICENSE", dest = "/usr/share/licenses/photorig-dev/LICENSE", mode = "644", doc = true },
+    { source = "../../THIRD_PARTY_NOTICES.txt", dest = "/usr/share/licenses/photorig-dev/THIRD_PARTY_NOTICES.txt", mode = "644", doc = true },
+]
+
+# Rune opens these at run time, so rpm's automatic dependencies cannot see them.
+[package.metadata.generate-rpm.requires]
+"libX11.so.6()(64bit)" = "*"
+"libxcb.so.1()(64bit)" = "*"
+"libxkbcommon.so.0()(64bit)" = "*"
+"libxkbcommon-x11.so.0()(64bit)" = "*"
+"libwayland-client.so.0()(64bit)" = "*"
+"libvulkan.so.1()(64bit)" = "*"
