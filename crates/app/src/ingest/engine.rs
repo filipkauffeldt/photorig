@@ -10,12 +10,13 @@ use photorig_ingest::{
 };
 use photorig_meta::{CodeReplacementSet, MetadataTemplate};
 
-use super::inbox::{IngestMessage, Post};
+use super::inbox::{IngestMessage, Post, ReadOnArrival};
 use super::metadata_writer::{apply_template_to_file, write_in_camera_rating_to_file};
 use super::name_codes::hot_code_in_a_name;
 use super::order::{IngestOrder, OrderError, load_codes};
 use crate::contained_panic::{StoppedUnexpectedly, contain_a_panic};
 use crate::error::{AppError, describe};
+use crate::facts::read_camera_crop;
 use crate::metadata::{HalvesRead, JoinReader};
 use crate::problem::Problem;
 
@@ -223,7 +224,7 @@ impl Driver {
     }
 }
 
-// Read here, so that the UI thread only has to merge when the second half lands.
+// Read here, so that the UI thread only has to merge when a file lands.
 fn forward_reading_the_joined_halves(
     events: Receiver<IngestEvent>,
     post: &Post,
@@ -251,9 +252,16 @@ fn forward_reading_the_joined_halves(
                 .map(Box::new),
             _ => None,
         };
+        let camera_crop = match &event {
+            IngestEvent::FileCopied { record, .. } => read_camera_crop(&record.path),
+            _ => None,
+        };
         post.send(IngestMessage::Copy {
             event: Box::new(event),
-            halves,
+            read: ReadOnArrival {
+                halves,
+                camera_crop,
+            },
         });
     }
 }

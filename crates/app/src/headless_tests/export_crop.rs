@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use photorig_meta::{Crop, read_photo_metadata};
+use photorig_meta::{Crop, CropStatement, read_photo_metadata};
 use photorig_preview::{RgbaImage, decode_jpeg, encode_jpeg};
 
 use super::*;
@@ -86,5 +86,9 @@ fn export_cuts_the_crop_unless_it_is_switched_off() {
     let exported = decode_jpeg(&bytes_of(cut.path(), "a.jpg"), None).unwrap();
     assert_eq!((exported.width, exported.height), (32, 48));
     let metadata = read_photo_metadata(&cut.path().join("a.jpg")).unwrap();
-    assert_eq!(metadata.crop, None, "a viewer must not crop it again");
+    assert_eq!(
+        metadata.crop,
+        CropStatement::Unstated,
+        "a viewer must not crop it again"
+    );
 }

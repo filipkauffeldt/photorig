@@ -16,7 +16,6 @@ use std::path::{Path, PathBuf};
 use photorig_core::{
     CameraInfo, ImageId, ImageRecord, Orientation, Rating, is_heif_path, is_video_path,
 };
-use photorig_meta::Crop;
 
 pub(crate) use counts::LibraryCounts;
 pub(in crate::state) use files::{follow_rename, follow_rename_of_optional, renames_by_origin};
@@ -25,6 +24,7 @@ pub(crate) use placeholders::{Placeholder, Placeholders};
 use preview_sizes::PreviewSizes;
 
 use crate::facts::synthetic_capture_facts;
+use crate::held_crop::HeldCrop;
 use crate::inbox::Inbox;
 use crate::latest_request_worker::LatestRequestWorker;
 use crate::library::{self, Item};
@@ -41,7 +41,7 @@ pub(crate) struct Photos {
     counts: LibraryCounts,
     counts_stale: bool,
     orientations: HashMap<usize, Orientation>,
-    crops: HashMap<ImageId, Crop>,
+    crops: HashMap<ImageId, HeldCrop>,
     shooting_info: HashMap<ImageId, ShootingInfo>,
     partly_known_shooting_info: HashSet<ImageId>,
     shooting_info_generation: u64,

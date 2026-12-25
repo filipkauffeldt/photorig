@@ -36,7 +36,7 @@ pub(crate) use estimate::{AmountToCopy, amount_to_copy};
 #[cfg(test)]
 pub(crate) use free_space::FreeSpaceReading;
 pub(crate) use free_space::{free_space_note, measure_free_space_in_background};
-pub(crate) use inbox::{Inbox, IngestMessage};
+pub(crate) use inbox::{Inbox, IngestMessage, ReadOnArrival};
 pub(crate) use landing::first_file_landing_line;
 pub(crate) use media::{Media, media_mounted_at};
 pub(crate) use options::{IngestFileTypes, IngestLocks, IngestOptions};

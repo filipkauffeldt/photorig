@@ -4,10 +4,11 @@ use std::path::PathBuf;
 use photorig_core::{
     ImageId, ImageRecord, Orientation, Rating, is_heif_path, is_picture_path, is_video_path,
 };
-use photorig_meta::Crop;
+use photorig_meta::{Crop, CropStatement};
 
 use super::Photos;
 use crate::facts::{CaptureFacts, read_capture_facts};
+use crate::held_crop::HeldCrop;
 use crate::metadata::{EditedPhotos, Marks};
 use crate::state::marking::{self, Mark};
 use crate::state::rotation::{self, QuarterTurns, Turn};
@@ -31,8 +32,12 @@ impl Photos {
     }
 
     pub(crate) fn crop_of(&self, index: usize) -> Option<Crop> {
-        let record = self.records.get(index)?;
-        self.crops.get(&record.id).copied()
+        self.held_crop_of(index).shown()
+    }
+
+    pub(in crate::state) fn held_crop_of(&self, index: usize) -> HeldCrop {
+        let held = (self.records.get(index)).and_then(|record| self.crops.get(&record.id));
+        held.copied().unwrap_or_default()
     }
 
     // The crop an export cuts: none for a video or a format PhotoRig does not crop.
@@ -164,15 +169,12 @@ impl Photos {
         self.counts_stale = true;
     }
 
-    pub(in crate::state) fn show_crop_read_from_disk(&mut self, photo: ImageId, crop: Crop) {
-        self.crops.insert(photo, crop);
+    pub(in crate::state) fn adopt_crop(&mut self, photo: ImageId, stated: CropStatement) {
+        self.crops.entry(photo).or_default().stated = stated;
     }
 
-    pub(in crate::state) fn adopt_crop(&mut self, photo: ImageId, crop: Option<Crop>) {
-        match crop {
-            Some(crop) => self.crops.insert(photo, crop),
-            None => self.crops.remove(&photo),
-        };
+    pub(in crate::state) fn adopt_camera_crop(&mut self, photo: ImageId, camera: Option<Crop>) {
+        self.crops.entry(photo).or_default().camera = camera;
     }
 
     pub(in crate::state) fn show_reread(
@@ -180,9 +182,10 @@ impl Photos {
         index: usize,
         facts: CaptureFacts,
         marks: Marks,
-        crop: Option<Crop>,
+        stated: CropStatement,
     ) -> Option<ImageId> {
         let record = self.records.get_mut(index)?;
+        let camera = facts.camera_crop;
         facts.apply_to(record);
         self.reread_since_listed.insert(index);
         record.rating = marks.rating;
@@ -193,9 +196,7 @@ impl Photos {
         if let Some(orientation) = marks.orientation {
             self.orientations.insert(index, orientation);
         }
-        if let Some(crop) = crop {
-            self.crops.insert(photo, crop);
-        }
+        self.crops.insert(photo, HeldCrop { stated, camera });
         Some(photo)
     }
 }

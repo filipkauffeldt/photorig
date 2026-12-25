@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use photorig_core::{ColorLabel, ImageId, ImageRecord, MetadataFields, Orientation, Rating};
-use photorig_meta::{Crop, MetaError, MetadataChange, MetadataPart, PhotoMetadata};
+use photorig_meta::{CropStatement, MetaError, MetadataChange, MetadataPart, PhotoMetadata};
 use rune::Waker;
 
 use super::background_open::{
@@ -59,7 +59,7 @@ pub(crate) enum MarkEdit {
     Label(Option<ColorLabel>),
     Tagged(bool),
     Orientation(Option<Orientation>),
-    Crop(Option<Crop>),
+    Crop(CropStatement),
 }
 
 impl MarkEdit {
@@ -667,7 +667,7 @@ impl EditedPhotos {
         })
     }
 
-    pub(crate) fn crop(&self, photo: ImageId) -> Option<Option<Crop>> {
+    pub(crate) fn crop(&self, photo: ImageId) -> Option<CropStatement> {
         self.open.get(&photo).map(|open| open.metadata.crop)
     }
 

@@ -1,6 +1,7 @@
 mod about;
 mod background_file_operations;
 mod batch_progress;
+mod camera_crop;
 mod camera_data;
 mod caption_start;
 mod capture_time;

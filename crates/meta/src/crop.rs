@@ -53,6 +53,39 @@ pub struct Crop {
 
 impl Eq for Crop {}
 
+/// What a file and its sidecar say of a crop. Saying there is none is not the same as saying
+/// nothing: only then does the camera's own framing show.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CropStatement {
+    #[default]
+    Unstated,
+    NoCrop,
+    Cropped(Crop),
+}
+
+impl CropStatement {
+    /// A statement that there is this crop, or none.
+    pub fn of(crop: Option<Crop>) -> Self {
+        crop.map_or(Self::NoCrop, Self::Cropped)
+    }
+
+    pub fn stated_crop(self) -> Option<Crop> {
+        match self {
+            Self::Cropped(crop) => Some(crop),
+            Self::Unstated | Self::NoCrop => None,
+        }
+    }
+
+    /// The crop a photo is shown with, given what its camera framed.
+    pub fn or_camera(self, camera: Option<Crop>) -> Option<Crop> {
+        match self {
+            Self::Unstated => camera,
+            Self::NoCrop => None,
+            Self::Cropped(crop) => Some(crop),
+        }
+    }
+}
+
 impl Crop {
     /// The crop a file holds once this one is written to it; none if it cuts nothing off.
     pub fn as_written(self) -> Option<Crop> {
@@ -106,7 +139,14 @@ pub(crate) fn states_a_crop(document: &XmlElement) -> bool {
     .any(|property| described_text(document, property).is_some())
 }
 
-pub(crate) fn crop_of(document: &XmlElement) -> Option<Crop> {
+pub(crate) fn crop_statement_of(document: &XmlElement) -> CropStatement {
+    if !states_a_crop(document) && !is_already_in_the_pixels(document) {
+        return CropStatement::Unstated;
+    }
+    CropStatement::of(crop_of(document))
+}
+
+fn crop_of(document: &XmlElement) -> Option<Crop> {
     if says_false(document, HAS_CROP_PROPERTY) || is_already_in_the_pixels(document) {
         return None;
     }
@@ -120,10 +160,11 @@ pub(crate) fn crop_of(document: &XmlElement) -> Option<Crop> {
     crop.as_written()
 }
 
-pub(crate) fn write_crop(document: &mut XmlElement, crop: Option<Crop>) {
-    match crop {
-        Some(crop) => state_crop(document, crop),
-        None => state_no_crop(document),
+pub(crate) fn write_crop(document: &mut XmlElement, statement: CropStatement) {
+    match statement {
+        CropStatement::Cropped(crop) => state_crop(document, crop),
+        CropStatement::NoCrop => state_no_crop(document),
+        CropStatement::Unstated => remove_crop_statement(document),
     }
 }
 
@@ -371,7 +412,7 @@ mod tests {
 
             let metadata = crate::read_photo_metadata(&raw).unwrap();
 
-            assert_eq!(metadata.crop, Some(expected_crop()));
+            assert_eq!(metadata.crop.stated_crop(), Some(expected_crop()));
             assert_eq!(metadata.orientation, Some(expected));
         }
     }
@@ -388,7 +429,7 @@ mod tests {
 
         let metadata = crate::read_photo_metadata(&jpeg).unwrap();
 
-        assert_eq!(metadata.crop, Some(expected_crop()));
+        assert_eq!(metadata.crop.stated_crop(), Some(expected_crop()));
     }
 
     const PHOTO_MECHANIC_CROPPED_SIDECAR: &str = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="XMP Core 5.6.0">
@@ -444,7 +485,7 @@ mod tests {
         let metadata = crate::read_photo_metadata(&raw).unwrap();
 
         assert_eq!(
-            metadata.crop,
+            metadata.crop.stated_crop(),
             Some(Crop {
                 left: 0.209979,
                 top: 0.157937,
@@ -476,7 +517,7 @@ mod tests {
         assert_eq!(sidecar_names(folder.path()), ["ND5_0836.XMP"]);
         let reread = crate::read_photo_metadata(&raw).unwrap();
         assert_eq!(reread.rating, photorig_core::Rating::new(4).unwrap());
-        assert!(reread.crop.is_some());
+        assert!(reread.crop.stated_crop().is_some());
     }
 
     #[test]
@@ -487,7 +528,8 @@ mod tests {
             cropped_packet(1).replace(r#" crs:HasCrop="True""#, r#" crs:HasCrop="False""#);
         std::fs::write(raw.with_extension("xmp"), uncropped).unwrap();
 
-        assert_eq!(crate::read_photo_metadata(&raw).unwrap().crop, None);
+        let stated = crate::read_photo_metadata(&raw).unwrap().crop;
+        assert_eq!(stated, CropStatement::NoCrop);
     }
 
     #[test]
@@ -501,7 +543,7 @@ mod tests {
         crate::write_photo_metadata(&raw, &metadata).unwrap();
 
         let reread = crate::read_photo_metadata(&raw).unwrap();
-        assert_eq!(reread.crop, Some(expected_crop()));
+        assert_eq!(reread.crop.stated_crop(), Some(expected_crop()));
         assert_eq!(reread.rating, photorig_core::Rating::new(3).unwrap());
     }
 
@@ -513,7 +555,7 @@ mod tests {
 
         let metadata = read_metadata(&document);
 
-        assert!(metadata.crop.is_some());
+        assert!(metadata.crop.stated_crop().is_some());
         assert_eq!(
             metadata.orientation,
             Some(photorig_core::Orientation::Rotate90)
@@ -533,14 +575,17 @@ mod tests {
     fn change_the_crop_of(photo: &Path, crop: Option<Crop>) {
         let before = crate::read_photo_metadata(photo).unwrap();
         let after = PhotoMetadata {
-            crop,
+            crop: CropStatement::of(crop),
             ..before.clone()
         };
         crate::write_metadata_change(photo, &MetadataChange::between(&before, &after)).unwrap();
     }
 
     fn crop_read_from(photo: &Path) -> Option<Crop> {
-        crate::read_photo_metadata(photo).unwrap().crop
+        crate::read_photo_metadata(photo)
+            .unwrap()
+            .crop
+            .stated_crop()
     }
 
     fn assert_holds(xmp: &str, properties: &[(&str, &str)]) {
@@ -704,9 +749,23 @@ mod tests {
             let written = crop.as_written().unwrap();
 
             let mut document = crate::xmp::new_document();
-            write_crop(&mut document, Some(written));
+            write_crop(&mut document, CropStatement::Cropped(written));
 
             assert_eq!(crop_of(&document), Some(written), "{crop:?}");
+        }
+    }
+
+    #[test]
+    fn saying_there_is_no_crop_differs_from_saying_nothing_of_one() {
+        let statement_of = |attributes| read_metadata(&sidecar(attributes)).crop;
+
+        assert_eq!(statement_of(r#"xmp:Rating="3""#), CropStatement::Unstated);
+        for says_none in [r#"crs:HasCrop="False""#, r#"crs:AlreadyApplied="True""#] {
+            assert_eq!(
+                statement_of(says_none),
+                CropStatement::NoCrop,
+                "{says_none}"
+            );
         }
     }
 

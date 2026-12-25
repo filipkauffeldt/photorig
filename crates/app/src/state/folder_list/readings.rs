@@ -5,12 +5,12 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use photorig_core::MetadataFields;
-use photorig_meta::Crop;
 
 use super::super::State;
 use super::FolderList;
 use crate::facts::CaptureFacts;
 use crate::folder_identity::same_folder;
+use crate::held_crop::HeldCrop;
 use crate::library::Item;
 use crate::loader::KnownCaptureTimes;
 use crate::metadata::Marks;
@@ -23,7 +23,7 @@ pub(crate) struct PhotoReading {
     pub(in crate::state) facts: CaptureFacts,
     pub(in crate::state) marks: Option<Marks>,
     pub(in crate::state) fields: Option<MetadataFields>,
-    pub(in crate::state) crop: Option<Crop>,
+    pub(in crate::state) crop: HeldCrop,
 }
 
 type PhotosByFileName = HashMap<OsString, Box<PhotoReading>>;
@@ -246,7 +246,7 @@ mod tests {
             facts: CaptureFacts::default(),
             marks: Some(Marks::default()),
             fields: None,
-            crop: None,
+            crop: HeldCrop::default(),
         };
         FolderReadings {
             folder: folder.into(),

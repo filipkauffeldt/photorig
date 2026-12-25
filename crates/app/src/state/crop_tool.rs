@@ -1,4 +1,5 @@
 use photorig_core::{Action, ImageId};
+use photorig_meta::Crop;
 use rune::{Tx, Waker};
 
 use super::crop_paste::CropClipboard;
@@ -6,7 +7,7 @@ use super::{AutoAdvance, State};
 use crate::crop_frame::Picture;
 use crate::crop_geometry::sensor_size;
 use crate::crop_picture::{
-    CropPictureRead, CropPictureRequest, CropRefusal, crop_picture_worker, read_picture_to_crop,
+    CropPictureRead, CropPictureRequest, CropRefusal, crop_picture_worker, read_for_the_crop_tool,
 };
 use crate::crop_shape::LastShape;
 use crate::crop_tool::CropTool;
@@ -141,7 +142,11 @@ impl State {
         self.cropping.session = Some(CropSession::ReadingThePicture(photo));
         if self.photos.shows_sample_content() {
             let size = Ok(crate::synthetic::full_picture_size(photo.0 as u32));
-            self.adopt_crop_picture(CropPictureRead { photo, size });
+            self.adopt_crop_picture(CropPictureRead {
+                photo,
+                size,
+                camera_crop: None,
+            });
             return;
         }
         if self.reads_in_the_background() {
@@ -153,8 +158,7 @@ impl State {
             };
             eprintln!("crop: {error}; reading the picture on the UI thread");
         }
-        let size = read_picture_to_crop(&record);
-        self.adopt_crop_picture(CropPictureRead { photo, size });
+        self.adopt_crop_picture(read_for_the_crop_tool(&record));
     }
 
     pub(super) fn take_crop_picture_reads(&mut self) -> bool {
@@ -172,12 +176,17 @@ impl State {
         }
         self.cropping.session = None;
         match read.size {
-            Ok(size) => self.show_crop_tool(read.photo, size),
+            Ok(size) => self.show_crop_tool(read.photo, size, read.camera_crop),
             Err(refusal) => self.notices.show_message(refusal.to_string()),
         }
     }
 
-    fn show_crop_tool(&mut self, photo: ImageId, (stored_width, stored_height): (u32, u32)) {
+    fn show_crop_tool(
+        &mut self,
+        photo: ImageId,
+        (stored_width, stored_height): (u32, u32),
+        camera_read_with_it: Option<Crop>,
+    ) {
         let Some(&index) = self.photos.indices_of(std::iter::once(photo)).first() else {
             return;
         };
@@ -187,10 +196,10 @@ impl State {
         }
         let orientation = self.photos.orientation_of(index);
         let (width, height) = sensor_size(orientation, stored_width as f32, stored_height as f32);
-        let crop = self
-            .metadata
-            .crop(photo)
-            .unwrap_or_else(|| self.photos.crop_of(index));
+        let held = self.photos.held_crop_of(index);
+        let crop = (self.metadata.crop(photo))
+            .unwrap_or(held.stated)
+            .or_camera(held.camera.or(camera_read_with_it));
         let settings = &self.settings.general.crop;
         let tool = CropTool::new(
             photo,

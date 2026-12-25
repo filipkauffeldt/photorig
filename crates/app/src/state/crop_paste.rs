@@ -83,7 +83,8 @@ impl State {
         let Some(record) = self.photos.record(index).cloned() else {
             return;
         };
-        let applied = self.metadata.crop(photo).flatten();
+        let camera = self.photos.held_crop_of(index).camera;
+        let applied = (self.metadata.crop(photo)).and_then(|stated| stated.or_camera(camera));
         let as_drawn = (self.cropping.tool())
             .filter(|tool| tool.photo == photo)
             .map(CropTool::drawn_crop);

@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use photorig_core::Action;
 use photorig_meta::{
-    Crop, MetadataChange, PhotoMetadata, read_photo_metadata, write_metadata_change,
+    Crop, CropStatement, MetadataChange, PhotoMetadata, read_photo_metadata, write_metadata_change,
 };
 use rune::Tx;
 
@@ -49,7 +49,7 @@ fn folder_to_paste_in() -> tempfile::TempDir {
     rename("a.DNG", "e.dng");
     let uncropped = PhotoMetadata::default();
     let cropped = PhotoMetadata {
-        crop: Some(CROP),
+        crop: CropStatement::Cropped(CROP),
         ..PhotoMetadata::default()
     };
     let change = MetadataChange::between(&uncropped, &cropped);
@@ -123,7 +123,7 @@ fn a_paste_to_many_photos_is_one_undo_step_and_says_what_it_skipped() {
     assert_eq!(cropped(&state), every_croppable);
     state.metadata.wait_for_saves();
     let written = read_photo_metadata(&folder.path().join("e.dng")).unwrap();
-    assert_eq!(written.crop, Some(CROP));
+    assert_eq!(written.crop, CropStatement::Cropped(CROP));
     state.select(WHOLE_PREVIEW_DNG);
     state.apply(Action::CopyCrop, &mut Tx::default());
     wait_for_a_message(&mut state);

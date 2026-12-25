@@ -297,8 +297,9 @@ impl State {
                 .map(|scanned| scanned.marks)
                 .unwrap_or_default(),
         };
-        let crop = reread.scanned.as_ref().and_then(|scanned| scanned.crop);
-        let Some(photo) = self.photos.show_reread(index, reread.facts, marks, crop) else {
+        let stated =
+            (reread.scanned.as_ref()).map_or_else(Default::default, |scanned| scanned.crop);
+        let Some(photo) = self.photos.show_reread(index, reread.facts, marks, stated) else {
             return;
         };
         if let Some(scanned) = reread.scanned {

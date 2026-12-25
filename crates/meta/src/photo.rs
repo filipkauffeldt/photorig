@@ -304,7 +304,7 @@ mod tests {
             tagged: true,
             orientation: Some(Orientation::Rotate270),
             unshown_contact_info: None,
-            crop: None,
+            crop: crate::crop::CropStatement::Unstated,
             raw_rating: None,
             raw_label: None,
         }

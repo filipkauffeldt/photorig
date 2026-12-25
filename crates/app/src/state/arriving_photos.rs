@@ -5,7 +5,7 @@ use photorig_meta::PhotoMetadata;
 use rune::Tx;
 
 use super::{Photos, Placeholder, State, unculled_record};
-use crate::ingest::{Arrival, ArrivalKey, ArrivalState};
+use crate::ingest::{Arrival, ArrivalKey, ArrivalState, ReadOnArrival};
 use crate::library::{self, Item};
 use crate::metadata::{HalvesRead, Marks, scan_sidecar};
 
@@ -35,7 +35,7 @@ impl State {
         key: ArrivalKey,
         record: ImageRecord,
         preview_jpeg: Option<Vec<u8>>,
-        halves: Option<HalvesRead>,
+        read: ReadOnArrival,
         transaction: &mut Tx,
     ) {
         let Some(arrival) = self.ingest.arrivals.land(key, record.clone()) else {
@@ -52,12 +52,14 @@ impl State {
         if let Some(partner) = partner {
             let first_half = self.first_half_of(key, &partner, lone_half, &record);
             self.ingest.arrivals.withdraw_other_halves(key, &record);
+            let halves = read.halves.map(|halves| *halves);
             joined = Some(self.join_metadata(lone_half, &partner, &record, halves));
             if partner != record.path {
                 self.uploads.follow_the_shown_file(&partner, &record.path);
             }
             let of_the_pair = joined.as_ref().and_then(Option::as_ref);
-            self.auto_send_the_second_half(first_half, lone_half, &record, of_the_pair);
+            let camera = read.camera_crop;
+            self.auto_send_the_second_half(first_half, lone_half, &record, of_the_pair, camera);
         }
         if self.is_following_into_the_receiving_folder(&destination, &record) {
             self.follow_into_the_receiving_folder(&record, preview_jpeg, transaction);
@@ -82,6 +84,8 @@ impl State {
         };
         self.ingest.record_of_arrival.insert(key, index);
         self.photos.withdraw_companion_listed_alone(index, &record);
+        let photo = self.photos.records()[index].id;
+        self.photos.adopt_camera_crop(photo, read.camera_crop);
         match joined {
             Some(of_the_pair) => self.fill_joined_record(index, record, preview_jpeg, of_the_pair),
             None => self.fill_record(index, record, preview_jpeg),
@@ -191,9 +195,7 @@ impl State {
         if let Some(of_the_pair) = of_the_pair {
             self.photos
                 .show_marks_of_joined_halves(photo, Marks::of(&of_the_pair));
-            if let Some(crop) = of_the_pair.crop {
-                self.photos.show_crop_read_from_disk(photo, crop);
-            }
+            self.photos.adopt_crop(photo, of_the_pair.crop);
             self.metadata.note_scanned_fields(photo, of_the_pair.fields);
         }
         self.metadata.note_scanned(&[photo]);

@@ -34,6 +34,7 @@ mod folder_identity;
 mod freed_pictures;
 #[cfg(test)]
 mod headless_tests;
+mod held_crop;
 mod histogram;
 mod inbox;
 mod info_rows;

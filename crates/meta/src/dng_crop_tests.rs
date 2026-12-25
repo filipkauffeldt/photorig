@@ -10,7 +10,7 @@ use crate::error::MetaError;
 use crate::photo::{read_photo_metadata, write_metadata_change, write_photo_metadata};
 use crate::tiff::tests::{dng_beside, long, packet, tiff_holding};
 use crate::tiff::{XMP_TAG, read_dng_blocks};
-use crate::{PhotoMetadata, crop_kept_off_the_dng_preview, dng_crop_refusal};
+use crate::{CropStatement, PhotoMetadata, crop_kept_off_the_dng_preview, dng_crop_refusal};
 
 const FRAME: (u32, u32) = (6000, 4000);
 const REDUCED: (u32, u32) = (1500, 1000);
@@ -140,24 +140,38 @@ pub(crate) fn dng_showing(
     rendered: &str,
     xmp: &str,
 ) -> Vec<u8> {
+    dng_showing_with(preview, application, rendered, xmp, None)
+}
+
+// DefaultUserCrop's top, left, bottom and right, in hundredths.
+pub(crate) fn dng_showing_with(
+    preview: (u32, u32),
+    application: &str,
+    rendered: &str,
+    xmp: &str,
+    user_crop_percent: Option<[u32; 4]>,
+) -> Vec<u8> {
     let mut jpeg = vec![0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x0B, 0x08];
     jpeg.extend((preview.1 as u16).to_be_bytes());
     jpeg.extend((preview.0 as u16).to_be_bytes());
     jpeg.extend([0x01, 0x01, 0x11, 0x00, 0xFF, 0xD9]);
     let number = |value| long(Endian::Little, value);
+    let user_crop = user_crop_percent.map(|edges| {
+        let rationals = edges.map(|edge| [number(edge), number(100)].concat());
+        (0xC7B5, 5, rationals.concat())
+    });
     let holding = |jpeg_offset: u32| {
-        tiff_holding(
-            Endian::Little,
-            &[
-                (0x0201, 4, number(jpeg_offset)),
-                (0x0202, 4, number(jpeg.len() as u32)),
-                (XMP_TAG, 1, xmp.as_bytes().to_vec()),
-                (0xC612, 1, vec![1, 4, 0, 0]),
-                (0xC620, 4, [number(FRAME.0), number(FRAME.1)].concat()),
-                (0xC716, 2, format!("{application}\0").into_bytes()),
-                (0xC71B, 2, format!("{rendered}\0").into_bytes()),
-            ],
-        )
+        let mut entries = vec![
+            (0x0201, 4, number(jpeg_offset)),
+            (0x0202, 4, number(jpeg.len() as u32)),
+            (XMP_TAG, 1, xmp.as_bytes().to_vec()),
+            (0xC612, 1, vec![1, 4, 0, 0]),
+            (0xC620, 4, [number(FRAME.0), number(FRAME.1)].concat()),
+            (0xC716, 2, format!("{application}\0").into_bytes()),
+            (0xC71B, 2, format!("{rendered}\0").into_bytes()),
+        ];
+        entries.extend(user_crop.clone());
+        tiff_holding(Endian::Little, &entries)
     };
     let mut file = holding(holding(0).len() as u32);
     file.extend(&jpeg);
@@ -173,7 +187,7 @@ fn developed_by_lightroom() -> String {
 fn set_crop(path: &Path, to: Option<Crop>) -> crate::Result<()> {
     let before = read_photo_metadata(path)?;
     let after = PhotoMetadata {
-        crop: to,
+        crop: CropStatement::of(to),
         ..before.clone()
     };
     write_metadata_change(path, &MetadataChange::between(&before, &after))
@@ -204,7 +218,7 @@ fn a_crop_written_into_a_dng_shows_until_adobe_renders_the_preview_again() {
 
     assert_eq!(
         read_photo_metadata(&path).unwrap().crop,
-        Some(of_the_frames_shape())
+        CropStatement::Cropped(of_the_frames_shape())
     );
     let written = xmp_inside(&path);
     for kept in [
@@ -219,7 +233,8 @@ fn a_crop_written_into_a_dng_shows_until_adobe_renders_the_preview_again() {
 
     render_the_preview_again(&path);
 
-    assert_eq!(read_photo_metadata(&path).unwrap().crop, None);
+    let shown = read_photo_metadata(&path).unwrap().crop;
+    assert_eq!(shown, CropStatement::NoCrop);
     assert_eq!(
         crop_kept_off_the_dng_preview(&path),
         Some(of_the_frames_shape())
@@ -238,7 +253,8 @@ fn removing_a_crop_from_a_dng_changes_no_other_setting() {
 
     set_crop(&path, None).unwrap();
 
-    assert_eq!(read_photo_metadata(&path).unwrap().crop, None);
+    let shown = read_photo_metadata(&path).unwrap().crop;
+    assert_eq!(shown, CropStatement::NoCrop);
     let written = xmp_inside(&path);
     for kept in [
         "HasCrop>False<",
@@ -272,7 +288,7 @@ fn a_crop_a_dng_cannot_take_is_refused_without_holding_back_what_came_with_it() 
         assert_eq!(dng_crop_refusal(&path), Some(refusal));
         let before = read_photo_metadata(&path).unwrap();
         let cropped = PhotoMetadata {
-            crop: Some(crop(0.2, 0.2, 0.8, 0.8, 0.0)),
+            crop: CropStatement::Cropped(crop(0.2, 0.2, 0.8, 0.8, 0.0)),
             ..before.clone()
         };
         let change = MetadataChange::between(&before, &cropped);
@@ -304,7 +320,11 @@ fn a_crop_saved_into_a_dng_leaves_the_sidecar_unless_another_raw_reads_it() {
         set_crop(&path, Some(of_the_frames_shape())).unwrap();
 
         let shown = read_photo_metadata(&path).unwrap();
-        assert_eq!(shown.crop, Some(of_the_frames_shape()), "{is_shared}");
+        assert_eq!(
+            shown.crop.stated_crop(),
+            Some(of_the_frames_shape()),
+            "{is_shared}"
+        );
         let sidecar = fs::read_to_string(sidecar_of(folder.path())).unwrap();
         assert!(sidecar.contains("Exposure2012"), "{sidecar}");
         assert_eq!(sidecar.contains("HasCrop"), is_shared, "{sidecar}");
@@ -321,7 +341,7 @@ fn writing_all_of_a_dngs_metadata_never_writes_a_crop() {
     let file = dng_showing(REDUCED, "A camera", RENDERED, &packet(""));
     let (_folder, path) = dng_beside(&file, None);
     let mut whole = read_photo_metadata(&path).unwrap();
-    whole.crop = Some(of_the_frames_shape());
+    whole.crop = CropStatement::Cropped(of_the_frames_shape());
 
     write_photo_metadata(&path, &whole).unwrap();
 

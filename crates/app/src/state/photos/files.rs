@@ -2,10 +2,10 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use photorig_core::{ImageId, ImageRecord, Orientation};
-use photorig_meta::Crop;
 
 use super::{PathIndex, Photos, Placeholders, unculled_records};
 use crate::file_ops::MovedFile;
+use crate::held_crop::HeldCrop;
 use crate::library::Item;
 use crate::loader::indices_of_files;
 
@@ -67,14 +67,14 @@ impl Photos {
 
     pub(in crate::state) fn take_listed(
         &mut self,
-    ) -> impl Iterator<Item = (ImageRecord, Option<Orientation>, Option<Crop>)> + '_ {
+    ) -> impl Iterator<Item = (ImageRecord, Option<Orientation>, HeldCrop)> + '_ {
         let records = std::mem::take(&mut self.records);
         self.paths = PathIndex::default();
         (records.into_iter().enumerate())
             .filter(|(index, _)| !self.placeholders.contains(*index))
             .map(|(index, record)| {
                 let orientation = self.orientations.get(&index).copied();
-                let crop = self.crops.get(&record.id).copied();
+                let crop = self.crops.get(&record.id).copied().unwrap_or_default();
                 (record, orientation, crop)
             })
     }
@@ -98,7 +98,7 @@ impl Photos {
             .collect()
     }
 
-    fn crops_by_path(&self) -> HashMap<PathBuf, Crop> {
+    fn crops_by_path(&self) -> HashMap<PathBuf, HeldCrop> {
         (self.records.iter())
             .filter_map(|record| {
                 let crop = self.crops.get(&record.id)?;
@@ -121,8 +121,8 @@ impl Photos {
 
     fn crops_of_relisted_photos(
         &self,
-        remembered: HashMap<PathBuf, Crop>,
-    ) -> HashMap<ImageId, Crop> {
+        remembered: HashMap<PathBuf, HeldCrop>,
+    ) -> HashMap<ImageId, HeldCrop> {
         (self.records.iter())
             .filter_map(|record| {
                 let crop = remembered.get(&record.path)?;

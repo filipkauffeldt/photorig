@@ -169,9 +169,7 @@ impl State {
         if self.metadata.is_open(found.photo) {
             return;
         }
-        if let Some(crop) = found.crop {
-            self.photos.show_crop_read_from_disk(found.photo, crop);
-        }
+        self.photos.adopt_crop(found.photo, found.crop);
         self.photos
             .show_marks_read_from_disk(found.photo, found.marks);
         self.metadata.note_scanned_fields(found.photo, found.fields);
@@ -277,8 +275,8 @@ impl State {
         if let Some(marks) = self.metadata.marks(photo) {
             self.photos.show_marks_read_from_disk(photo, marks);
         }
-        if let Some(Some(crop)) = self.metadata.crop(photo) {
-            self.photos.show_crop_read_from_disk(photo, crop);
+        if let Some(stated) = self.metadata.crop(photo) {
+            self.photos.adopt_crop(photo, stated);
         }
         self.show_in_inspector_once_opened(photo);
     }

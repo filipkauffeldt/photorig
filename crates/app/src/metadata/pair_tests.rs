@@ -1,7 +1,9 @@
 use std::path::{Path, PathBuf};
 
 use photorig_core::{ColorLabel, ImageId, MetadataFields, Orientation, Rating};
-use photorig_meta::{Crop, decode_iim, iptc_resources, read_jpeg_segments, read_photo_metadata};
+use photorig_meta::{
+    Crop, CropStatement, decode_iim, iptc_resources, read_jpeg_segments, read_photo_metadata,
+};
 use photorig_preview::{RgbaImage, encode_jpeg};
 
 use super::edited_photos::{EditedPhotos, MarkEdit, Marks, TemplatedWrite};
@@ -164,11 +166,11 @@ fn a_crop_reaches_the_jpeg_and_undo_takes_it_back_from_both() {
     };
 
     pair.photos
-        .save_marks(vec![(PHOTO, MarkEdit::Crop(Some(crop)))]);
-    assert_eq!(crops_on_disk(&mut pair), [Some(crop), Some(crop)]);
+        .save_marks(vec![(PHOTO, MarkEdit::Crop(CropStatement::Cropped(crop)))]);
+    assert_eq!(crops_on_disk(&mut pair), [CropStatement::Cropped(crop); 2]);
 
     pair.photos.undo_latest();
-    assert_eq!(crops_on_disk(&mut pair), [None, None]);
+    assert_eq!(crops_on_disk(&mut pair), [CropStatement::Unstated; 2]);
 }
 
 #[test]

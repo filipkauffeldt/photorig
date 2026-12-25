@@ -1,4 +1,5 @@
 mod atomic_replace;
+mod camera_crop;
 mod capture_time;
 mod change;
 mod codes;
@@ -43,6 +44,7 @@ pub use capture_time::{
     undo_capture_time_shift, xmp_capture_time,
 };
 
+pub use camera_crop::camera_crop;
 pub use change::{MetadataChange, MetadataPart};
 pub use codes::{
     CodeReplacementSet, CodeReplacementTable, ReplacedRange, Replacement, SelectedReplacement,
@@ -50,7 +52,7 @@ pub use codes::{
     load_code_replacement_file, map_caret, map_caret_through, parse_code_replacement_file,
     select_replacement,
 };
-pub use crop::{CAMERA_RAW_NAMESPACE, Crop};
+pub use crop::{CAMERA_RAW_NAMESPACE, Crop, CropStatement};
 pub use digital_source::{DIGITAL_SOURCE_TYPES, digital_source_type_name};
 pub use dng_crop::DngCropRefusal;
 pub use error::{MetaError, Result};

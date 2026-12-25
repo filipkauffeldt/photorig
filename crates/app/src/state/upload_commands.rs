@@ -337,7 +337,7 @@ impl State {
             fields_in_memory: self.metadata.fields(record.id).cloned(),
             record,
             orientation: self.photos.orientation_of(send.photo),
-            crop: self.photos.crop_of(send.photo),
+            crop: self.photos.held_crop_of(send.photo),
             options: send.options.clone(),
             sequence: send.sequence,
             include_sidecar: send.include_sidecar,

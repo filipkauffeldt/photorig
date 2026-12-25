@@ -55,6 +55,7 @@ pub(crate) fn tiff_holding(byte_order: Endian, entries: &[(u16, u16, Vec<u8>)]) 
         let type_bytes = match type_code {
             3 => 2,
             4 => 4,
+            5 => 8,
             _ => 1,
         };
         file.extend(short(byte_order, *tag));
@@ -175,7 +176,8 @@ fn a_dng_shows_the_crop_and_capture_time_inside_it_until_the_sidecar_states_othe
     );
     let file = dng_showing((1500, 1000), "A camera", "2026:12:01", &inside);
     let (folder, path) = dng_beside(&file, None);
-    assert_eq!(read_photo_metadata(&path).unwrap().crop.unwrap().left, 0.1);
+    let inside_crop = read_photo_metadata(&path).unwrap().crop.stated_crop();
+    assert_eq!(inside_crop.unwrap().left, 0.1);
     assert_eq!(
         xmp_capture_time(&path).unwrap().to_string(),
         "2021-10-25 07:57:10.250"
@@ -187,7 +189,8 @@ fn a_dng_shows_the_crop_and_capture_time_inside_it_until_the_sidecar_states_othe
     );
     fs::write(folder.path().join("L1000093.xmp"), beside).unwrap();
 
-    assert_eq!(read_photo_metadata(&path).unwrap().crop, None);
+    let beside_crop = read_photo_metadata(&path).unwrap().crop;
+    assert_eq!(beside_crop, crate::CropStatement::NoCrop);
     assert_eq!(
         xmp_capture_time(&path).unwrap().to_string(),
         "2022-01-02 03:04:05"

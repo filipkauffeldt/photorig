@@ -16,6 +16,7 @@ use rune::Waker;
 
 use crate::contained_panic::{StoppedUnexpectedly, contain_a_panic};
 use crate::durable_copy;
+use crate::held_crop::HeldCrop;
 use crate::library;
 use crate::metadata::{Marks, SaveCheck, expansion_context};
 use crate::send::{
@@ -167,7 +168,7 @@ pub(crate) struct PhotoToPlan {
     pub(crate) record: ImageRecord,
     pub(crate) fields_in_memory: Option<MetadataFields>,
     pub(crate) orientation: Orientation,
-    pub(crate) crop: Option<Crop>,
+    pub(crate) crop: HeldCrop,
     pub(crate) options: Arc<SendOptions>,
     pub(crate) sequence: u32,
     pub(crate) include_sidecar: bool,
@@ -397,12 +398,16 @@ fn plan_photo(plan: PlanPhoto) -> WorkNotice {
         check
             .refuse_unsaved(&photo.record.path)
             .and_then(|()| match &photo.fields_in_memory {
-                Some(fields) => Ok(fields.clone()),
-                None => fields_of(&photo.record.path),
+                Some(fields) => Ok((fields.clone(), photo.crop)),
+                None => fields_and_crop_of(&photo.record.path, photo.crop),
             });
-    let fields = match read {
-        Ok(fields) => fields,
+    let (fields, held_crop) = match read {
+        Ok(read) => read,
         Err(reason) => return plan_failed(placeholder, photo, reason, cancel),
+    };
+    let photo = PhotoToPlan {
+        crop: held_crop,
+        ..photo
     };
     let joined = match &photo.joined {
         Some(joined) => match plan_the_first_half(&photo, joined, &fields) {
@@ -440,7 +445,7 @@ fn send_request_of<'a>(
         sent_as,
         fields,
         orientation: photo.orientation,
-        crop: photo.crop,
+        crop: photo.crop.of_file_to_send(&record.path),
         options: &photo.options,
         sequence: photo.sequence,
         include_sidecar: photo.include_sidecar,
@@ -711,6 +716,16 @@ fn fields_of(source: &Path) -> Result<MetadataFields, String> {
     metadata_of(source).map(|metadata| metadata.fields)
 }
 
+// why: what was not scanned yet is held as unstated, so the file's own word is taken with its fields
+fn fields_and_crop_of(source: &Path, held: HeldCrop) -> Result<(MetadataFields, HeldCrop), String> {
+    let metadata = metadata_of(source)?;
+    let crop = HeldCrop {
+        stated: metadata.crop,
+        ..held
+    };
+    Ok((metadata.fields, crop))
+}
+
 fn rendered_jpeg(entry: &ExportEntry, spec: &RenderSpec) -> Result<Vec<u8>, String> {
     let metadata =
         metadata_to_transmit(&entry.source, None).map_err(|failure| failure.to_string())?;
@@ -821,7 +836,7 @@ mod tests {
                 record,
                 fields_in_memory,
                 orientation: Orientation::Normal,
-                crop: None,
+                crop: HeldCrop::default(),
                 options: Arc::new(options),
                 sequence: 1,
                 include_sidecar: false,

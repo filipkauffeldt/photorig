@@ -4,8 +4,9 @@ use rune::Tx;
 use super::grid::PlaceInGrid;
 use super::{Placeholder, State, ViewMode};
 use crate::contained_panic::StoppedUnexpectedly;
-use crate::ingest::{ArrivalKey, CardOrigin, CardStatus, FailedFile, IngestMessage, IngestState};
-use crate::metadata::HalvesRead;
+use crate::ingest::{
+    ArrivalKey, CardOrigin, CardStatus, FailedFile, IngestMessage, IngestState, ReadOnArrival,
+};
 use crate::problem::Problem;
 
 impl State {
@@ -55,9 +56,8 @@ impl State {
 
     fn apply_ingest_message(&mut self, message: IngestMessage, transaction: &mut Tx) -> bool {
         match message {
-            IngestMessage::Copy { event, halves } => {
-                let halves = halves.map(|read| *read);
-                return self.apply_copy_event(*event, halves, transaction);
+            IngestMessage::Copy { event, read } => {
+                return self.apply_copy_event(*event, read, transaction);
             }
             IngestMessage::CardRejected { card, problem } => self.reject_card(card, problem),
             IngestMessage::NotStarted { cards, problem } => {
@@ -106,7 +106,7 @@ impl State {
     fn apply_copy_event(
         &mut self,
         event: IngestEvent,
-        halves: Option<HalvesRead>,
+        read: ReadOnArrival,
         transaction: &mut Tx,
     ) -> bool {
         match event {
@@ -134,7 +134,7 @@ impl State {
                     card,
                     photo: record.id,
                 };
-                self.land(key, record, preview_jpeg, halves, transaction);
+                self.land(key, record, preview_jpeg, read, transaction);
             }
             IngestEvent::FileSkipped { card, id, .. } => {
                 self.give_up_on(ArrivalKey { card, photo: id }, Placeholder::Withdrawn);

@@ -1,10 +1,10 @@
 use std::path::Path;
 
 use photorig_core::{ImageId, ImageRecord};
-use photorig_meta::{DngCropRefusal, dng_crop_refusal};
+use photorig_meta::{Crop, DngCropRefusal, dng_crop_refusal};
 use photorig_preview::{RawFile, jpeg_frame_size};
 
-use crate::facts::{is_jpeg, read_jpeg_header};
+use crate::facts::{is_jpeg, read_camera_crop, read_jpeg_header};
 use crate::inbox::Post;
 use crate::latest_request_worker::LatestRequestWorker;
 
@@ -34,17 +34,23 @@ pub(crate) struct CropPictureRequest {
 pub(crate) struct CropPictureRead {
     pub(crate) photo: ImageId,
     pub(crate) size: Result<(u32, u32), CropRefusal>,
+    pub(crate) camera_crop: Option<Crop>,
 }
 
 pub(crate) fn crop_picture_worker(
     post: Post<CropPictureRead>,
 ) -> LatestRequestWorker<CropPictureRequest> {
     LatestRequestWorker::new("crop-picture-read", move |request: CropPictureRequest| {
-        post.send(CropPictureRead {
-            photo: request.record.id,
-            size: read_picture_to_crop(&request.record),
-        });
+        post.send(read_for_the_crop_tool(&request.record));
     })
+}
+
+pub(crate) fn read_for_the_crop_tool(record: &ImageRecord) -> CropPictureRead {
+    CropPictureRead {
+        photo: record.id,
+        size: read_picture_to_crop(record),
+        camera_crop: read_camera_crop(&record.path),
+    }
 }
 
 // why: what is wrong with a DNG's preview only reading it can tell; none for any other file
@@ -105,7 +111,6 @@ pub(crate) fn have_the_same_shape(one: (u32, u32), other: (u32, u32)) -> bool {
 pub(crate) mod tests {
     use std::path::PathBuf;
 
-    use photorig_meta::Crop;
     use photorig_preview::{RgbaImage, encode_jpeg};
 
     use super::*;
