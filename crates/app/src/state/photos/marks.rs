@@ -170,11 +170,20 @@ impl Photos {
     }
 
     pub(in crate::state) fn adopt_crop(&mut self, photo: ImageId, stated: CropStatement) {
-        self.crops.entry(photo).or_default().stated = stated;
+        let camera = self.crops.get(&photo).and_then(|held| held.camera);
+        self.hold_crop(photo, HeldCrop { stated, camera });
     }
 
     pub(in crate::state) fn adopt_camera_crop(&mut self, photo: ImageId, camera: Option<Crop>) {
-        self.crops.entry(photo).or_default().camera = camera;
+        let held = self.crops.get(&photo).copied().unwrap_or_default();
+        self.hold_crop(photo, HeldCrop { camera, ..held });
+    }
+
+    pub(super) fn hold_crop(&mut self, photo: ImageId, held: HeldCrop) {
+        match held == HeldCrop::default() {
+            true => self.crops.remove(&photo),
+            false => self.crops.insert(photo, held),
+        };
     }
 
     pub(in crate::state) fn show_reread(
@@ -196,7 +205,7 @@ impl Photos {
         if let Some(orientation) = marks.orientation {
             self.orientations.insert(index, orientation);
         }
-        self.crops.insert(photo, HeldCrop { stated, camera });
+        self.hold_crop(photo, HeldCrop { stated, camera });
         Some(photo)
     }
 }

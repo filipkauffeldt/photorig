@@ -241,6 +241,18 @@ mod tests {
     }
 
     #[test]
+    fn a_photo_with_no_crop_to_speak_of_takes_no_room() {
+        let mut photos = Photos::listing(&[photo_with_companions("a")]);
+        let photo = photos.records()[0].id;
+        photos.adopt_camera_crop(photo, None);
+        photos.adopt_crop(photo, CropStatement::NoCrop);
+
+        photos.adopt_crop(photo, CropStatement::Unstated);
+
+        assert!(photos.crops.is_empty());
+    }
+
+    #[test]
     fn of_two_photos_listed_at_one_path_the_one_left_is_still_found() {
         let mut photos = Photos::listing(&[photo_with_companions("a"), photo_with_companions("b")]);
         let moves = [move_of("/shoot/b.NEF", "/shoot/a.NEF")];

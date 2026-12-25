@@ -68,7 +68,8 @@ impl Photos {
                     self.orientations.insert(index, orientation);
                 }
             }
-            self.crops.insert(record.id, reading.crop);
+            let photo = record.id;
+            self.hold_crop(photo, reading.crop);
         }
     }
 
