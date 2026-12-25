@@ -4,7 +4,8 @@ use std::sync::Arc;
 use photorig_core::{ImageRecord, MetadataFields, Orientation, is_heif_path, is_video_path};
 use photorig_meta::{
     CodeReplacementSet, Crop, ExpansionContext, crop_kept_off_the_dng_preview, existing_sidecar_of,
-    expand_hot_codes_then_variables, is_dng_path, sidecar_path_for,
+    expand_hot_codes_then_variables, is_dng_path, is_tiff_path, sidecar_path_for,
+    tiff_takes_metadata,
 };
 
 use super::metadata::TemplateUse;
@@ -212,8 +213,7 @@ fn sidecar_for_a_heif_sent_alone(request: &SendRequest) -> Option<PlannedFile> {
 }
 
 fn original_with_its_sidecar(request: &SendRequest, source: PathBuf) -> Vec<PlannedFile> {
-    // why: Lightroom ignores a sidecar beside a DNG, so a template goes inside its copy
-    if is_dng_path(&source) && template_use(request).is_some() {
+    if template_use(request).is_some() && takes_a_template_inside(&source) {
         return vec![file_holding_its_metadata(request, source)];
     }
     let sidecar = planned_sidecar(request, &source);
@@ -224,6 +224,11 @@ fn original_with_its_sidecar(request: &SendRequest, source: PathBuf) -> Vec<Plan
         source,
     };
     std::iter::once(original).chain(sidecar).collect()
+}
+
+// why: Lightroom ignores a sidecar beside a DNG or TIFF, so a template goes inside its copy
+fn takes_a_template_inside(source: &Path) -> bool {
+    is_dng_path(source) || (is_tiff_path(source) && tiff_takes_metadata(source))
 }
 
 fn planned_sidecar(request: &SendRequest, described: &Path) -> Option<PlannedFile> {
@@ -357,6 +362,7 @@ mod tests {
         WIDE_CROP, dng_with_the_wide_crop_cut_into_its_preview, framed_pair,
     };
     use crate::facts::tests::FRAMED_IN_THE_MIDDLE;
+    use crate::picture_file::tests::grey_tiff_of;
     use crate::send::options::Transmit;
     use crate::state::tests::record_named;
 
@@ -424,6 +430,28 @@ mod tests {
         let contents = planned_contents(&dng);
 
         assert!(matches!(contents.as_slice(), [Content::TemplatedCopy(_)]));
+    }
+
+    #[test]
+    fn a_template_goes_inside_a_tiff_only_where_the_tiff_can_hold_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let planned_for = |name: &str, bytes: &[u8]| {
+            let mut tiff = scenario();
+            tiff.record.path = folder.path().join(name);
+            std::fs::write(&tiff.record.path, bytes).unwrap();
+            tiff.options.metadata_template = Some("agency.toml".into());
+            planned_contents(&tiff)
+        };
+        let big_tiff = b"II+\0\x08\0\0\0";
+
+        let held = planned_for("held.tif", &grey_tiff_of(4, 4, 0));
+        let not_held = planned_for("big.tif", big_tiff);
+
+        assert!(matches!(held.as_slice(), [Content::TemplatedCopy(_)]));
+        assert!(matches!(
+            not_held.as_slice(),
+            [Content::Original, Content::TemplatedSidecar(_)]
+        ));
     }
 
     #[test]

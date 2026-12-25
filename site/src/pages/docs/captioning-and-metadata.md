@@ -6,6 +6,10 @@ description: Caption photo sequences from the keyboard, copy and paste IPTC fiel
 
 The metadata sidebar on the right shows camera info, a histogram, and editable IPTC fields for the active photo. PhotoRig saves edits to `<basename>.xmp` sidecars for RAW files without touching the RAW file, and embeds metadata inside JPEG and DNG files (matching Lightroom and Camera Raw) without altering image data.
 
+TIFF files take their metadata inside too, as XMP and IPTC-IIM, so it travels with the file and shows in Photoshop, Lightroom, Bridge and Photo Mechanic. The pixels, layers, profiles and further pages are not moved or changed. Where the file already repeats a caption, creator or copyright in its EXIF tags or in Photoshop's own copies, those follow your edit. An existing sidecar is treated as for a DNG.
+
+A TIFF that cannot be rewritten safely is left exactly as it was, and the change goes into its `<name>.<type>.xmp` sidecar instead: a read-only or damaged file, one cut off before its end, a BigTIFF, one whose pages form a loop, or one that would pass 4 GB or leave the disk full. Each save makes the file a little larger. Save and close a file in Photoshop before captioning it: PhotoRig cannot tell that it is open, and Photoshop's next save would write over the change.
+
 ## Metadata panel
 
 At the top of the panel, info rows show File, Size, Taken, Camera, Lens, Exposure, Focal, Rating, and a histogram with highlight and shadow clipping marks. You can hide individual rows in **Settings → Display → Info**.

@@ -41,9 +41,11 @@ const SUB_IFDS_TAG: u16 = 0x014A;
 const EXIF_AND_GPS_POINTER_TAGS: [u16; 2] = [0x8769, 0x8825];
 const LONG_TYPE: u16 = 4;
 const IFD_TYPE: u16 = 13;
-// Camera and converter DNGs hold under ten directories and some thousands of strips or tiles;
-// these bound what a hostile file makes us read.
-const MOST_DIRECTORIES: usize = 64;
+// Camera and converter DNGs hold under ten directories and some thousands of strips or tiles, a
+// TIFF one directory a page. These bound what a hostile file makes us read: a directory's table is
+// up to 786 KB, so the count of directories alone would not.
+const MOST_DIRECTORIES: usize = 4096;
+const MOST_ENTRIES_IN_ALL: usize = 1 << 18;
 const MOST_NUMBERS: u64 = 1 << 20;
 // dcraw's and LibRaw's `parse_tiff_ifd` take more entries than this for no directory at all.
 const MOST_ENTRIES: u16 = 512;
@@ -70,6 +72,7 @@ pub(crate) struct PointedAt {
     pub(crate) image_data: Vec<Range<u64>>,
     // The directories after the first one and their values: the first one's are at hand.
     pub(crate) by_later_directories: Vec<Range<u64>>,
+    pub(crate) names_the_first_directory: bool,
 }
 
 // Refuses a file cut off before the end of its values or image data, reading none of the latter.
@@ -80,9 +83,13 @@ pub(crate) fn what_a_whole_file_points_at(
 ) -> Result<PointedAt> {
     let mut pointed_at = PointedAt::default();
     let mut numbers_left = MOST_NUMBERS;
+    let mut entries_left = MOST_ENTRIES_IN_ALL;
     let mut found = HashSet::from([first_directory.offset]);
     let mut pending = VecDeque::from([(first_directory.clone(), true)]);
     while let Some((directory, is_of_the_image)) = pending.pop_front() {
+        entries_left = entries_left
+            .checked_sub(directory.entries.len())
+            .ok_or(MetaError::TiffDirectoryDamaged)?;
         refuse_values_past_the_end(&directory, length)?;
         if directory.offset != first_directory.offset {
             let later = &mut pointed_at.by_later_directories;
@@ -108,6 +115,8 @@ pub(crate) fn what_a_whole_file_points_at(
                     (offset, matches!(named, Named::NextDirectory(_)))
                 }
             };
+            pointed_at.names_the_first_directory |=
+                is_of_the_image && offset == first_directory.offset;
             if !found.insert(offset) {
                 continue;
             }

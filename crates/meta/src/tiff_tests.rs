@@ -204,6 +204,7 @@ fn rewrite_ignoring_damage(file: &[u8]) {
             xmp_packet: Some(packet("").into_bytes()),
             iim_block: Some(iim_block()),
             orientation: Some(6),
+            ..NewBlocks::default()
         })
     });
 }
@@ -211,7 +212,7 @@ fn rewrite_ignoring_damage(file: &[u8]) {
 fn read_ignoring_damage(file: &[u8]) {
     let blocks = blocks_of(&mut Cursor::new(file)).unwrap();
     let _ = blocks.xmp_document();
-    let _ = blocks.iim_fields();
+    let _ = blocks.iim_fields(TiffKind::Tiff);
 }
 
 pub(crate) fn xorshift_below(state: &mut u64, limit: usize) -> usize {

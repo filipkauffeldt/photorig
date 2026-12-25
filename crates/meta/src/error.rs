@@ -46,21 +46,21 @@ pub enum MetaError {
     TemplateUnwritable { path: String, message: String },
     #[error("the file is read-only")]
     ReadOnly,
-    #[error("BigTIFF DNG files are not written to")]
+    #[error("BigTIFF files are not written to")]
     BigTiff,
-    #[error("the DNG would grow too large to write")]
+    #[error("the file would grow too large to write")]
     TooLargeForTiff,
-    #[error("cannot read the DNG's tag directory")]
+    #[error("cannot read the file's tag directory")]
     TiffDirectoryDamaged,
-    #[error("the DNG file is incomplete: it ends before its own data does")]
+    #[error("the file is incomplete: it ends before its own data does")]
     FileIncomplete,
-    #[error("the {block} inside the DNG cannot be read whole, so it is left as it is")]
+    #[error("the {block} inside the file cannot be read whole, so it is left as it is")]
     BlockUnreadable { block: &'static str },
     #[error("the file changed while it was being saved")]
     FileChanged,
     #[error("the file kept changing while it was read")]
     FileKeptChanging,
-    #[error("the DNG did not read back as written")]
+    #[error("the file did not read back as written")]
     WriteUnverified,
     #[error(transparent)]
     DngCropRefused(#[from] DngCropRefusal),
@@ -73,6 +73,21 @@ pub enum MetaError {
 impl MetaError {
     pub(crate) fn jpeg_corrupt(message: impl Into<String>) -> Self {
         Self::JpegCorrupt(message.into())
+    }
+
+    /// The file is as it was and will refuse again, so only something else can take the change.
+    pub(crate) fn leaves_the_file_unwritable(&self) -> bool {
+        match self {
+            Self::ReadOnly
+            | Self::BigTiff
+            | Self::TooLargeForTiff
+            | Self::TiffDirectoryDamaged
+            | Self::FileIncomplete
+            | Self::BlockUnreadable { .. }
+            | Self::IimCorrupt(_) => true,
+            Self::Io(failure) => failure.kind() == std::io::ErrorKind::StorageFull,
+            _ => false,
+        }
     }
 
     pub(crate) fn iim_corrupt(message: impl Into<String>) -> Self {

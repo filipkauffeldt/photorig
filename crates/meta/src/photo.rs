@@ -12,10 +12,11 @@ use crate::fields::{self, FieldName};
 use crate::iim::{decode_iim, encode_iim, encode_iim_merged, iptc_resources, split_date_created};
 use crate::jpeg::{JpegMetadataEmbed, JpegSegments, embed_metadata, read_jpeg_metadata_segments};
 use crate::paths::{
-    MetadataTarget, existing_sidecar_of, is_dng_path, is_jpeg_path, is_xmp_path, metadata_target,
+    MetadataTarget, existing_sidecar_of, is_jpeg_path, is_xmp_path, metadata_target,
     sidecar_path_for,
 };
-use crate::tiff_metadata::{change_dng_metadata, read_dng_metadata, write_dng_metadata};
+use crate::tiff::TiffKind;
+use crate::tiff_metadata::{change_tiff_metadata, read_tiff_metadata, write_tiff_metadata};
 use crate::xml::XmlElement;
 use crate::xmp::{
     PhotoMetadata, merge_metadata, new_document, parse_xmp, read_metadata, serialize_packet,
@@ -30,8 +31,8 @@ pub fn read_photo_metadata(path: &Path) -> Result<PhotoMetadata> {
     if is_xmp_path(path) {
         return read_xmp_file_metadata(path);
     }
-    if is_dng_path(path) {
-        return read_dng_metadata(path, &sidecar_path_for(path));
+    if let Some(kind) = TiffKind::of(path) {
+        return read_tiff_metadata(path, &sidecar_path_for(path), kind);
     }
     match existing_sidecar_of(path) {
         Some(sidecar) => read_xmp_file_metadata(&sidecar),
@@ -43,10 +44,10 @@ pub fn write_photo_metadata(path: &Path, metadata: &PhotoMetadata) -> Result<()>
     match metadata_target(path) {
         MetadataTarget::Embedded if is_jpeg_path(path) => write_jpeg_metadata(path, metadata),
         MetadataTarget::Embedded => write_xmp_file_metadata(path, metadata),
-        MetadataTarget::Sidecar(sidecar) if is_dng_path(path) => {
-            write_dng_metadata(path, &sidecar, metadata)
-        }
-        MetadataTarget::Sidecar(sidecar) => write_xmp_file_metadata(&sidecar, metadata),
+        MetadataTarget::Sidecar(sidecar) => match TiffKind::of(path) {
+            Some(kind) => write_tiff_metadata(path, &sidecar, kind, metadata),
+            None => write_xmp_file_metadata(&sidecar, metadata),
+        },
     }
 }
 
@@ -58,10 +59,10 @@ pub fn write_metadata_change(path: &Path, change: &MetadataChange) -> Result<()>
     match metadata_target(path) {
         MetadataTarget::Embedded if is_jpeg_path(path) => change_jpeg_metadata(path, change),
         MetadataTarget::Embedded => change_xmp_file_metadata(path, change),
-        MetadataTarget::Sidecar(sidecar) if is_dng_path(path) => {
-            change_dng_metadata(path, &sidecar, change)
-        }
-        MetadataTarget::Sidecar(sidecar) => change_xmp_file_metadata(&sidecar, change),
+        MetadataTarget::Sidecar(sidecar) => match TiffKind::of(path) {
+            Some(kind) => change_tiff_metadata(path, &sidecar, kind, change),
+            None => change_xmp_file_metadata(&sidecar, change),
+        },
     }
 }
 
@@ -81,7 +82,7 @@ fn write_xmp_file_metadata(path: &Path, metadata: &PhotoMetadata) -> Result<()> 
     replace_file_with_bytes(path, serialize_packet(&merged).as_bytes())
 }
 
-fn change_xmp_file_metadata(path: &Path, change: &MetadataChange) -> Result<()> {
+pub(crate) fn change_xmp_file_metadata(path: &Path, change: &MetadataChange) -> Result<()> {
     let mut document = read_xmp_file_document(path)?;
     merge_change(&mut document, change);
     replace_file_with_bytes(path, serialize_packet(&document).as_bytes())

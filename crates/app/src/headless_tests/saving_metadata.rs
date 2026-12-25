@@ -10,6 +10,7 @@ use super::*;
 use crate::metadata::{
     EditedPhotos, MemoryStore, MetadataStore, ReadMetadata, SaveWave, SidecarStore,
 };
+use crate::picture_file::tests::grey_tiff_of;
 use crate::shooting_info::tests::raw_with_recorded_size_and_previews;
 use crate::state::Overlay;
 use crate::work_gate::WorkGate;
@@ -238,13 +239,11 @@ fn a_real_rating_stuck_behind_a_slow_disk_shows_and_clears_when_the_write_lands(
     assert_eq!(saved.rating, Rating::new(3).unwrap());
 }
 
-fn dated_dngs_with_a_landscape_preview() -> TempDir {
+fn dated_landscapes(names: [&str; 2], picture: &[u8]) -> TempDir {
     let folder = tempfile::tempdir().unwrap();
-    let preview = grey_jpeg(600, 400);
-    for (second, name) in ["a.DNG", "b.DNG"].iter().enumerate() {
+    for (second, name) in names.iter().enumerate() {
         let path = folder.path().join(name);
-        let dng = raw_with_recorded_size_and_previews(1, (600, 400), &[&preview]);
-        std::fs::write(&path, dng).unwrap();
+        std::fs::write(&path, picture).unwrap();
         let mut taken = PhotoMetadata::default();
         taken.fields.date_created = Some(format!("2026-12-01T10:00:0{second}"));
         photorig_meta::write_photo_metadata(&path, &taken).unwrap();
@@ -267,9 +266,15 @@ fn shown_picture_is_upright(app: &Harness) -> bool {
 }
 
 #[test]
-fn the_large_picture_of_a_dng_comes_back_after_each_turn() {
-    for keys_to_the_view in ["e", "ez", "v"] {
-        let folder = dated_dngs_with_a_landscape_preview();
+fn the_large_picture_of_a_dng_or_tiff_comes_back_after_each_turn() {
+    let dng = raw_with_recorded_size_and_previews(1, (600, 400), &[&grey_jpeg(600, 400)]);
+    let tiff = grey_tiff_of(600, 400, 128);
+    let dngs = (["a.DNG", "b.DNG"], &dng);
+    let tiffs = (["a.tif", "b.tif"], &tiff);
+    for ((names, picture), keys_to_the_view) in
+        [(dngs, "e"), (dngs, "ez"), (dngs, "v"), (tiffs, "e")]
+    {
+        let folder = dated_landscapes(names, picture);
         let mut app = open(&folder);
         app.wait_for_the_current_fields();
         if keys_to_the_view == "v" {

@@ -1,5 +1,5 @@
-//! A DNG's metadata: read from inside it with its sidecar standing over that, and written into
-//! it, after which the sidecar gives up what was written.
+//! A TIFF's metadata (a DNG is one): read from inside it with its sidecar standing over that, and
+//! written into it, after which the sidecar gives up what was written.
 
 use std::fs::{self, File};
 use std::io::{Cursor, Read, Seek};
@@ -16,20 +16,38 @@ use crate::dng_crop::{
     DngCropRefusal, check_that_the_preview_takes_a_crop, state_that_the_preview_is_whole,
 };
 use crate::error::{MetaError, Result};
+use crate::fields::{self, FieldName, FieldValue};
+use crate::iim::decode_iim;
 use crate::paths::{another_raw_shares_the_sidecar, is_dng_path, sidecar_path_for};
 use crate::photo::{
-    changed_iim_block, fill_fields_missing_in_xmp, merge_change, read_xmp_file_document,
-    reject_a_new_unparseable_date,
+    change_xmp_file_metadata, changed_iim_block, fill_fields_missing_in_xmp, merge_change,
+    read_xmp_file_document, reject_a_new_unparseable_date,
 };
-use crate::tiff::{TiffBlocks, blocks_of, read_dng_blocks};
-use crate::tiff_rewrite::{NewBlocks, rewrite_tiff_file, rewritten_tiff};
+use crate::psir::{block_with_copies, resource_spans};
+use crate::tiff::{
+    ARTIST_TAG, COPYRIGHT_TAG, DESCRIPTION_TAG, INLINE_VALUE_BYTES, PHOTOSHOP_TAG, Repeats,
+    TiffBlocks, TiffKind, blocks_of, read_tiff_blocks,
+};
+use crate::tiff_rewrite::{NewBlocks, plan_rewrite, rewrite_tiff_file, rewritten_tiff};
 use crate::xml::XmlElement;
 use crate::xmp::{
     PhotoMetadata, RATING_PROPERTY, has_property, new_document, overlay_sidecar, parse_xmp,
-    read_metadata, remove_part, replace_property, serialize_packet, states_part,
+    read_metadata, remove_part, replace_property, serialize_packet, state_as_empty, states_part,
 };
 
-/// What a copy of a card's DNG and of its sidecar should hold; `None` keeps the card's bytes.
+// TIFF 6.0 "Orientation": 1 is the picture as stored, which is also what no tag means.
+const UPRIGHT: u16 = 1;
+
+const TAGS_SAYING_A_FIELD_AGAIN: [(u16, FieldName); 3] = [
+    (DESCRIPTION_TAG, FieldName::Description),
+    (ARTIST_TAG, FieldName::Creator),
+    (COPYRIGHT_TAG, FieldName::CopyrightNotice),
+];
+
+// ImageJ, OME-TIFF and tifffile keep what a picture's pages mean in ImageDescription.
+const PROGRAM_RECORD_STARTS: [&[u8]; 4] = [b"ImageJ=", b"<?xml", b"<OME", b"{\"shape\""];
+
+/// What a copy of a card's DNG or TIFF and of its sidecar should hold; `None` keeps the card's bytes.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct TiffCopy {
     pub file: Option<Vec<u8>>,
@@ -55,47 +73,152 @@ impl TiffEdit<'_> {
     }
 }
 
-/// Puts the metadata `desired` makes of what the DNG shows into a copy of it held in memory.
+/// Puts the metadata `desired` makes of what a TIFF shows into a copy of it held in memory; `name`
+/// says what kind of TIFF it is. A TIFF that cannot be rewritten gets it all in the sidecar.
 pub fn tiff_copy_with_metadata(
-    dng: &[u8],
+    name: &Path,
+    tiff: &[u8],
     card_sidecar: Option<&[u8]>,
     desired: impl FnOnce(PhotoMetadata) -> PhotoMetadata,
 ) -> Result<TiffCopy> {
-    let sidecar = card_sidecar
-        .map(|packet| parse_xmp(&String::from_utf8_lossy(packet)))
-        .transpose()?;
-    let mut shown = metadata_inside(&blocks_of(&mut Cursor::new(dng))?);
-    if let Some(sidecar) = &sidecar {
-        overlay_sidecar(&mut shown, sidecar);
-    }
-    let change = MetadataChange::between(&shown.clone(), &desired(shown));
-    let edit = TiffEdit::of(change.without(MetadataPart::Crop));
+    let Some(kind) = TiffKind::of(name) else {
+        return Ok(TiffCopy::default());
+    };
+    let sidecar = parsed_card_sidecar(card_sidecar)?;
+    let blocks = blocks_of(&mut Cursor::new(tiff))?;
+    let edit = edit_of_the_copy(&blocks, kind, sidecar.as_ref(), desired);
     if edit.is_empty() {
         return Ok(TiffCopy::default());
     }
     let beside = sidecar.clone().unwrap_or_else(new_document);
-    let file = rewritten_tiff(dng, |file, existing| {
-        composed_blocks(file, existing, &beside, &edit)
-    })?;
+    let rewritten = rewritten_tiff(tiff, |file, existing| {
+        composed_blocks(file, existing, kind, &beside, &edit)
+    });
+    let file = match rewritten {
+        Ok(file) => file,
+        Err(refusal) if kind == TiffKind::Tiff && refusal.leaves_the_file_unwritable() => {
+            eprintln!("{}: {refusal}; kept in its sidecar instead", name.display());
+            return Ok(TiffCopy {
+                file: None,
+                card_sidecar: Some(card_sidecar_stating(beside, &edit)),
+            });
+        }
+        Err(failure) => return Err(failure),
+    };
     let card_sidecar = sidecar.and_then(|held| {
         let mut document = held.clone();
-        drop_what_the_dng_now_holds(&mut document, &edit);
+        drop_what_the_file_now_holds(&mut document, &edit);
         (document != held).then(|| serialize_packet(&document).into_bytes())
     });
     Ok(TiffCopy { file, card_sidecar })
 }
 
+/// What the sidecar of a TIFF too large to rewrite in memory should say, read against the copy of
+/// it at `tiff`; `None` where `desired` changes nothing.
+pub fn sidecar_beside_large_tiff(
+    tiff: &Path,
+    card_sidecar: Option<&[u8]>,
+    desired: impl FnOnce(PhotoMetadata) -> PhotoMetadata,
+) -> Result<Option<Vec<u8>>> {
+    let sidecar = parsed_card_sidecar(card_sidecar)?;
+    let blocks = read_tiff_blocks(tiff)?;
+    let edit = edit_of_the_copy(&blocks, TiffKind::Tiff, sidecar.as_ref(), desired);
+    let beside = sidecar.unwrap_or_else(new_document);
+    Ok((!edit.is_empty()).then(|| card_sidecar_stating(beside, &edit)))
+}
+
+fn parsed_card_sidecar(card_sidecar: Option<&[u8]>) -> Result<Option<XmlElement>> {
+    card_sidecar
+        .map(|packet| parse_xmp(&String::from_utf8_lossy(packet)))
+        .transpose()
+}
+
+fn edit_of_the_copy(
+    blocks: &TiffBlocks,
+    kind: TiffKind,
+    sidecar: Option<&XmlElement>,
+    desired: impl FnOnce(PhotoMetadata) -> PhotoMetadata,
+) -> TiffEdit<'static> {
+    let mut shown = metadata_inside(blocks, kind);
+    if let Some(sidecar) = sidecar {
+        overlay_sidecar(&mut shown, sidecar);
+    }
+    let change = MetadataChange::between(&shown.clone(), &desired(shown));
+    TiffEdit::of(change.without(MetadataPart::Crop))
+}
+
+fn card_sidecar_stating(mut document: XmlElement, edit: &TiffEdit) -> Vec<u8> {
+    state_beside_the_file(&mut document, edit);
+    serialize_packet(&document).into_bytes()
+}
+
+/// Whether a copy of this TIFF can carry metadata inside it.
+pub fn tiff_takes_metadata(tiff: &Path) -> bool {
+    let Ok(mut file) = File::open(tiff) else {
+        return false;
+    };
+    plan_rewrite(&mut file, |_, existing| {
+        existing.whole_xmp_document()?;
+        if let Some(resources) = photoshop_resources(existing)? {
+            resource_spans(resources)?;
+        }
+        if let Some(block) = existing
+            .iim(TiffKind::Tiff)
+            .filter(|block| !is_blank(block))
+        {
+            decode_iim(block)?;
+        }
+        Ok(NewBlocks::default())
+    })
+    .is_ok()
+}
+
+/// Writes `metadata` into a DNG or TIFF, or fails: nothing goes beside it, as it would when
+/// `write_photo_metadata` meets a TIFF it cannot rewrite.
+pub fn write_metadata_into_tiff(tiff: &Path, metadata: &PhotoMetadata) -> Result<()> {
+    let Some(kind) = TiffKind::of(tiff) else {
+        return Err(MetaError::TiffDirectoryDamaged);
+    };
+    let sidecar = sidecar_path_for(tiff);
+    let change = MetadataChange::between(&read_tiff_metadata(tiff, &sidecar, kind)?, metadata);
+    let edit = TiffEdit::of(change.without(MetadataPart::Crop));
+    save_into_file(tiff, &sidecar, kind, &edit)
+}
+
+// Room a writer left for an IPTC block it never filled.
+fn is_blank(iim_block: &[u8]) -> bool {
+    iim_block.iter().all(|&byte| byte == 0)
+}
+
+fn photoshop_resources(existing: &TiffBlocks) -> Result<Option<&[u8]>> {
+    let unreadable = MetaError::BlockUnreadable {
+        block: "Photoshop resources",
+    };
+    existing
+        .repeats
+        .get(&PHOTOSHOP_TAG)
+        .map(|resources| resources.as_deref().ok_or(unreadable))
+        .transpose()
+}
+
 /// Whether the XMP inside a DNG rates it, if only to say it has no rating.
 pub fn dng_states_a_rating(path: &Path) -> bool {
-    read_dng_blocks(path)
+    read_tiff_blocks(path)
         .ok()
         .and_then(|blocks| blocks.xmp_document())
         .is_some_and(|document| has_property(&document, RATING_PROPERTY))
 }
 
-pub(crate) fn read_dng_metadata(dng: &Path, sidecar: &Path) -> Result<PhotoMetadata> {
-    let mut stated = StatedOfADng::read(dng, sidecar)?;
-    if stated.metadata.crop.stated_crop().is_some() && stated.crop_refusal(dng).is_some() {
+pub(crate) fn read_tiff_metadata(
+    tiff: &Path,
+    sidecar: &Path,
+    kind: TiffKind,
+) -> Result<PhotoMetadata> {
+    let mut stated = StatedOfATiff::read(tiff, sidecar, kind)?;
+    if kind == TiffKind::Dng
+        && stated.metadata.crop.stated_crop().is_some()
+        && stated.crop_refusal(tiff).is_some()
+    {
         stated.metadata.crop = CropStatement::NoCrop;
     }
     Ok(stated.metadata)
@@ -106,7 +229,7 @@ pub fn dng_crop_refusal(dng: &Path) -> Option<DngCropRefusal> {
     if !is_dng_path(dng) {
         return None;
     }
-    StatedOfADng::read(dng, &sidecar_path_for(dng))
+    StatedOfATiff::read(dng, &sidecar_path_for(dng), TiffKind::Dng)
         .ok()?
         .crop_refusal(dng)
 }
@@ -116,7 +239,7 @@ pub fn crop_kept_off_the_dng_preview(dng: &Path) -> Option<Crop> {
     if !is_dng_path(dng) {
         return None;
     }
-    let stated = StatedOfADng::read(dng, &sidecar_path_for(dng)).ok()?;
+    let stated = StatedOfATiff::read(dng, &sidecar_path_for(dng), TiffKind::Dng).ok()?;
     stated
         .metadata
         .crop
@@ -124,19 +247,19 @@ pub fn crop_kept_off_the_dng_preview(dng: &Path) -> Option<Crop> {
         .filter(|_| stated.crop_refusal(dng).is_some())
 }
 
-struct StatedOfADng {
+struct StatedOfATiff {
     metadata: PhotoMetadata,
     blocks: TiffBlocks,
     beside: XmlElement,
 }
 
-impl StatedOfADng {
-    fn read(dng: &Path, sidecar: &Path) -> Result<Self> {
-        // why: a save writes the DNG and then the sidecar, so reading the other way round loses
+impl StatedOfATiff {
+    fn read(tiff: &Path, sidecar: &Path, kind: TiffKind) -> Result<Self> {
+        // why: a save writes the file and then the sidecar, so reading the other way round loses
         // nothing
         let beside = read_xmp_file_document(sidecar)?;
-        let blocks = read_dng_blocks(dng)?;
-        let mut metadata = metadata_inside(&blocks);
+        let blocks = read_tiff_blocks(tiff)?;
+        let mut metadata = metadata_inside(&blocks, kind);
         overlay_sidecar(&mut metadata, &beside);
         Ok(Self {
             metadata,
@@ -168,85 +291,140 @@ fn check_the_crop(
     check_that_the_preview_takes_a_crop(&raw, blocks, stated)
 }
 
-pub(crate) fn change_dng_metadata(
-    dng: &Path,
+pub(crate) fn change_tiff_metadata(
+    tiff: &Path,
     sidecar: &Path,
+    kind: TiffKind,
     change: &MetadataChange,
 ) -> Result<()> {
-    match save_into_dng(dng, sidecar, &TiffEdit::of(change.clone())) {
+    match kind {
+        TiffKind::Dng => change_dng_metadata(tiff, sidecar, change),
+        TiffKind::Tiff => change_plain_tiff_metadata(tiff, sidecar, change),
+    }
+}
+
+fn change_dng_metadata(dng: &Path, sidecar: &Path, change: &MetadataChange) -> Result<()> {
+    let save = |change| save_into_file(dng, sidecar, TiffKind::Dng, &TiffEdit::of(change));
+    match save(change.clone()) {
         // why: the save queue puts a failed change in front of every later one of the file, so
         // what came with the refused crop has to be saved without it
         Err(MetaError::DngCropRefused(refusal)) => {
-            let rest = change.clone().without(MetadataPart::Crop);
-            save_into_dng(dng, sidecar, &TiffEdit::of(rest))?;
+            save(change.clone().without(MetadataPart::Crop))?;
             Err(refusal.into())
         }
         saved => saved,
     }
 }
 
-pub(crate) fn write_dng_metadata(
-    dng: &Path,
-    sidecar: &Path,
-    metadata: &PhotoMetadata,
-) -> Result<()> {
-    let change = MetadataChange::between(&read_dng_metadata(dng, sidecar)?, metadata);
-    let edit = TiffEdit::of(change.without(MetadataPart::Crop));
-    save_into_dng(dng, sidecar, &edit)
+fn change_plain_tiff_metadata(tiff: &Path, sidecar: &Path, change: &MetadataChange) -> Result<()> {
+    // why: no preview of a TIFF's own takes a crop, so one stays a statement beside the file
+    let crop = change.only(|part| part == MetadataPart::Crop);
+    if !crop.is_empty() {
+        change_xmp_file_metadata(sidecar, &crop)?;
+    }
+    let edit = TiffEdit::of(change.clone().without(MetadataPart::Crop));
+    save_or_keep_beside(tiff, sidecar, &edit)
 }
 
-/// The dates the DNG itself states, which an undone capture time shift puts back.
-pub(crate) fn dng_capture_dates(dng: &Path) -> Result<StoredCaptureDates> {
-    let blocks = read_dng_blocks(dng)?;
+fn save_or_keep_beside(tiff: &Path, sidecar: &Path, edit: &TiffEdit) -> Result<()> {
+    match save_into_file(tiff, sidecar, TiffKind::Tiff, edit) {
+        Err(refusal) if refusal.leaves_the_file_unwritable() => {
+            eprintln!("{}: {refusal}; kept in its sidecar instead", tiff.display());
+            let mut document = read_xmp_file_document(sidecar)?;
+            state_beside_the_file(&mut document, edit);
+            replace_file_with_bytes(sidecar, serialize_packet(&document).as_bytes())
+        }
+        saved => saved,
+    }
+}
+
+// What the file still says would show through a value that was only left out, so a removed one is
+// stated as empty.
+fn state_beside_the_file(sidecar: &mut XmlElement, edit: &TiffEdit) {
+    merge_change(sidecar, &edit.change);
+    for part in edit.change.parts() {
+        if !states_part(sidecar, part) {
+            state_as_empty(sidecar, part);
+        }
+    }
+    if let Some(dates) = edit.capture_dates {
+        dates.write_to(sidecar);
+    }
+}
+
+pub(crate) fn write_tiff_metadata(
+    tiff: &Path,
+    sidecar: &Path,
+    kind: TiffKind,
+    metadata: &PhotoMetadata,
+) -> Result<()> {
+    let change = MetadataChange::between(&read_tiff_metadata(tiff, sidecar, kind)?, metadata)
+        .without(MetadataPart::Crop);
+    match kind {
+        TiffKind::Dng => save_into_file(tiff, sidecar, kind, &TiffEdit::of(change)),
+        TiffKind::Tiff => change_plain_tiff_metadata(tiff, sidecar, &change),
+    }
+}
+
+/// The dates the file itself states, which an undone capture time shift puts back.
+pub(crate) fn tiff_capture_dates(tiff: &Path, kind: TiffKind) -> Result<StoredCaptureDates> {
+    let blocks = read_tiff_blocks(tiff)?;
     let mut dates = blocks
         .xmp_document()
         .map(|document| StoredCaptureDates::read_from(&document))
         .unwrap_or_default();
     dates.photoshop_date_created = dates
         .photoshop_date_created
-        .or_else(|| metadata_inside(&blocks).fields.date_created);
+        .or_else(|| metadata_inside(&blocks, kind).fields.date_created);
     Ok(dates)
 }
 
-pub(crate) fn write_dng_capture_dates(
-    dng: &Path,
+pub(crate) fn write_tiff_capture_dates(
+    tiff: &Path,
     sidecar: &Path,
+    kind: TiffKind,
     dates: &StoredCaptureDates,
 ) -> Result<()> {
-    let shown = read_dng_metadata(dng, sidecar)?;
+    let shown = read_tiff_metadata(tiff, sidecar, kind)?;
     let mut dated = shown.clone();
     dated.fields.date_created = dates.photoshop_date_created.clone();
     let edit = TiffEdit {
         capture_dates: Some(dates),
         ..TiffEdit::of(MetadataChange::between(&shown, &dated))
     };
-    save_into_dng(dng, sidecar, &edit)
+    match kind {
+        TiffKind::Dng => save_into_file(tiff, sidecar, kind, &edit),
+        TiffKind::Tiff => save_or_keep_beside(tiff, sidecar, &edit),
+    }
 }
 
-fn metadata_inside(blocks: &TiffBlocks) -> PhotoMetadata {
+fn metadata_inside(blocks: &TiffBlocks, kind: TiffKind) -> PhotoMetadata {
     let mut metadata = blocks
         .xmp_document()
         .map(|document| read_metadata(&document))
         .unwrap_or_default();
-    if let Some(iim_fields) = blocks.iim_fields() {
+    if let Some(iim_fields) = blocks.iim_fields(kind) {
         fill_fields_missing_in_xmp(&mut metadata.fields, &iim_fields);
     }
     // why: as in Adobe's DNG SDK, the first directory stands over the XMP inside the file
     let stated_by_the_first_directory = blocks.orientation.map(Orientation::from_exif);
     metadata.orientation = stated_by_the_first_directory.or(metadata.orientation);
+    if kind == TiffKind::Tiff {
+        metadata.crop = CropStatement::Unstated;
+    }
     metadata
 }
 
-// The sidecar is read first, so that a damaged one stops the save before the DNG changes, and
-// written last, so that it keeps winning until the DNG holds the values.
-fn save_into_dng(dng: &Path, sidecar: &Path, edit: &TiffEdit) -> Result<()> {
+// The sidecar is read first, so that a damaged one stops the save before the file changes, and
+// written last, so that it keeps winning until the file holds the values.
+fn save_into_file(tiff: &Path, sidecar: &Path, kind: TiffKind, edit: &TiffEdit) -> Result<()> {
     if edit.is_empty() {
         return Ok(());
     }
-    let sidecar_after = sidecar_after_the_save(dng, sidecar, edit)?;
+    let sidecar_after = sidecar_after_the_save(tiff, sidecar, kind, edit)?;
     let beside = read_xmp_file_document(sidecar)?;
-    rewrite_tiff_file(dng, |file, existing| {
-        composed_blocks(file, existing, &beside, edit)
+    rewrite_tiff_file(tiff, |file, existing| {
+        composed_blocks(file, existing, kind, &beside, edit)
     })?;
     if let Some(document) = sidecar_after {
         replace_file_with_bytes(sidecar, serialize_packet(&document).as_bytes())?;
@@ -255,8 +433,9 @@ fn save_into_dng(dng: &Path, sidecar: &Path, edit: &TiffEdit) -> Result<()> {
 }
 
 fn sidecar_after_the_save(
-    dng: &Path,
+    tiff: &Path,
     sidecar: &Path,
+    kind: TiffKind,
     edit: &TiffEdit,
 ) -> Result<Option<XmlElement>> {
     if !sidecar.exists() {
@@ -264,15 +443,15 @@ fn sidecar_after_the_save(
     }
     let held = parse_xmp(&fs::read_to_string(sidecar)?)?;
     let mut document = held.clone();
-    match another_raw_shares_the_sidecar(dng) {
+    match kind == TiffKind::Dng && another_raw_shares_the_sidecar(tiff) {
         // why: the other raw reads only the sidecar, so what it states is kept current instead
         true => update_what_the_sidecar_states(&mut document, edit),
-        false => drop_what_the_dng_now_holds(&mut document, edit),
+        false => drop_what_the_file_now_holds(&mut document, edit),
     }
     Ok((document != held).then_some(document))
 }
 
-fn drop_what_the_dng_now_holds(sidecar: &mut XmlElement, edit: &TiffEdit) {
+fn drop_what_the_file_now_holds(sidecar: &mut XmlElement, edit: &TiffEdit) {
     for part in edit.change.parts() {
         remove_part(sidecar, part);
     }
@@ -293,17 +472,14 @@ fn update_what_the_sidecar_states(sidecar: &mut XmlElement, edit: &TiffEdit) {
 }
 
 fn composed_blocks(
-    dng: &mut (impl Read + Seek),
+    tiff: &mut (impl Read + Seek),
     existing: &TiffBlocks,
+    kind: TiffKind,
     beside: &XmlElement,
     edit: &TiffEdit,
 ) -> Result<NewBlocks> {
     let held = existing.whole_xmp_document()?.unwrap_or_else(new_document);
-    let held_iim = existing
-        .iim_block
-        .as_deref()
-        .filter(|_| edit.change.changes_fields());
-    let before = metadata_inside(existing);
+    let before = metadata_inside(existing, kind);
     let mut after = before.clone();
     edit.change.apply_to(&mut after);
     reject_a_new_unparseable_date(&after.fields, before.fields.date_created.as_deref())?;
@@ -311,32 +487,113 @@ fn composed_blocks(
     if edit.change.changes(MetadataPart::Crop) && after.crop.stated_crop().is_some() {
         let mut shown = before.clone();
         overlay_sidecar(&mut shown, beside);
-        check_the_crop(dng, existing, beside, shown.crop.stated_crop())?;
+        check_the_crop(tiff, existing, beside, shown.crop.stated_crop())?;
         state_that_the_preview_is_whole(&mut document, existing);
     }
-    let iim_block = match held_iim {
-        Some(block) if after.fields != before.fields => {
-            let is_blank = block.iter().all(|&byte| byte == 0);
-            let block = if is_blank { &[] } else { block };
-            Some(changed_iim_block(
-                &edit.change,
-                &read_metadata(&document),
-                block.to_vec(),
-            )?)
+    let fields_change = edit.change.changes_fields() && after.fields != before.fields;
+    let iim_block = match held_iim(existing, kind).filter(|_| fields_change) {
+        Some(block) => {
+            let block = if is_blank(block) { &[] } else { block };
+            let xmp = read_metadata(&document);
+            Some(changed_iim_block(&edit.change, &xmp, block.to_vec())?)
         }
-        _ => None,
+        None => None,
     };
-    let orientation = after
-        .orientation
-        .filter(|_| edit.change.changes(MetadataPart::Orientation))
-        .map(|orientation| orientation as u16)
-        .filter(|&turned| existing.orientation.is_some_and(|held| held != turned));
+    let xmp_packet = (document != held)
+        .then(|| packet_that_reads_back(&document))
+        .transpose()?;
+    let repeats = match kind {
+        TiffKind::Dng => Repeats::new(),
+        TiffKind::Tiff => repeats_in_step(existing, edit, &after, &xmp_packet, &iim_block)?,
+    };
     Ok(NewBlocks {
-        xmp_packet: (document != held)
-            .then(|| packet_that_reads_back(&document))
-            .transpose()?,
+        orientation: orientation_to_state(existing, kind, edit, &after),
+        xmp_packet,
         iim_block,
-        orientation,
+        repeats,
+    })
+}
+
+// A DNG gets no IPTC it did not have; a TIFF does, as a JPEG does.
+fn held_iim(existing: &TiffBlocks, kind: TiffKind) -> Option<&[u8]> {
+    match kind {
+        TiffKind::Dng => existing.iim(kind),
+        TiffKind::Tiff => Some(existing.iim(kind).unwrap_or_default()),
+    }
+}
+
+// A DNG's orientation is set only where its camera stated one.
+fn orientation_to_state(
+    existing: &TiffBlocks,
+    kind: TiffKind,
+    edit: &TiffEdit,
+    after: &PhotoMetadata,
+) -> Option<u16> {
+    if !edit.change.changes(MetadataPart::Orientation) {
+        return None;
+    }
+    let stated = after.orientation.map(|turned| turned as u16);
+    match kind {
+        TiffKind::Dng => {
+            stated.filter(|&turned| existing.orientation.is_some_and(|held| held != turned))
+        }
+        // why: undoing the turn of a TIFF that had no tag states no orientation, which is upright
+        TiffKind::Tiff => {
+            Some(stated.unwrap_or(UPRIGHT)).filter(|&turned| existing.orientation != Some(turned))
+        }
+    }
+}
+
+// Other readers, and Adobe's where the XMP and IPTC have nothing left to say, go by these tags and
+// by Photoshop's own copies, so they follow the edit. None is added.
+fn repeats_in_step(
+    existing: &TiffBlocks,
+    edit: &TiffEdit,
+    after: &PhotoMetadata,
+    xmp_packet: &Option<Vec<u8>>,
+    iim_block: &Option<Vec<u8>>,
+) -> Result<Repeats> {
+    let mut repeats = text_tags_in_step(existing, edit, after);
+    if let Some(resources) = photoshop_resources(existing)? {
+        let changed = block_with_copies(resources, xmp_packet.as_deref(), iim_block.as_deref())?;
+        if let Some(changed) = changed {
+            let is_worth_keeping = changed.len() as u64 > INLINE_VALUE_BYTES;
+            repeats.insert(PHOTOSHOP_TAG, is_worth_keeping.then_some(changed));
+        }
+    }
+    Ok(repeats)
+}
+
+fn text_tags_in_step(existing: &TiffBlocks, edit: &TiffEdit, after: &PhotoMetadata) -> Repeats {
+    TAGS_SAYING_A_FIELD_AGAIN
+        .into_iter()
+        .filter(|&(_, field)| edit.change.changes(MetadataPart::Field(field)))
+        .filter_map(|(tag, field)| {
+            let held = existing.repeats.get(&tag)?;
+            let stated = tag_text_of(fields::value(&after.fields, field));
+            let is_a_program_record = held.as_deref().is_some_and(is_a_program_record);
+            (*held != stated && !is_a_program_record).then_some((tag, stated))
+        })
+        .collect()
+}
+
+fn is_a_program_record(description: &[u8]) -> bool {
+    PROGRAM_RECORD_STARTS
+        .iter()
+        .any(|start| description.starts_with(start))
+}
+
+// NUL-terminated as TIFF 6.0 has ASCII; several creators are joined as Adobe joins them.
+fn tag_text_of(value: Option<FieldValue>) -> Option<Vec<u8>> {
+    let text = match value? {
+        FieldValue::Text(text) => text,
+        FieldValue::List(items) => items.join("; "),
+        FieldValue::Number(number) => number.to_string(),
+    };
+    (!text.is_empty()).then(|| {
+        let mut bytes = text.into_bytes();
+        bytes.push(0);
+        bytes
     })
 }
 
@@ -365,3 +622,7 @@ fn packet_that_reads_back(document: &XmlElement) -> Result<Vec<u8>> {
 #[cfg(test)]
 #[path = "tiff_metadata_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tiff_plain_tests.rs"]
+mod plain_tests;

@@ -303,9 +303,15 @@ fn a_jpeg_without_a_raw_keeps_sending_the_metadata_embedded_in_it() {
 }
 
 #[test]
-fn the_template_goes_into_a_copy_of_a_dng_turned_as_its_sidecar_says() {
+fn the_template_goes_into_a_copy_of_a_dng_or_tiff_turned_as_its_sidecar_says() {
+    for name in ["a.DNG", "a.tif"] {
+        the_template_goes_into_a_turned_copy_of(name);
+    }
+}
+
+fn the_template_goes_into_a_turned_copy_of(name: &str) {
     let folder = tempfile::tempdir().unwrap();
-    let original = folder.path().join("a.DNG");
+    let original = folder.path().join(name);
     let dng = dng_stating_only_its_orientation(1);
     std::fs::write(&original, &dng).unwrap();
     std::fs::write(
@@ -321,7 +327,7 @@ fn the_template_goes_into_a_copy_of_a_dng_turned_as_its_sidecar_says() {
     let prepared = prepare_file(&planned(
         original.clone(),
         Content::TemplatedCopy(template),
-        "a.DNG",
+        name,
     ))
     .unwrap();
 

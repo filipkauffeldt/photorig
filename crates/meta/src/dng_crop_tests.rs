@@ -9,7 +9,7 @@ use crate::change::MetadataChange;
 use crate::error::MetaError;
 use crate::photo::{read_photo_metadata, write_metadata_change, write_photo_metadata};
 use crate::tiff::tests::{dng_beside, long, packet, tiff_holding};
-use crate::tiff::{XMP_TAG, read_dng_blocks};
+use crate::tiff::{XMP_TAG, read_tiff_blocks};
 use crate::{CropStatement, PhotoMetadata, crop_kept_off_the_dng_preview, dng_crop_refusal};
 
 const FRAME: (u32, u32) = (6000, 4000);
@@ -194,7 +194,7 @@ fn set_crop(path: &Path, to: Option<Crop>) -> crate::Result<()> {
 }
 
 fn xmp_inside(path: &Path) -> String {
-    let packet = read_dng_blocks(path).unwrap().xmp_packet.unwrap();
+    let packet = read_tiff_blocks(path).unwrap().xmp_packet.unwrap();
     String::from_utf8(packet).unwrap()
 }
 

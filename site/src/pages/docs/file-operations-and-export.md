@@ -13,8 +13,10 @@ Rename, copy, move, and delete act on a photo's complete file set: the primary f
 | File type | Where metadata is saved |
 | --- | --- |
 | RAW (and paired HEIF) | `<name>.xmp` sidecar |
-| JPEG and DNG | Embedded inside the file |
-| Standalone HEIF, TIFF, PNG, Photoshop, and video | `<name>.<ext>.xmp` (such as `poster.psd.xmp` or `DSC_0001.MOV.xmp`) |
+| JPEG, DNG, and TIFF | Embedded inside the file |
+| Standalone HEIF, PNG, Photoshop, and video | `<name>.<ext>.xmp` (such as `poster.psd.xmp` or `DSC_0001.MOV.xmp`) |
+
+A TIFF that [cannot be written into](/docs/captioning-and-metadata) gets a `<name>.<ext>.xmp` sidecar too.
 
 If a target filename already exists on disk, PhotoRig appends a numeric suffix (`_1`, `_2`, and so on) instead of overwriting.
 
@@ -40,7 +42,7 @@ When two camera bodies had out-of-sync clocks or the wrong time zone, you can sh
 3. Pick **+** or **-**, enter hours, minutes, and seconds, and check the **Now** and **After** preview on the active photo.
 4. Click **Shift**.
 
-PhotoRig writes the corrected capture time to `.xmp` sidecars without modifying RAW files, writes it inside DNG files, and embeds it into JPEGs, including companion JPEGs of RAW + JPEG pairs. Shifted photos show their original camera time below **Taken** in the metadata sidebar, sort by the corrected time everywhere, and support undo with <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="Z" data-mac="Z">Z</kbd>.
+PhotoRig writes the corrected capture time to `.xmp` sidecars without modifying RAW files, writes it inside DNG and TIFF files, and embeds it into JPEGs, including companion JPEGs of RAW + JPEG pairs. Shifted photos show their original camera time below **Taken** in the metadata sidebar, sort by the corrected time everywhere, and support undo with <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="Z" data-mac="Z">Z</kbd>.
 
 ## Export
 

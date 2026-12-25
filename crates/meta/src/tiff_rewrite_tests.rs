@@ -95,6 +95,7 @@ fn turned_and_relabelled() -> NewBlocks {
         xmp_packet: Some(packet("<xmp:Label>Green</xmp:Label>").into_bytes()),
         iim_block: None,
         orientation: Some(6),
+        ..NewBlocks::default()
     }
 }
 
@@ -209,12 +210,11 @@ fn a_dng_without_a_packet_is_given_one_in_tag_order() {
         .iter()
         .filter_map(|entry| tag_of(directory.byte_order, entry))
         .collect();
-    assert_eq!(tags, [0x0100, XMP_TAG, 0x927C]);
+    assert_eq!(tags, [0x0100, ORIENTATION_TAG, XMP_TAG, 0x927C]);
     assert_eq!(directory.offset % 2, 0);
-    // No orientation tag was there to set.
     assert_eq!(
         state_of(&rewritten),
-        (turned_and_relabelled().xmp_packet, None)
+        (turned_and_relabelled().xmp_packet, Some(6))
     );
 }
 

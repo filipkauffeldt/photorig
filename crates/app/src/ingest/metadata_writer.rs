@@ -9,8 +9,8 @@ use photorig_meta::{
     CodeReplacementSet, ExpansionContext, JpegMetadataEmbed, JpegSegments, MetaError,
     MetadataTemplate, PhotoMetadata, TemplateApplication, TiffCopy, XmlElement, apply_template,
     decode_iim, embed_metadata, encode_iim_merged, iptc_resources, is_dng_path, is_jpeg_path,
-    merge_metadata, new_document, parse_xmp, read_jpeg_segments, read_metadata, serialize_packet,
-    tiff_copy_with_metadata,
+    is_tiff_path, merge_metadata, new_document, parse_xmp, read_jpeg_segments, read_metadata,
+    serialize_packet, sidecar_beside_large_tiff, tiff_copy_with_metadata,
 };
 
 pub(crate) fn apply_template_to_file(
@@ -25,12 +25,12 @@ pub(crate) fn apply_template_to_file(
     };
     match (
         is_jpeg_path(file.destination),
-        is_dng_path(file.destination),
+        is_tiff_or_dng(file.destination),
     ) {
         (true, _) => application
             .rewrite_jpeg()
             .map(MetadataOutput::RewrittenFile),
-        (_, true) => application.rewrite_dng(),
+        (_, true) => application.rewrite_tiff(),
         _ => application.write_sidecar().map(MetadataOutput::Sidecar),
     }
 }
@@ -42,14 +42,13 @@ pub(crate) fn write_in_camera_rating_to_file(
     if is_jpeg_path(file.destination) || in_camera_rating == Rating::default() {
         return Ok(MetadataOutput::Unchanged);
     }
-    if is_dng_path(file.destination) {
-        let copy = tiff_copy_with_metadata(file.bytes, file.card_sidecar, |mut shown| {
+    if is_tiff_or_dng(file.destination) {
+        return with_metadata_in_the_tiff(&file, |mut shown| {
             if let Some(rating) = rating_after_precedence(&shown, None, in_camera_rating) {
                 shown.set_rating(rating);
             }
             shown
-        })?;
-        return Ok(output_of(copy));
+        });
     }
     let mut document = document_of_card_sidecar(file.card_sidecar)?;
     let mut metadata = read_metadata(&document);
@@ -61,6 +60,22 @@ pub(crate) fn write_in_camera_rating_to_file(
     Ok(MetadataOutput::Sidecar(
         serialize_packet(&document).into_bytes(),
     ))
+}
+
+fn is_tiff_or_dng(destination: &Path) -> bool {
+    is_dng_path(destination) || is_tiff_path(destination)
+}
+
+fn with_metadata_in_the_tiff(
+    file: &FileForMetadata,
+    desired: impl FnOnce(PhotoMetadata) -> PhotoMetadata,
+) -> Result<MetadataOutput, MetaError> {
+    // why: a picture too large to hold is copied first and handed over without its bytes
+    if file.bytes.is_empty() && is_tiff_path(file.destination) {
+        let sidecar = sidecar_beside_large_tiff(file.destination, file.card_sidecar, desired)?;
+        return Ok(sidecar.map_or(MetadataOutput::Unchanged, MetadataOutput::Sidecar));
+    }
+    tiff_copy_with_metadata(file.destination, file.bytes, file.card_sidecar, desired).map(output_of)
 }
 
 fn output_of(copy: TiffCopy) -> MetadataOutput {
@@ -95,11 +110,8 @@ impl Application<'_> {
         Ok(serialize_packet(&document).into_bytes())
     }
 
-    fn rewrite_dng(&self) -> Result<MetadataOutput, MetaError> {
-        let copy = tiff_copy_with_metadata(self.file.bytes, self.file.card_sidecar, |shown| {
-            self.with_template_applied(shown)
-        })?;
-        Ok(output_of(copy))
+    fn rewrite_tiff(&self) -> Result<MetadataOutput, MetaError> {
+        with_metadata_in_the_tiff(&self.file, |shown| self.with_template_applied(shown))
     }
 
     fn rewrite_jpeg(&self) -> Result<Vec<u8>, MetaError> {
@@ -302,6 +314,38 @@ mod tests {
             panic!("expected only the file, got {rated:?}");
         };
         assert!(String::from_utf8_lossy(&rated).contains("Rating>3<"));
+    }
+
+    #[test]
+    fn a_tiff_takes_the_metadata_inside_and_one_too_large_to_hold_gets_it_beside() {
+        let folder = tempfile::tempdir().unwrap();
+        let copied = folder.path().join("shot.tif");
+        std::fs::write(&copied, dng_stating_only_its_orientation(1)).unwrap();
+        let mut held = PhotoMetadata::default();
+        held.fields.keywords = vec!["scan".into()];
+        photorig_meta::write_photo_metadata(&copied, &held).unwrap();
+        let template = MetadataTemplate::from_fields(
+            &MetadataFields {
+                keywords: vec!["agency".into()],
+                ..MetadataFields::default()
+            },
+            FieldMode::Append,
+        );
+        let destination = copied.to_str().unwrap();
+
+        let in_memory = written_with(
+            &template,
+            destination,
+            &std::fs::read(&copied).unwrap(),
+            None,
+        );
+        let beside = written_with(&template, destination, b"", None);
+
+        let MetadataOutput::RewrittenFile(file) = in_memory else {
+            panic!("expected the file, got {in_memory:?}");
+        };
+        assert!(String::from_utf8_lossy(&file).contains("agency"));
+        assert_eq!(read_sidecar(&beside).fields.keywords, ["scan", "agency"]);
     }
 
     fn photo_mechanic_template(marks_allowed: bool) -> MetadataTemplate {
