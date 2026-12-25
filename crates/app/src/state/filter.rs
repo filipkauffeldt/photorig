@@ -86,11 +86,6 @@ impl Filter {
         self.filters_marks() || !self.details.is_unused()
     }
 
-    pub(crate) fn switch_header_filters_off(&mut self) {
-        self.marks.switch_every_group_off();
-        self.details = DetailFilters::default();
-    }
-
     pub(crate) fn same_effect(&self, other: &Self) -> bool {
         self.marks.same_effect(&other.marks)
             && self.sent == other.sent
@@ -154,11 +149,6 @@ impl State {
 
     pub(crate) fn clear_header_filters(&mut self, transaction: &mut Tx) {
         self.browsing.clear_header_filters();
-        self.refresh_order(transaction);
-    }
-
-    pub(crate) fn switch_header_filters_off(&mut self, transaction: &mut Tx) {
-        self.browsing.switch_header_filters_off();
         self.refresh_order(transaction);
     }
 

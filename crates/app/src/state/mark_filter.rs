@@ -212,12 +212,6 @@ impl MarkFilter {
         self.stars.is_checked(rating_position(rating))
     }
 
-    pub(crate) fn switch_every_group_off(&mut self) {
-        self.tags.enabled = false;
-        self.stars.enabled = false;
-        self.labels.enabled = false;
-    }
-
     pub(crate) fn toggle_label(&mut self, option: LabelOption) {
         self.labels.toggle(option.position());
     }
@@ -356,22 +350,6 @@ mod tests {
         filter.toggle_rated_only();
         assert!(filter.shows(&photo(0, None, false)));
         assert!(!filter.shows(&photo(3, None, false)));
-    }
-
-    #[test]
-    fn switching_every_group_off_shows_everything_and_keeps_the_boxes() {
-        let mut filter = MarkFilter::default();
-        filter.toggle_tag(TagOption::Untagged);
-        filter.toggle_rating(Rating::default());
-        filter.toggle_label(LabelOption::NoLabel);
-
-        filter.switch_every_group_off();
-
-        assert!(!filter.hides_something());
-        assert!(filter.shows(&photo(0, None, false)));
-        assert!(!filter.is_tag_checked(TagOption::Untagged));
-        assert!(!filter.is_rating_checked(Rating::default()));
-        assert!(!filter.is_label_checked(LabelOption::NoLabel));
     }
 
     #[test]

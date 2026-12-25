@@ -86,11 +86,6 @@ impl Browsing {
         self.show_bounds_of_the_filter();
     }
 
-    pub(in crate::state) fn switch_header_filters_off(&mut self) {
-        self.filter.switch_header_filters_off();
-        self.show_bounds_of_the_filter();
-    }
-
     pub(in crate::state) fn clear_detail_filters(&mut self) {
         self.filter.details = DetailFilters::default();
         self.show_bounds_of_the_filter();

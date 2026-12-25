@@ -54,7 +54,7 @@ pub(crate) const NAMED_ACTIONS: &[(Action, &str)] = &[
     (Action::SelectTagged, "Select tagged"),
     (Action::ShowTaggedOnly, "Show tagged only"),
     (Action::ShowRatedOnly, "Show rated only"),
-    (Action::ClearFilters, "Filters off"),
+    (Action::ClearFilters, "Clear filters"),
     (Action::RotateLeft, "Rotate left"),
     (Action::RotateRight, "Rotate right"),
     (Action::Crop, "Crop"),
