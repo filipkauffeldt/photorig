@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use photorig_core::{ColorLabel, MetadataFields, Orientation, Rating};
 
 use super::*;
+use crate::atomic_replace::refuse_a_disk_too_full;
 use crate::capture_time::Endian;
 use crate::embedded_metadata::{
     EmbeddedEdit, read_held_blocks, save_into_file_overwriting_through,

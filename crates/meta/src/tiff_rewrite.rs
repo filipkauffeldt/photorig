@@ -30,6 +30,21 @@ pub(crate) struct NewBlocks {
     pub(crate) repeats: Repeats,
 }
 
+/// An EXIF block, which is a TIFF of its own, with the orientation and repeating tags `new` states;
+/// `None` when that changes nothing in it.
+pub(crate) fn rewritten_exif(exif: &[u8], new: &NewBlocks) -> Result<Option<Vec<u8>>> {
+    if new.orientation.is_none() && new.repeats.is_empty() {
+        return Ok(None);
+    }
+    rewritten_tiff(exif, |_, _| {
+        Ok(NewBlocks {
+            orientation: new.orientation,
+            repeats: new.repeats.clone(),
+            ..NewBlocks::default()
+        })
+    })
+}
+
 pub(crate) trait Storage: Read + Write + Seek {
     fn sync(&mut self) -> io::Result<()>;
     fn truncate(&mut self, length: u64) -> io::Result<()>;

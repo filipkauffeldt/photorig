@@ -9,7 +9,7 @@ use std::path::Path;
 use std::sync::{Mutex, PoisonError};
 use std::time::SystemTime;
 
-use crate::atomic_replace::replace_file_with;
+use crate::atomic_replace::replace_with_a_checked_copy;
 use crate::capture_time::Endian;
 use crate::error::{MetaError, Result};
 use crate::psir::{
@@ -21,7 +21,7 @@ use crate::tiff::{
     ENTRY_VALUE_POSITION, HeldBlocks, ORIENTATION_TAG, PHOTOSHOP_TAG, SHORT_TYPE, blocks_of,
     read_directory, read_exactly_at, read_header, tag_of,
 };
-use crate::tiff_rewrite::{NewBlocks, Storage, rewritten_tiff, stamp_of};
+use crate::tiff_rewrite::{NewBlocks, Storage, rewritten_exif, stamp_of};
 use crate::xmp::{is_marked_writable, length_with_padding, packet_padded_to};
 
 // Adobe Photoshop File Formats, "File Header": signature, version, six reserved bytes, then
@@ -225,7 +225,7 @@ fn resources_holding(resources: &[u8], spans: &[ResourceSpan], new: NewBlocks) -
         packet_padded_to(packet, length).unwrap_or_else(|| packet.to_vec())
     });
     let exif = match data_of(resources, spans, EXIF_RESOURCE) {
-        Some(exif) => exif_holding(exif, &new)?,
+        Some(exif) => rewritten_exif(exif, &new)?,
         None => None,
     };
     block_holding(
@@ -294,19 +294,6 @@ fn orientation_in(exif: &[u8]) -> Option<(Endian, usize)> {
     (stated.next().is_none() && is_one_short).then_some((byte_order, position))
 }
 
-fn exif_holding(exif: &[u8], new: &NewBlocks) -> Result<Option<Vec<u8>>> {
-    if new.orientation.is_none() && new.repeats.is_empty() {
-        return Ok(None);
-    }
-    rewritten_tiff(exif, |_, _| {
-        Ok(NewBlocks {
-            orientation: new.orientation,
-            repeats: new.repeats.clone(),
-            ..NewBlocks::default()
-        })
-    })
-}
-
 /// Saves what `compose` asks of a PSD: over the bytes that change where no resource has to move,
 /// else as a whole new file. Before writing over anything, `stand_in` is given what the file is
 /// about to hold, to keep it somewhere a write cut short cannot reach.
@@ -371,23 +358,19 @@ fn overwrite(
     }
 }
 
-// The old file stays until the new one is on disk and checked.
 fn write_a_new_copy(
     path: &Path,
     psd: &mut File,
     rewrite: &PsdRewrite,
     stamp_when_read: (u64, Option<SystemTime>),
 ) -> Result<()> {
-    refuse_a_disk_too_full(free_bytes_beside(path), rewrite.new_length())?;
-    replace_file_with(path, |copy| {
-        write_around_the_new_resources(psd, copy, rewrite)?;
-        copy.sync_all()?;
-        // why: Photoshop may have saved while we copied, and renaming over that would lose it
-        if stamp_of(&fs::metadata(path)?) != stamp_when_read {
-            return Err(MetaError::FileChanged);
-        }
-        check_that_the_copy_reads_back(copy, rewrite)
-    })
+    replace_with_a_checked_copy(
+        path,
+        rewrite.new_length(),
+        stamp_when_read,
+        |copy| write_around_the_new_resources(psd, copy, rewrite),
+        |copy| check_that_the_copy_reads_back(copy, rewrite),
+    )
 }
 
 /// A rewritten copy of a PSD held in memory, or `None` when the edit changes nothing in it.
@@ -402,19 +385,6 @@ pub(crate) fn rewritten_psd(
     let mut copy = Vec::new();
     write_around_the_new_resources(&mut source, &mut copy, &rewrite)?;
     Ok(Some(copy))
-}
-
-fn free_bytes_beside(path: &Path) -> Option<u64> {
-    let target = fs::canonicalize(path).ok()?;
-    fs4::available_space(target.parent()?).ok()
-}
-
-// A disk that cannot say is tried, and the write fails if it is full.
-fn refuse_a_disk_too_full(free_bytes: Option<u64>, needed: u64) -> Result<()> {
-    match free_bytes.is_some_and(|free| free < needed) {
-        true => Err(io::Error::from(io::ErrorKind::StorageFull).into()),
-        false => Ok(()),
-    }
 }
 
 fn write_around_the_new_resources(
