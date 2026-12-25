@@ -1,4 +1,4 @@
-//! The signed list of PhotoRig Dev builds: one of main and one per open pull request.
+//! The signed list of PhotoRig Dev builds, which holds the newest build of main.
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -17,8 +17,6 @@ use crate::signature::{PackageSignature, SignatureCheck};
 pub const DEV_LIST_NAME: &str = "dev-list.json";
 
 const LIST_FORMAT: u32 = 1;
-const MOST_PULL_REQUESTS: usize = 200;
-const LONGEST_TITLE_IN_CHARACTERS: usize = 80;
 pub const LARGEST_DEV_FILE: u64 = 500 * 1024 * 1024;
 const COMMIT_DIGITS: usize = 40;
 const SHA256_DIGITS: usize = 64;
@@ -35,60 +33,30 @@ pub fn dev_release_tag(run_number: u64, run_attempt: u64) -> String {
     format!("{RELEASE_TAG_START}{}", run_number * 100 + run_attempt)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DevSource {
-    Main,
-    PullRequest(u32),
-}
-
-impl DevSource {
-    pub fn parse(text: &str) -> Option<Self> {
-        match text {
-            "main" => Some(Self::Main),
-            _ => text
-                .strip_prefix("pr-")?
-                .parse()
-                .ok()
-                .map(Self::PullRequest),
-        }
-    }
-}
-
-impl std::fmt::Display for DevSource {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Main => formatter.write_str("main"),
-            Self::PullRequest(number) => write!(formatter, "pr-{number}"),
-        }
-    }
-}
-
 /// What a Dev build knows about itself, compiled in by the Package workflow.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DevIdentity {
-    pub source: DevSource,
     pub commit: String,
     /// Seconds since 1970.
     pub built: u64,
 }
 
 impl DevIdentity {
-    /// Reads `photorig-build:<format>:<source>:<commit>:<built>;`, which `crates/app/build.rs`
+    /// Reads `photorig-build:<format>:main:<commit>:<built>;`, which `crates/app/build.rs`
     /// compiles in. A build of another format updates differently and has no identity here.
     pub fn from_marker(marker: &str) -> Option<Self> {
         let mut fields = marker
             .strip_prefix(MARKER_START)?
             .strip_suffix(';')?
             .split(':');
-        if fields.next()?.parse() != Ok(DEV_UPDATER_FORMAT) {
+        if fields.next()?.parse() != Ok(DEV_UPDATER_FORMAT) || fields.next()? != "main" {
             return None;
         }
-        let (source, commit, built) = (fields.next()?, fields.next()?, fields.next()?);
+        let (commit, built) = (fields.next()?, fields.next()?);
         if fields.next().is_some() {
             return None;
         }
         Some(Self {
-            source: DevSource::parse(source)?,
             commit: is_hex(commit, COMMIT_DIGITS).then(|| commit.to_owned())?,
             built: built.parse().ok()?,
         })
@@ -96,8 +64,8 @@ impl DevIdentity {
 
     pub fn marker(&self) -> String {
         format!(
-            "{MARKER_START}{DEV_UPDATER_FORMAT}:{}:{}:{};",
-            self.source, self.commit, self.built
+            "{MARKER_START}{DEV_UPDATER_FORMAT}:main:{}:{};",
+            self.commit, self.built
         )
     }
 
@@ -133,15 +101,9 @@ pub struct DevList {
     /// The tag of the release that holds every file listed.
     pub release: String,
     pub main: Option<DevBuild>,
-    /// Every open pull request of the repository itself, with or without a build.
-    pub pull_requests: Vec<DevPullRequest>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DevPullRequest {
-    pub number: u32,
-    pub title: String,
-    pub build: Option<DevBuild>,
+    /// Written empty: PhotoRig Dev installed while the list also held pull requests can't read
+    /// one without it.
+    pub pull_requests: Vec<serde_json::Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -170,18 +132,13 @@ struct SignedList {
 }
 
 impl DevList {
-    pub fn new(
-        published: u64,
-        release: String,
-        main: Option<DevBuild>,
-        pull_requests: Vec<DevPullRequest>,
-    ) -> Self {
+    pub fn new(published: u64, release: String, main: Option<DevBuild>) -> Self {
         Self {
             format: LIST_FORMAT,
             published,
             release,
             main,
-            pull_requests,
+            pull_requests: Vec::new(),
         }
     }
 
@@ -190,56 +147,16 @@ impl DevList {
         let signed: SignedList = serde_json::from_str(signed).map_err(|_| unreadable())?;
         let bytes = STANDARD.decode(&signed.list).map_err(|_| unreadable())?;
         check_the_list_signature(&bytes, &signed.signature, feed)?;
-        let mut list: Self = serde_json::from_slice(&bytes).map_err(|_| unreadable())?;
+        let list: Self = serde_json::from_slice(&bytes).map_err(|_| unreadable())?;
         if list.format != LIST_FORMAT || !list.is_within_bounds() {
             return Err(unreadable());
-        }
-        for pull_request in &mut list.pull_requests {
-            pull_request.title = plain_title(&pull_request.title);
         }
         Ok(list)
     }
 
-    pub fn build_of(&self, source: DevSource) -> Option<&DevBuild> {
-        match source {
-            DevSource::Main => self.main.as_ref(),
-            DevSource::PullRequest(number) => self.pull_request(number)?.build.as_ref(),
-        }
-    }
-
-    pub fn pull_request(&self, number: u32) -> Option<&DevPullRequest> {
-        self.pull_requests
-            .iter()
-            .find(|pull_request| pull_request.number == number)
-    }
-
     fn is_within_bounds(&self) -> bool {
-        let builds = self
-            .pull_requests
-            .iter()
-            .filter_map(|pull| pull.build.as_ref());
-        is_a_dev_release(&self.release)
-            && self.pull_requests.len() <= MOST_PULL_REQUESTS
-            && builds.chain(&self.main).all(is_a_plain_build)
+        is_a_dev_release(&self.release) && self.main.iter().all(is_a_plain_build)
     }
-}
-
-/// A title as plain text: nothing that controls, hides or reorders characters, and not too long.
-pub fn plain_title(title: &str) -> String {
-    let visible: String = title
-        .chars()
-        .filter(|&character| !character.is_control() && !is_invisible_or_directional(character))
-        .take(LONGEST_TITLE_IN_CHARACTERS)
-        .collect();
-    visible.trim().to_owned()
-}
-
-// Unicode's zero-width characters, line separators and bidirectional controls.
-fn is_invisible_or_directional(character: char) -> bool {
-    matches!(
-        character,
-        '\u{061C}' | '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}'
-    )
 }
 
 fn is_a_dev_release(tag: &str) -> bool {
@@ -342,7 +259,7 @@ mod tests {
         (signed.to_string(), feed)
     }
 
-    fn listed(title: &str, file_name: &str) -> DevList {
+    fn listed(file_name: &str) -> DevList {
         let build = DevBuild {
             commit: COMMIT.to_owned(),
             built: 100,
@@ -355,16 +272,7 @@ mod tests {
                 signature: "c2ln".to_owned(),
             }],
         };
-        DevList::new(
-            200,
-            dev_release_tag(12, 1),
-            None,
-            vec![DevPullRequest {
-                number: 284,
-                title: title.to_owned(),
-                build: Some(build),
-            }],
-        )
+        DevList::new(200, dev_release_tag(12, 1), Some(build))
     }
 
     fn read(list: &DevList) -> Result<DevList, UpdateError> {
@@ -372,32 +280,41 @@ mod tests {
         DevList::read_signed(&signed, &feed)
     }
 
+    // PhotoRig Dev installed while the list held pull requests reads it by these fields, all of
+    // them required, and offers main to a pull request's build that is not listed.
+    #[derive(Deserialize)]
+    struct ListAsReadBefore {
+        format: u32,
+        published: u64,
+        release: String,
+        main: Option<DevBuild>,
+        pull_requests: Vec<serde_json::Value>,
+    }
+
     #[test]
-    fn a_signed_list_reads_back_with_its_titles_as_plain_text() {
-        let list = listed("Copy\u{202E} a\n crop\u{200B}", "photorig-dev-pr284.exe");
+    fn a_signed_list_reads_back_and_still_reads_as_it_did_with_pull_requests() {
+        let list = listed("photorig-dev-main.exe");
 
-        let read = read(&list).expect("the list reads");
+        let bytes = serde_json::to_vec(&list).expect("the list serializes");
+        let before: ListAsReadBefore = serde_json::from_slice(&bytes).expect("the old fields");
 
-        assert_eq!(read.pull_requests[0].title, "Copy a crop");
-        assert_eq!(
-            read.build_of(DevSource::PullRequest(284)),
-            list.build_of(DevSource::PullRequest(284))
-        );
-        assert_eq!(plain_title(&"long ".repeat(40)).chars().count(), 79);
+        assert_eq!(read(&list).expect("the list reads"), list);
+        assert_eq!((before.format, before.published), (1, 200));
+        assert_eq!(before.release, "dev-builds-1201");
+        assert_eq!(before.main, list.main);
+        assert!(before.pull_requests.is_empty());
     }
 
     #[test]
     fn a_list_with_anything_out_of_bounds_is_unreadable() {
-        let mut newer = listed("a", "a.exe");
+        let mut newer = listed("a.exe");
         newer.format = 2;
-        let mut crowded = listed("a", "a.exe");
-        crowded.pull_requests = vec![crowded.pull_requests[0].clone(); MOST_PULL_REQUESTS + 1];
-        let mut short_commit = listed("a", "a.exe");
-        short_commit.pull_requests[0].build.as_mut().unwrap().commit = "abc".to_owned();
+        let mut short_commit = listed("a.exe");
+        short_commit.main.as_mut().unwrap().commit = "abc".to_owned();
 
         let released_as = |release: &str| DevList {
             release: release.to_owned(),
-            ..listed("a", "a.exe")
+            ..listed("a.exe")
         };
         assert_eq!(dev_release_tag(12, 1), "dev-builds-1201");
 
@@ -407,11 +324,10 @@ mod tests {
             released_as("dev-builds-1201/../../v0.1.5"),
             released_as("dev-builds-1201-2"),
             newer,
-            crowded,
             short_commit,
-            listed("a", "../a.exe"),
-            listed("a", "https://example.com/a.exe"),
-            listed("a", ".hidden"),
+            listed("../a.exe"),
+            listed("https://example.com/a.exe"),
+            listed(".hidden"),
         ] {
             assert!(matches!(
                 read(&hostile),
@@ -437,7 +353,6 @@ mod tests {
     #[test]
     fn an_identity_is_read_only_from_a_whole_marker() {
         let identity = DevIdentity {
-            source: DevSource::PullRequest(284),
             commit: COMMIT.to_owned(),
             built: 5,
         };
@@ -449,7 +364,8 @@ mod tests {
         for broken in [
             String::new(),
             format!("{start}:main:abc:5;"),
-            format!("{start}:dev:{COMMIT}:5;"),
+            // As a pull request's build was marked.
+            format!("{start}:pr-284:{COMMIT}:5;"),
             format!("{start}:main:{COMMIT};"),
             format!("{start}:main:{COMMIT}:5:6;"),
             format!("{start}:main:{COMMIT}:5"),

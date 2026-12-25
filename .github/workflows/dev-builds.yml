@@ -1,20 +1,20 @@
 name: Dev builds
 
-# Publishes what PhotoRig Dev updates itself from: a build of main and one of every open pull request
-# from this repository, never a fork's. The builds are the installers the Package workflow made.
-# Every 12 hours, and by hand, if something changed, it makes a "PhotoRig Dev" pre-release with the
-# files (releases are immutable, so one per publish, tag dev-builds-<number>) and writes the signed
-# list that names it to the branch dev-builds.
+# Publishes what PhotoRig Dev updates itself from: the newest build of main, never a pull
+# request's. The build is the installers the Package workflow made. Every 12 hours, and by hand, if
+# something changed, it makes a "PhotoRig Dev" pre-release with the files (releases are immutable,
+# so one per publish, tag dev-builds-<number>) and writes the signed list that names it to the
+# branch dev-builds.
 #
 # The job that has the signing key runs nothing from a pull request: it checks out main, and takes
 # the installers only as files to sign. On a pull request that changes this workflow or its tools,
 # only the first job runs, which needs no key and publishes nothing.
 #
 # To take back a bad publish: delete the branch dev-builds (PhotoRig Dev then says there are no Dev
-# builds) and disable this workflow. Close or revert the change that was bad; the next run lists only
-# what is open. Don't edit a published release: delete it, and its tag can't be used again. A
+# builds) and disable this workflow. Revert the change that was bad; the next run lists main as it
+# then is. Don't edit a published release: delete it, and its tag can't be used again. A
 # PhotoRig Dev that can no longer update itself is installed again by hand, from the newest
-# "PhotoRig Dev" pre-release or a Package run.
+# "PhotoRig Dev" pre-release or a Package run of main.
 on:
   schedule:
     - cron: '17 */12 * * *'
@@ -42,13 +42,12 @@ env:
 
 jobs:
   collect:
-    name: Collect the builds
+    name: Collect the build
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
       contents: read
       actions: read
-      pull-requests: read
     outputs:
       changed: ${{ steps.collect.outputs.changed }}
     steps:
@@ -64,7 +63,7 @@ jobs:
           shared-key: dev-builds
       - name: Build the collector
         run: cargo build --release --locked -p photorig-dev-publish
-      - name: Collect the builds of main and of every open pull request
+      - name: Collect the build of main
         id: collect
         env:
           GH_TOKEN: ${{ github.token }}
@@ -83,7 +82,7 @@ jobs:
           compression-level: 0
 
   sign:
-    name: Sign the builds and the list
+    name: Sign the build and the list
     needs: collect
     if: >-
       needs.collect.outputs.changed == 'true' && github.event_name != 'pull_request'

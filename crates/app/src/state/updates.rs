@@ -1,13 +1,13 @@
 use std::sync::{Arc, mpsc};
 
-use photorig_update::{DevIdentity, DevList, DevSource, DownloadProgress, Relaunch};
+use photorig_core::Channel;
+use photorig_update::{DevIdentity, DownloadProgress, Relaunch};
 use rune::{Tx, Waker};
 
 use super::update_status::{RestartWait, UpdateStatus};
-use super::{Overlay, SettingsTab, State};
-use crate::dev_builds;
+use super::{Overlay, State};
 use crate::inbox::{Inbox, Post};
-use crate::update_source::{Installed, OfferKind, UpdateOffer, UpdateProblem, UpdateSource};
+use crate::update_source::{Installed, UpdateOffer, UpdateProblem, UpdateSource};
 
 enum UpdateMessage {
     Checked {
@@ -26,30 +26,7 @@ pub(crate) struct Updates {
     pub(crate) notice_shown: bool,
     ready_to_start: Option<Relaunch>,
     inbox: Inbox<UpdateMessage>,
-    pub(crate) dev: Option<DevChoice>,
-}
-
-/// What PhotoRig Dev shows in About: the build that runs, and the ones it can switch to.
-pub(crate) struct DevChoice {
-    pub(crate) running: DevIdentity,
-    pub(crate) list: Option<Arc<DevList>>,
-    pub(crate) picked: DevSource,
-    pub(crate) picker_is_open: bool,
-}
-
-impl DevChoice {
-    fn show(&mut self, list: Option<Arc<DevList>>) {
-        let running = self.running.source;
-        let is_listed = list.as_ref().is_none_or(|list| match running {
-            DevSource::Main => true,
-            DevSource::PullRequest(number) => list.pull_request(number).is_some(),
-        });
-        self.picked = match is_listed {
-            true => running,
-            false => DevSource::Main,
-        };
-        self.list = list;
-    }
+    pub(crate) running_dev_build: Option<DevIdentity>,
 }
 
 impl Updates {
@@ -62,55 +39,14 @@ impl Updates {
     }
 
     pub(crate) fn use_source(&mut self, source: Arc<dyn UpdateSource>) {
-        self.dev = source.running_dev_build().map(|running| DevChoice {
-            picked: running.source,
-            running,
-            list: None,
-            picker_is_open: false,
-        });
+        self.running_dev_build = source.running_dev_build();
         self.source = Some(source);
-        self.show_the_listed_builds();
     }
 
-    pub(crate) fn running_name(&self) -> String {
-        match &self.dev {
-            Some(dev) => dev_builds::name_of(dev.running.source, dev.list.as_deref()),
-            None => "PhotoRig".to_owned(),
-        }
-    }
-
-    pub(crate) fn pick_build(&mut self, source: DevSource) {
-        if let Some(dev) = &mut self.dev {
-            dev.picked = source;
-        }
-    }
-
-    pub(crate) fn open_build_picker(&mut self, open: bool) {
-        if let Some(dev) = &mut self.dev {
-            dev.picker_is_open = open;
-        }
-    }
-
-    pub(crate) fn switch_to_picked_build(&mut self) {
-        let Some(picked) = self.dev.as_ref().map(|dev| dev.picked) else {
-            return;
-        };
-        let Some(source) = self.idle_update_source() else {
-            return;
-        };
-        match source.choose(picked) {
-            Ok(offer) => {
-                self.status = UpdateStatus::Available(offer);
-                self.download_offered_update();
-            }
-            Err(problem) => self.status = UpdateStatus::CheckFailed(problem.to_string()),
-        }
-    }
-
-    fn show_the_listed_builds(&mut self) {
-        let list = self.source.as_ref().and_then(|source| source.dev_list());
-        if let Some(dev) = &mut self.dev {
-            dev.show(list);
+    pub(crate) fn running_name(&self) -> &'static str {
+        match self.running_dev_build {
+            Some(_) => Channel::Dev.app_name(),
+            None => Channel::Release.app_name(),
         }
     }
 
@@ -173,7 +109,6 @@ impl Updates {
         at_startup: bool,
         outcome: Result<Option<UpdateOffer>, UpdateProblem>,
     ) {
-        self.show_the_listed_builds();
         self.status = match outcome {
             Ok(None) => UpdateStatus::UpToDate,
             Ok(Some(offer)) => {
@@ -238,10 +173,6 @@ impl Updates {
         }
     }
 
-    fn offers_a_dev_build(&self) -> bool {
-        (self.status.offer()).is_some_and(|offer| offer.kind != OfferKind::Release)
-    }
-
     pub(crate) fn put_off_the_update_notice(&mut self) {
         self.notice_shown = false;
     }
@@ -279,14 +210,6 @@ impl State {
         let checks = self.settings.updates.check_at_startup == Some(true);
         self.settings.updates.check_at_startup = Some(!checks);
         self.save_settings();
-    }
-
-    fn may_restart_by_itself(&self) -> bool {
-        match &self.overlay.top {
-            Overlay::Settings(window) => window.tab == SettingsTab::About,
-            Overlay::None => self.focused_field().is_none() && !self.cropping.is_active(),
-            _ => false,
-        }
     }
 
     pub(crate) fn restart_wait(&self) -> RestartWait {
@@ -328,15 +251,8 @@ impl State {
     pub(crate) fn apply_update_messages(&mut self, transaction: &mut Tx) -> bool {
         let messages = self.updates.inbox.take();
         let mut changed = !messages.is_empty();
-        let mut dev_build_arrived = false;
         for message in messages {
-            let downloaded = matches!(message, UpdateMessage::Downloaded(Ok(())));
             self.updates.apply_update_message(message);
-            dev_build_arrived |= downloaded && self.updates.offers_a_dev_build();
-        }
-        // Picking a Dev build is one click, but the window must not vanish under somebody's hands.
-        if dev_build_arrived && self.may_restart_by_itself() {
-            self.restart_to_update();
         }
         if self.restart_wait() == RestartWait::Nothing
             && let Some(relaunch) = self.updates.ready_to_start.take()

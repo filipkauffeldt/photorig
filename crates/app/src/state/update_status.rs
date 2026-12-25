@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use photorig_update::DownloadProgress;
 
-use crate::update_source::{OfferKind, UpdateOffer};
+use crate::update_source::UpdateOffer;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) enum UpdateStatus {
@@ -75,7 +75,6 @@ pub(crate) enum UpdatePlace {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum UpdateAction {
     Update,
-    SwitchToMain,
     TryAgain,
     RestartToUpdate,
     WhatsNew,
@@ -110,8 +109,8 @@ pub(crate) fn read_update_status(
             Some(failure(format!("Couldn't check: {message}"), Vec::new()))
         }
         (UpdateStatus::Available(offer), _) => Some(offering(
-            available_line(offer),
-            accept_action(offer, place),
+            format!("{} is available.", offer.name),
+            Some(UpdateAction::Update),
             offer,
             place,
         )),
@@ -173,32 +172,8 @@ fn offering(
     }
 }
 
-fn available_line(offer: &UpdateOffer) -> String {
-    match offer.kind {
-        OfferKind::Release => format!("{} is available.", offer.name),
-        OfferKind::DevBuild => format!("Newer build of {}", offer.name),
-        OfferKind::MainAfter {
-            closed_pull_request,
-        } => format!("#{closed_pull_request} was merged or closed"),
-    }
-}
-
-// In About a Dev build is accepted by the button beside the build picker.
-fn accept_action(offer: &UpdateOffer, place: UpdatePlace) -> Option<UpdateAction> {
-    match (offer.kind, place) {
-        (OfferKind::Release, _) => Some(UpdateAction::Update),
-        (_, UpdatePlace::About) => None,
-        (OfferKind::DevBuild, UpdatePlace::Notice) => Some(UpdateAction::Update),
-        (OfferKind::MainAfter { .. }, UpdatePlace::Notice) => Some(UpdateAction::SwitchToMain),
-    }
-}
-
 fn failed_line(offer: &UpdateOffer, message: &str) -> String {
-    let verb = match offer.kind {
-        OfferKind::Release => "update",
-        OfferKind::DevBuild | OfferKind::MainAfter { .. } => "switch",
-    };
-    format!("Couldn't {verb} to {}: {message}", offer.name)
+    format!("Couldn't update to {}: {message}", offer.name)
 }
 
 fn finish_phrase(restart_wait: RestartWait) -> Option<&'static str> {
@@ -250,7 +225,6 @@ mod tests {
         UpdateOffer {
             name: "PhotoRig 0.2.0".to_owned(),
             notes: notes.to_owned(),
-            kind: OfferKind::Release,
         }
     }
 
@@ -440,57 +414,6 @@ mod tests {
             let reading =
                 read_update_status(&installed, UpdatePlace::Notice, wait, "PhotoRig").unwrap();
             assert_eq!(reading.line, line);
-        }
-    }
-
-    #[test]
-    fn a_dev_build_is_named_and_is_accepted_from_the_notice_not_from_the_about_line() {
-        let dev_offer = |kind| UpdateOffer {
-            name: "#284 Copy a crop".to_owned(),
-            notes: String::new(),
-            kind,
-        };
-        let closed = OfferKind::MainAfter {
-            closed_pull_request: 249,
-        };
-        for (kind, line, accept) in [
-            (
-                OfferKind::DevBuild,
-                "Newer build of #284 Copy a crop",
-                UpdateAction::Update,
-            ),
-            (
-                closed,
-                "#249 was merged or closed",
-                UpdateAction::SwitchToMain,
-            ),
-        ] {
-            let available = UpdateStatus::Available(dev_offer(kind));
-            let read = |place| {
-                read_update_status(&available, place, RestartWait::Nothing, "main").unwrap()
-            };
-            assert_eq!(read(UpdatePlace::Notice).line, line);
-            assert_eq!(
-                actions(&available, UpdatePlace::Notice),
-                [accept, UpdateAction::Later]
-            );
-            assert_eq!(actions(&available, UpdatePlace::About), []);
-        }
-        let failed = UpdateStatus::Failed {
-            offer: dev_offer(OfferKind::DevBuild),
-            message: "that build is gone, check again".to_owned(),
-        };
-        let up_to_date = UpdateStatus::UpToDate;
-        for (status, line) in [
-            (
-                failed,
-                "Couldn't switch to #284 Copy a crop: that build is gone, check again",
-            ),
-            (up_to_date, "main is up to date"),
-        ] {
-            let reading =
-                read_update_status(&status, UpdatePlace::About, RestartWait::Nothing, "main");
-            assert_eq!(reading.unwrap().line, line);
         }
     }
 }

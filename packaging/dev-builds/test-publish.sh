@@ -99,21 +99,21 @@ for tag in "${others[@]}"; do a_release "$tag" true false; done
 a_release dev-builds-7 false false
 a_release dev-builds-99 true true
 
-"$publish" "$(a_publication dev-builds-101 main.exe=one pr.exe=two)"
+"$publish" "$(a_publication dev-builds-101 main.exe=one main.rpm=two)"
 expect "the first publish writes the list" dev-builds-101 "$(listed_release)"
-expect "it publishes a pre-release with every file" "false true main.exe pr.exe " \
+expect "it publishes a pre-release with every file" "false true main.exe main.rpm " \
   "$(cat "$STATE/releases/dev-builds-101/draft") $(cat "$STATE/releases/dev-builds-101/prerelease") $(ls "$STATE/releases/dev-builds-101/assets" | tr '\n' ' ')"
 expect "a leftover draft is removed" "" "$(releases | grep -ow dev-builds-99 || true)"
 
-"$publish" "$(a_publication dev-builds-201 main.exe pr.exe=three)" 2>/dev/null &&
+"$publish" "$(a_publication dev-builds-201 main.exe main.rpm=three)" 2>/dev/null &&
   expect "an unchanged file that differs from the list is refused" refused published
 expect "and leaves the list as it was" dev-builds-101 "$(listed_release)"
 
 printf 'main.exe' >"$STATE/releases/dev-builds-101/assets/main.exe"
-"$publish" "$(a_publication dev-builds-201 main.exe pr.exe=three)"
+"$publish" "$(a_publication dev-builds-201 main.exe main.rpm=three)"
 expect "an unchanged file comes from the previous release" main.exe \
   "$(cat "$STATE/releases/dev-builds-201/assets/main.exe")"
-"$publish" "$(a_publication dev-builds-201 main.exe pr.exe=three)"
+"$publish" "$(a_publication dev-builds-201 main.exe main.rpm=three)"
 expect "a second attempt of the job finds its release published" dev-builds-201 "$(listed_release)"
 
 "$publish" "$(a_publication dev-builds-301 main.exe)"

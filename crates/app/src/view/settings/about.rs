@@ -19,23 +19,23 @@ const COPYRIGHT: &str = "Copyright © 2026 Filip Kauffeldt";
 const LICENSED_UNDER: &str = "Licensed under GPL-3.0-or-later";
 const SOURCE_CODE: &str = "Source code";
 
-pub(super) fn about_settings(state: &State, window: &SettingsWindow, popups: &mut Vec<El>) -> El {
+pub(super) fn about_settings(state: &State, window: &SettingsWindow) -> El {
     col()
         .w_full()
         .grow(1.0)
         .min_h(0.0)
         .gap(space::XL)
-        .child(identity_and_updates(state, popups))
+        .child(identity_and_updates(state))
         .child(licences(window))
 }
 
-fn identity_and_updates(state: &State, popups: &mut Vec<El>) -> El {
+fn identity_and_updates(state: &State) -> El {
     row()
         .w_full()
         .gap(space::L)
         .child(identity(state))
         .child(spacer())
-        .child(update_controls(state, popups))
+        .child(update_controls(state))
 }
 
 fn identity(state: &State) -> El {
@@ -61,10 +61,10 @@ fn name_and_build(state: &State) -> Vec<El> {
             .color(colors().muted)
             .selectable(true)
     };
-    match &state.updates.dev {
-        Some(dev) => vec![
+    match &state.updates.running_dev_build {
+        Some(running) => vec![
             name(Channel::Dev.app_name()),
-            build(build_line(dev)).truncate(),
+            build(build_line(running)).truncate(),
         ],
         None => vec![
             row()

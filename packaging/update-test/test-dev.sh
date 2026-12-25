@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installs the older PhotoRig Dev and switches it to the newer build of main through a local signed
+# Installs the older PhotoRig Dev and updates it to the newer build of main through a local signed
 # list (dev-switch.sh).
 #
 # Usage: test-dev.sh <macos|windows|appimage|rpm> <feed folder> <older package> <older commit>
@@ -67,4 +67,4 @@ case "$kind" in
     exit 1
     ;;
 esac
-echo "PhotoRig Dev switch test passed ($kind)."
+echo "PhotoRig Dev update test passed ($kind)."

@@ -12,7 +12,7 @@ shopt -s inherit_errexit
 folder="$1"
 branch=dev-builds
 tag=$(jq -r .release "$folder/list.json")
-listed='[.main, .pull_requests[].build][] | select(. != null) | .files[]'
+listed='.main | select(. != null) | .files[]'
 
 # The tags, among Dev releases' and no others, of the releases that a jq condition selects.
 dev_releases_that() {
@@ -68,7 +68,7 @@ publish_the_release() {
   done
   gh release create "$tag" "${files[@]}" --draft --prerelease --latest=false \
     --target "$GITHUB_SHA" --title "PhotoRig Dev" \
-    --notes "Builds of main and of open pull requests, for PhotoRig Dev to update itself from. They are not releases; download PhotoRig from the latest release."
+    --notes "A build of main, for PhotoRig Dev to update itself from. They are not releases; download PhotoRig from the latest release."
   gh release edit "$tag" --draft=false --prerelease --latest=false
 }
 
