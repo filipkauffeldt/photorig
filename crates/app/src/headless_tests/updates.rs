@@ -1,16 +1,13 @@
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::Sender;
-use std::sync::{Arc, Mutex};
 
 use photorig_core::{Action, CardId, Channel, channel};
 use photorig_transfer::{Credential, JobId, Protocol, ResolvedDestination};
-use photorig_update::{
-    DevBuild, DevIdentity, DevList, DevPullRequest, DevSource, DownloadProgress, Relaunch,
-    UpdateError,
-};
+use photorig_update::{DevIdentity, DownloadProgress, Relaunch, UpdateError};
 use rune::{Key, Shell};
 
 use super::*;
@@ -18,7 +15,7 @@ use crate::ingest::{CardRun, Media};
 use crate::send::SendOptions;
 use crate::state::{JobProgress, Overlay, SettingsTab, UpdateStatus};
 use crate::update_source::{
-    Installed, OfferKind, SuppliedUpdateSource, UpdateOffer, UpdateProblem, UpdateSource,
+    Installed, SuppliedUpdateSource, UpdateOffer, UpdateProblem, UpdateSource,
 };
 
 const NOTES: &str = "• Faster previews (#123)";
@@ -37,8 +34,7 @@ struct CountingUpdates {
     installs: AtomicUsize,
     installs_returned: AtomicUsize,
     starts: AtomicUsize,
-    dev: Option<(DevIdentity, Arc<DevList>)>,
-    chosen: Mutex<Vec<DevSource>>,
+    running_dev_build: Option<DevIdentity>,
 }
 
 impl CountingUpdates {
@@ -47,7 +43,6 @@ impl CountingUpdates {
             offer: Some(UpdateOffer {
                 name: format!("PhotoRig {version}"),
                 notes: NOTES.to_owned(),
-                kind: OfferKind::Release,
             }),
             ..Self::default()
         }
@@ -150,21 +145,7 @@ impl UpdateSource for CountingUpdates {
     }
 
     fn running_dev_build(&self) -> Option<DevIdentity> {
-        self.dev.as_ref().map(|(running, _)| running.clone())
-    }
-
-    fn dev_list(&self) -> Option<Arc<DevList>> {
-        let checked = self.checks.load(Ordering::SeqCst) > 0;
-        (self.dev.as_ref().filter(|_| checked)).map(|(_, list)| list.clone())
-    }
-
-    fn choose(&self, build: DevSource) -> Result<UpdateOffer, UpdateProblem> {
-        self.chosen.lock().unwrap().push(build);
-        Ok(UpdateOffer {
-            name: crate::dev_builds::name_of(build, self.dev_list().as_deref()),
-            notes: String::new(),
-            kind: OfferKind::DevBuild,
-        })
+        self.running_dev_build.clone()
     }
 }
 
@@ -365,34 +346,20 @@ fn a_local_app_is_named_for_it_and_never_checks_for_updates() {
     assert_eq!(source.checks.load(Ordering::SeqCst), 0);
 }
 
-// PhotoRig Dev running a build of the given source, with main and #284 listed.
-fn dev_updates(running: DevSource) -> CountingUpdates {
-    let build = |commit: &str, built| DevBuild {
-        commit: commit.repeat(40),
-        built,
-        run: 1,
-        files: Vec::new(),
+#[test]
+fn photorig_dev_shows_its_build_and_waits_to_be_told_to_restart_into_a_newer_one() {
+    let offer = UpdateOffer {
+        name: "PhotoRig Dev aaaaaaa".to_owned(),
+        notes: String::new(),
     };
-    let pull_request = DevPullRequest {
-        number: 284,
-        title: "Copy a crop".to_owned(),
-        build: Some(build("b", 200)),
-    };
-    let release = "dev-builds-101".to_owned();
-    let list = DevList::new(300, release, Some(build("a", 200)), vec![pull_request]);
-    let running = DevIdentity {
-        source: running,
-        commit: "c".repeat(40),
-        built: 100,
-    };
-    CountingUpdates {
-        dev: Some((running, Arc::new(list))),
+    let source = Arc::new(CountingUpdates {
+        offer: Some(offer),
+        running_dev_build: Some(DevIdentity {
+            commit: "c".repeat(40),
+            built: 100,
+        }),
         ..CountingUpdates::default()
-    }
-}
-
-fn launch_dev(source: CountingUpdates, checks: bool) -> (Harness, Arc<CountingUpdates>) {
-    let source = Arc::new(source);
+    });
     let supplied: Arc<dyn UpdateSource> = source.clone();
     let options = Options {
         channel: Channel::Dev,
@@ -400,118 +367,26 @@ fn launch_dev(source: CountingUpdates, checks: bool) -> (Harness, Arc<CountingUp
         update_source: Some(SuppliedUpdateSource(supplied)),
         ..Options::default()
     };
-    let app = launch_with_config(options, config_with_startup_checks(checks));
-    (app, source)
-}
+    let mut app = launch_with_config(options, config_with_startup_checks(false));
+    open_about(&mut app);
+    let shows_the_running_build = app.runtime.elements().iter().any(|element| {
+        (element.text.as_deref()).is_some_and(|text| text.starts_with("main · ccccccc · "))
+    });
+    assert!(shows_the_running_build);
 
-fn pick_the_pull_request_in_about(app: &mut Harness) {
-    open_about(app);
     app.click("check-for-updates");
-    wait_for_status(app, "the list", |status| {
-        matches!(status, UpdateStatus::UpToDate)
+    wait_for_status(&mut app, "the offer", |status| {
+        matches!(status, UpdateStatus::Available(_))
     });
-    app.click("dev-build-trigger");
-    app.click("dev-build-option-pr-284");
-}
-
-#[test]
-fn switching_to_a_pull_request_takes_one_click() {
-    let (mut app, source) = launch_dev(dev_updates(DevSource::Main), false);
-    assert_eq!(source.requests(), 0);
-    pick_the_pull_request_in_about(&mut app);
-
-    app.click("switch-build");
-
-    app.wait_until("the new build to start", |_| {
-        source.starts.load(Ordering::SeqCst) == 1
-    });
-    assert_eq!(
-        *source.chosen.lock().unwrap(),
-        [DevSource::PullRequest(284)]
-    );
-    assert_eq!(source.installs.load(Ordering::SeqCst), 1);
-}
-
-#[test]
-fn switching_while_work_runs_waits_to_be_asked_again() {
-    let (mut app, source) = launch_dev(dev_updates(DevSource::Main), false);
-    pick_the_pull_request_in_about(&mut app);
-    let job = hold_a_batch_job(&mut app);
-
-    app.click("switch-build");
-
+    assert!(app.shows_text("PhotoRig Dev aaaaaaa is available."));
+    app.click("about-update-start");
     wait_for_status(&mut app, "the download", |status| {
         matches!(status, UpdateStatus::ReadyToRestart(_))
     });
-    assert!(app.shows_text("#284 Copy a crop is ready to install once running work finishes."));
+    let_any_stray_work_finish(&mut app);
+
+    assert!(app.shows("about-update-restart"));
     assert_eq!(source.installs.load(Ordering::SeqCst), 0);
-    job.finish();
-}
-
-#[test]
-fn switching_does_not_restart_under_an_unsaved_destination() {
-    let held = dev_updates(DevSource::Main);
-    held.holds_downloads.store(true, Ordering::SeqCst);
-    let (mut app, source) = launch_dev(held, false);
-    pick_the_pull_request_in_about(&mut app);
-    app.click("switch-build");
-
-    app.runtime.update(|state, _| {
-        state.open_settings(crate::state::SettingsTab::Upload);
-        state.start_new_preset();
-    });
-    source.release_downloads();
-
-    wait_for_status(&mut app, "the download", |status| {
-        matches!(status, UpdateStatus::ReadyToRestart(_))
-    });
-    assert_eq!(source.installs.load(Ordering::SeqCst), 0);
-}
-
-#[test]
-fn switching_does_not_restart_while_a_caption_is_being_typed() {
-    let held = main_after_a_merged_pull_request();
-    held.holds_downloads.store(true, Ordering::SeqCst);
-    let (mut app, source) = launch_dev(held, true);
-    app.wait_until("the update notice", |state| {
-        matches!(state.updates.status, UpdateStatus::Available(_))
-    });
-    app.click("notice-update-switch-to-main");
-
-    app.click("field-description");
-    source.release_downloads();
-
-    wait_for_status(&mut app, "the download", |status| {
-        matches!(status, UpdateStatus::ReadyToRestart(_))
-    });
-    assert_eq!(source.installs.load(Ordering::SeqCst), 0);
-}
-
-fn main_after_a_merged_pull_request() -> CountingUpdates {
-    let mut source = dev_updates(DevSource::PullRequest(249));
-    source.offer = Some(UpdateOffer {
-        name: "main".to_owned(),
-        notes: String::new(),
-        kind: OfferKind::MainAfter {
-            closed_pull_request: 249,
-        },
-    });
-    source
-}
-
-#[test]
-fn a_merged_pull_request_is_offered_main_in_one_click() {
-    let (mut app, source) = launch_dev(main_after_a_merged_pull_request(), true);
-    app.wait_until("the update notice", |state| {
-        matches!(state.updates.status, UpdateStatus::Available(_))
-    });
-    assert!(notice_says(&app, "#249 was merged or closed"));
-
-    app.click("notice-update-switch-to-main");
-
-    app.wait_until("the new build to start", |_| {
-        source.starts.load(Ordering::SeqCst) == 1
-    });
 }
 
 fn launch_with_a_startup_offer(source: CountingUpdates) -> (Harness, Arc<CountingUpdates>) {

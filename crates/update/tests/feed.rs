@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use photorig_update::{
-    DevBuild, DevFile, DevList, DevSource, DownloadProgress, InstallKind, UpdateCheck, UpdateError,
+    DevBuild, DevFile, DevList, DownloadProgress, InstallKind, UpdateCheck, UpdateError,
     UpdateFeed, check_for_update, dev_update, download_update, fetch_dev_list,
 };
 use sha2::{Digest, Sha256};
@@ -371,8 +371,8 @@ fn publish_dev_list(server: &FakeReleaseServer, key: &TestKey, listed: &[u8], si
         files: vec![file],
     };
     let release = "dev-builds-1201".to_owned();
-    let list = serde_json::to_vec(&DevList::new(200, release, Some(main), Vec::new()))
-        .expect("the list serializes");
+    let list =
+        serde_json::to_vec(&DevList::new(200, release, Some(main))).expect("the list serializes");
     let signed =
         serde_json::json!({ "list": STANDARD.encode(&list), "signature": key.sign(&list) });
     server.serve("/dev-list.json", signed.to_string().into_bytes());
@@ -382,7 +382,7 @@ fn download_listed_main(server: &FakeReleaseServer, key: &TestKey) -> Result<Vec
     let feed = UpdateFeed::new(&server.url("/dev-list.json"), &key.public_key)
         .expect("the test key decodes");
     let list = fetch_dev_list(&feed)?;
-    let build = list.build_of(DevSource::Main).expect("main is listed");
+    let build = list.main.as_ref().expect("main is listed");
     let update = dev_update(&feed, &list.release, build, &rpm_install())?;
     let (progress_sender, _progress) = mpsc::channel();
     let downloaded = download_update(&feed, &update, &progress_sender)?;

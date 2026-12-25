@@ -27,26 +27,19 @@ fn embed_the_git_commit() {
 
 // Only PhotoRig Dev has one. The marker is what the publisher looks for in the built program.
 fn embed_the_dev_build_identity() {
-    let [source, commit, built] = [
-        "PHOTORIG_BUILD",
-        "PHOTORIG_BUILD_COMMIT",
-        "PHOTORIG_BUILD_TIME",
-    ]
-    .map(|variable| {
+    let [commit, built] = ["PHOTORIG_BUILD_COMMIT", "PHOTORIG_BUILD_TIME"].map(|variable| {
         println!("cargo::rerun-if-env-changed={variable}");
         std::env::var(variable).unwrap_or_default()
     });
-    let marker = match Channel::CURRENT == Channel::Dev && !source.is_empty() {
+    let marker = match Channel::CURRENT == Channel::Dev && !commit.is_empty() {
         false => String::new(),
         true => {
-            let is_a_source = source == "main"
-                || (source.strip_prefix("pr-")).is_some_and(|number| number.parse::<u32>().is_ok());
             let is_a_commit = commit.len() == 40 && commit.bytes().all(|b| b.is_ascii_hexdigit());
             assert!(
-                is_a_source && is_a_commit && built.parse::<u64>().is_ok(),
-                "PHOTORIG_BUILD, PHOTORIG_BUILD_COMMIT and PHOTORIG_BUILD_TIME don't name a build"
+                is_a_commit && built.parse::<u64>().is_ok(),
+                "PHOTORIG_BUILD_COMMIT and PHOTORIG_BUILD_TIME don't name a build"
             );
-            format!("photorig-build:{DEV_UPDATER_FORMAT}:{source}:{commit}:{built};")
+            format!("photorig-build:{DEV_UPDATER_FORMAT}:main:{commit}:{built};")
         }
     };
     println!("cargo::rustc-env=PHOTORIG_BUILD_MARKER={marker}");

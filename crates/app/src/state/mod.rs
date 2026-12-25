@@ -201,7 +201,7 @@ pub(crate) use unsaved_metadata::DiscardQuestion;
 pub(crate) use update_status::{
     RestartWait, UpdateAction, UpdatePlace, UpdateReading, UpdateStatus, read_update_status,
 };
-pub(crate) use updates::{DevChoice, Updates};
+pub(crate) use updates::Updates;
 pub(crate) use uploads::{
     CanceledPreparation, QueuedUpload, UploadJobView, UploadMark, UploadMarks, UploadPhase, Uploads,
 };

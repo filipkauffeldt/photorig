@@ -1,8 +1,8 @@
 [package.metadata.packager]
 productName = "PhotoRig Dev"
 identifier = "app.photorig.PhotoRigDev"
-# Every Dev installer carries this one version, so installing one pull request's build over
-# another never stops at NSIS's "a newer version is installed" page. About shows the exact build.
+# Every Dev installer carries this one version, so installing one build over another never stops
+# at NSIS's "a newer version is installed" page. About shows the exact build.
 version = "0.0.0-dev"
 publisher = "Filip Kauffeldt"
 copyright = "Copyright (C) 2026 Filip Kauffeldt"

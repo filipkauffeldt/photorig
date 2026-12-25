@@ -42,20 +42,6 @@ pub(crate) enum PublishError {
 }
 
 impl PublishError {
-    /// Whether this is the fault of one head's files, so that the others can still be listed.
-    pub(crate) fn is_of_one_build(&self) -> bool {
-        matches!(
-            self,
-            Self::WrongBuild { .. }
-                | Self::UnknownInstaller(_)
-                | Self::TooLarge { .. }
-                | Self::NoInstallers
-                | Self::Unreadable { .. }
-                | Self::NotOneOfEach
-                | Self::BuiltInTheFuture
-        )
-    }
-
     pub(crate) fn file(path: &std::path::Path) -> impl FnOnce(std::io::Error) -> Self {
         let path = path.to_owned();
         move |source| Self::File { path, source }

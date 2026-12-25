@@ -2,9 +2,7 @@ use std::io::Read;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use photorig_update::{
-    DevBuild, DevFile, DevIdentity, DevList, DevSource, LARGEST_DEV_FILE, dev_release_tag,
-};
+use photorig_update::{DevBuild, DevFile, DevIdentity, DevList, LARGEST_DEV_FILE, dev_release_tag};
 use sha2::{Digest, Sha256};
 
 use crate::collect::{FILES_FOLDER, LIST_FILE};
@@ -22,9 +20,8 @@ pub(crate) fn write_list_of_one_build(
 ) -> Result<(), PublishError> {
     let files = installers_in(installers)?;
     let build = take_into_the_list(out, identity, 1, &files)?;
-    let main = (identity.source == DevSource::Main).then_some(build);
     let release = dev_release_tag(0, 1);
-    write_list(out, &DevList::new(seconds_now(), release, main, Vec::new()))
+    write_list(out, &DevList::new(seconds_now(), release, Some(build)))
 }
 
 /// Copies the installers to `<out>/files` under names that say which build they are, and lists
@@ -39,8 +36,7 @@ pub(crate) fn take_into_the_list(
     std::fs::create_dir_all(&folder).map_err(PublishError::file(&folder))?;
     let commit = identity.commit.get(..SHORT_COMMIT_DIGITS);
     let start = format!(
-        "photorig-dev-{}-{}-{run}",
-        identity.source,
+        "photorig-dev-main-{}-{run}",
         commit.unwrap_or(&identity.commit)
     );
     let mut files = Vec::new();

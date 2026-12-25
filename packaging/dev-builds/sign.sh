@@ -17,7 +17,7 @@ sign() {
   rm "$1.sig"
 }
 
-unsigned=$(jq -r '[.main, .pull_requests[].build][] | select(. != null) | .files[]
+unsigned=$(jq -r '.main | select(. != null) | .files[]
   | select(.signature == "") | .name' "$list" | tr -d '\r')
 for name in $unsigned; do
   signature=$(sign "$folder/files/$name")

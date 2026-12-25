@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Switches an installed PhotoRig Dev to the build the local list has: first with a file changed
+# Updates an installed PhotoRig Dev to the build the local list has: first with a file changed
 # after it was listed, which the app must refuse and still start afterwards, then with the file as
 # it was listed. Needs PHOTORIG_TEST_UPDATES.
 #

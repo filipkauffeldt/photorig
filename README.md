@@ -79,7 +79,7 @@ There are three apps. They install and run side by side, and each has its own se
 | App | What it is | Icon | Data folder |
 | --- | --- | --- | --- |
 | PhotoRig | the releases | white | `photorig` |
-| PhotoRig Dev | builds of main and of pull requests | blue | `photorig-dev` |
+| PhotoRig Dev | builds of main | blue | `photorig-dev` |
 | PhotoRig Local | anything you build yourself | orange | `photorig-local/<branch>` |
 
 Data folders are in `%APPDATA%` on Windows, `~/Library/Application Support` on macOS, and `~/.config` and `~/.local/share` on Linux.
@@ -105,18 +105,9 @@ The first time a branch runs, it takes PhotoRig Dev's settings, keyboard shortcu
 
 ### PhotoRig Dev
 
-Install it once from the newest [PhotoRig Dev](https://github.com/filipkauffeldt/photorig/releases?q=PhotoRig+Dev&expanded=true) pre-release, which holds a build of main and one of each open pull request from this repository. In **Settings**, **About**, pick a build and press **Switch**. It offers newer builds of the one you run, and main once your pull request is merged or closed. It is refreshed every 12 hours.
+Install it once from the newest [PhotoRig Dev](https://github.com/filipkauffeldt/photorig/releases?q=PhotoRig+Dev&expanded=true) pre-release, which holds a build of main. **Settings**, **About** shows the build you run and offers a newer one. It is refreshed every 12 hours. A pull request is tried with `cargo local`, as above.
 
-For a pull request that is not listed yet, open its **Checks**, then **Package**, and pick an installer under **Artifacts**. Or with the GitHub CLI:
-
-```sh
-gh run list --workflow package.yml --branch <branch>
-gh run download <run id> --name photorig-dev-updating-windows-x64-installer
-```
-
-A pull request's build is that branch's code, not reviewed, and it runs on your computer.
-
-When another branch has left saved state it cannot read, PhotoRig Dev keeps that under another name and starts over, with the upload destinations carried across and auto-send off.
+When it finds saved state it cannot read, PhotoRig Dev keeps that under another name and starts over, with the upload destinations carried across and auto-send off.
 
 ## Building from source
 

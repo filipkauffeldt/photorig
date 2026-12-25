@@ -8,7 +8,7 @@ name: Update test
 #
 # When the change touches the updater, each job does the same for PhotoRig Dev: two builds of main,
 # a list of the newer one signed with the throwaway key, a download changed after listing that must
-# be refused, and the switch.
+# be refused, and the update.
 on:
   workflow_call:
   workflow_dispatch:
@@ -84,7 +84,7 @@ jobs:
       - name: PhotoRig Dev carries its key and address
         if: needs.changes.outputs.updater == 'true'
         run: packaging/update-test/check-dev-feed.sh target/release/photorig-dev present
-      - name: Switch the installed Dev build
+      - name: Update the installed Dev build
         if: needs.changes.outputs.updater == 'true'
         run: |
           packaging/update-test/test-dev.sh macos "$RUNNER_TEMP/dev/feed/files" \
@@ -130,7 +130,7 @@ jobs:
       - name: PhotoRig Dev carries its key and address
         if: needs.changes.outputs.updater == 'true'
         run: packaging/update-test/check-dev-feed.sh target/release/photorig-dev.exe present
-      - name: Switch the installed Dev build
+      - name: Update the installed Dev build
         if: needs.changes.outputs.updater == 'true'
         run: |
           packaging/update-test/test-dev.sh windows "$RUNNER_TEMP/dev/feed/files" \
@@ -185,7 +185,7 @@ jobs:
       - name: PhotoRig Dev carries its key and address
         if: needs.changes.outputs.updater == 'true'
         run: packaging/update-test/check-dev-feed.sh target/release/photorig-dev present
-      - name: Switch the AppImage Dev build
+      - name: Update the AppImage Dev build
         if: needs.changes.outputs.updater == 'true'
         env:
           APPIMAGE_EXTRACT_AND_RUN: 1
@@ -193,7 +193,7 @@ jobs:
           packaging/update-test/test-dev.sh appimage "$RUNNER_TEMP/dev/feed/files" \
             "$RUNNER_TEMP"/dev/older/*-linux-x86_64.AppImage \
             "$(printf 'b%.0s' $(seq 40))" "$(printf 'a%.0s' $(seq 40))" "$RUNNER_TEMP/update-test.key.pub"
-      - name: Switch the rpm Dev build
+      - name: Update the rpm Dev build
         if: needs.changes.outputs.updater == 'true'
         run: |
           packaging/update-test/test-dev.sh rpm "$RUNNER_TEMP/dev/feed/files" \

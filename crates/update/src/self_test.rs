@@ -37,8 +37,8 @@ pub fn run_self_test_if_requested(
     let report = requested_self_test_report()?;
     let result = match dev_build {
         Some(running) => {
-            report.write(&format!("started {} {}", running.source, running.commit));
-            switch_to_the_listed_main(&report, running)
+            report.write(&format!("started main {}", running.commit));
+            update_to_the_listed_main(&report, running)
         }
         None => {
             report.write(&format!("started {running_version}"));
@@ -79,7 +79,7 @@ fn update_to_the_test_feed(
     Ok(())
 }
 
-fn switch_to_the_listed_main(
+fn update_to_the_listed_main(
     report: &SelfTestReport,
     running: &DevIdentity,
 ) -> Result<(), UpdateError> {

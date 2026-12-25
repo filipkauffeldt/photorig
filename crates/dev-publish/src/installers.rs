@@ -2,7 +2,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use photorig_update::{DevIdentity, DevSource, LARGEST_DEV_FILE};
+use photorig_update::{DevIdentity, LARGEST_DEV_FILE};
 
 use crate::error::PublishError;
 
@@ -93,22 +93,19 @@ pub(crate) fn are_one_of_each(installers: &[Installer]) -> bool {
         })
 }
 
-/// The identity all of them carry, which has to be a build of this source at this commit.
+/// The identity all of them carry, which has to be a build of main at this commit.
 pub(crate) fn identity_of(
     installers: &[Installer],
-    source: DevSource,
     commit: &str,
 ) -> Result<DevIdentity, PublishError> {
     let mut shared: Option<DevIdentity> = None;
     for installer in installers {
         let identity = DevIdentity::found_in(&program_in(installer)?).filter(|identity| {
-            identity.source == source
-                && identity.commit == commit
-                && shared.as_ref().is_none_or(|shared| shared == identity)
+            identity.commit == commit && shared.as_ref().is_none_or(|shared| shared == identity)
         });
         shared = Some(identity.ok_or_else(|| PublishError::WrongBuild {
             path: installer.path.clone(),
-            expected: format!("{source} at {commit}"),
+            expected: format!("main at {commit}"),
         })?);
     }
     shared.ok_or(PublishError::NoInstallers)
@@ -249,17 +246,6 @@ mod tests {
         ] {
             assert_eq!(Format::of(name), expected, "{name}");
         }
-    }
-
-    #[test]
-    fn an_appimage_too_short_to_be_one_leaves_out_only_its_own_build() {
-        let folder = tempfile::tempdir().unwrap();
-        let path = folder.path().join("photorig-dev-x-linux-x86_64.AppImage");
-        std::fs::write(&path, b"\x7fELF").unwrap();
-
-        let problem = squashfs_offset_of(&path).unwrap_err();
-
-        assert!(problem.is_of_one_build(), "{problem}");
     }
 
     #[test]

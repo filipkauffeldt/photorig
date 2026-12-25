@@ -4,19 +4,19 @@ use std::process::{Command, Stdio};
 
 use photorig_core::Channel;
 use photorig_update::{
-    DevBuild, DevList, DevPullRequest, DevSource, LARGEST_DEV_FILE, UpdateError, UpdateFeed,
-    dev_address_and_key, dev_release_tag, fetch_dev_list, plain_title,
+    DevBuild, DevList, LARGEST_DEV_FILE, UpdateError, UpdateFeed, dev_address_and_key,
+    dev_release_tag, fetch_dev_list,
 };
 
 use crate::assemble::{seconds_now, take_into_the_list, write_list};
 use crate::error::PublishError;
-use crate::github::{self, Artifact, PullRequest};
+use crate::github::{self, Artifact};
 use crate::installers::{Format, are_one_of_each, identity_of, installers_in};
 
 pub(crate) const FILES_FOLDER: &str = "files";
 pub(crate) const LIST_FILE: &str = "list.json";
-// A run whose builds carry an identity names its artifacts so. An older run's can't be offered:
-// switching to one would strand whoever did.
+// A run whose builds carry an identity names its artifacts so. One without could never update
+// itself again.
 const ARTIFACT_NAMES: [&str; 3] = [
     "photorig-dev-updating-macos-arm64-dmg",
     "photorig-dev-updating-windows-x64-installer",
@@ -51,69 +51,38 @@ pub(crate) fn collect(out: &Path) -> Result<(), PublishError> {
         repository,
         out: out.to_owned(),
     };
-    let list = publication.list_the_open_builds()?;
+    let list = publication.list_the_build_of_main()?;
     write_list(out, &list)?;
     report(&list, publication.has_changed(&list))
 }
 
 impl Publication {
-    fn list_the_open_builds(&self) -> Result<DevList, PublishError> {
-        let pulls = github::open_pull_requests(&self.repository)?;
-        let pulls = github::own_pull_requests(&self.repository, pulls);
-        let main = self.build_of(DevSource::Main, None)?;
-        let mut listed = Vec::new();
-        for pull in &pulls {
-            listed.push(self.list_pull_request(pull)?);
-        }
+    fn list_the_build_of_main(&self) -> Result<DevList, PublishError> {
+        let main = self.build_of_main()?;
         let release = self.release.clone();
-        Ok(DevList::new(seconds_now(), release, main, listed))
+        Ok(DevList::new(seconds_now(), release, main))
     }
 
-    fn list_pull_request(&self, pull: &PullRequest) -> Result<DevPullRequest, PublishError> {
-        let source = DevSource::PullRequest(pull.number);
-        Ok(DevPullRequest {
-            number: pull.number,
-            title: plain_title(&pull.title),
-            build: self.build_of(source, Some(pull.head_commit()))?,
-        })
-    }
-
-    fn build_of(
-        &self,
-        source: DevSource,
-        head_commit: Option<&str>,
-    ) -> Result<Option<DevBuild>, PublishError> {
-        let runs = github::package_runs(&self.repository, head_commit)?;
-        let Some(run) = github::package_run_of(&self.repository, source, head_commit, &runs) else {
+    // Bad files stop the run, which leaves the published list as it is.
+    fn build_of_main(&self) -> Result<Option<DevBuild>, PublishError> {
+        let runs = github::package_runs_of_main(&self.repository)?;
+        let Some(run) = github::package_run_of_main(&self.repository, &runs) else {
             return Ok(None);
         };
-        if let Some(published) = self.published_build(source, &run.head_sha, run.id) {
-            return Ok(Some(published));
-        }
-        match self.download_build(source, &run.head_sha, run.id) {
-            Ok(build) => Ok(build),
-            // One head's bad files leave that head out, not everyone's updates.
-            Err(problem) if problem.is_of_one_build() => {
-                println!("::warning::{source} is left out: {problem}");
-                Ok(None)
-            }
-            Err(failure) => Err(failure),
+        match self.published_build(&run.head_sha, run.id) {
+            Some(published) => Ok(Some(published)),
+            None => self.download_build(&run.head_sha, run.id),
         }
     }
 
-    fn published_build(&self, source: DevSource, commit: &str, run: u64) -> Option<DevBuild> {
-        let build = self.previous.as_ref()?.build_of(source)?;
+    fn published_build(&self, commit: &str, run: u64) -> Option<DevBuild> {
+        let build = self.previous.as_ref()?.main.as_ref()?;
         let is_still_there =
             (build.files.iter()).all(|file| self.published_files.contains(&file.name));
         (build.commit == commit && build.run == run && is_still_there).then(|| build.clone())
     }
 
-    fn download_build(
-        &self,
-        source: DevSource,
-        commit: &str,
-        run: u64,
-    ) -> Result<Option<DevBuild>, PublishError> {
+    fn download_build(&self, commit: &str, run: u64) -> Result<Option<DevBuild>, PublishError> {
         let artifacts = github::artifacts_of(&self.repository, run)?;
         let Some(artifacts) = the_installer_artifacts(&artifacts) else {
             return Ok(None);
@@ -129,7 +98,7 @@ impl Publication {
         if !are_one_of_each(&installers) {
             return Err(PublishError::NotOneOfEach);
         }
-        let identity = identity_of(&installers, source, commit)?;
+        let identity = identity_of(&installers, commit)?;
         // Such a build would take every list to be older than itself, and stay.
         if identity.built > seconds_now() + CLOCK_SLACK_SECONDS {
             return Err(PublishError::BuiltInTheFuture);
@@ -139,7 +108,8 @@ impl Publication {
 
     fn has_changed(&self, list: &DevList) -> bool {
         (self.previous.as_ref()).is_none_or(|previous| {
-            previous.main != list.main || previous.pull_requests != list.pull_requests
+            // A list from before PhotoRig Dev held only main is replaced even if main is the same.
+            previous.main != list.main || !previous.pull_requests.is_empty()
         })
     }
 }
@@ -241,17 +211,9 @@ fn published_files(repository: &str, release: &str) -> Result<Vec<String>, Publi
 
 // The run's summary, and whether the jobs that sign and publish have anything to do.
 fn report(list: &DevList, changed: bool) -> Result<(), PublishError> {
-    let builds = std::iter::once(("main".to_owned(), list.main.as_ref())).chain(
-        (list.pull_requests.iter()).map(|pull| {
-            let name = format!("#{}", pull.number);
-            (name, pull.build.as_ref())
-        }),
-    );
-    for (name, build) in builds {
-        match build {
-            Some(build) => println!("{name}: {} from run {}", build.commit, build.run),
-            None => println!("{name}: no build"),
-        }
+    match &list.main {
+        Some(build) => println!("main: {} from run {}", build.commit, build.run),
+        None => println!("main: no build"),
     }
     println!("changed: {changed}");
     let Some(output) = std::env::var_os("GITHUB_OUTPUT") else {

@@ -17,13 +17,8 @@ on:
         type: string
         required: false
         default: ''
-      build-source:
-        description: main or pr-<number>, for a PhotoRig Dev that updates itself
-        type: string
-        required: false
-        default: ''
       build-commit:
-        description: The commit that build-source stands for, in full
+        description: The commit of main, in full, for a PhotoRig Dev that updates itself
         type: string
         required: false
         default: ''
@@ -45,12 +40,11 @@ env:
   # installs over any other; see packaging/channels/dev.toml.
   PACKAGER_VERSION: ${{ inputs.release-tag != '' && inputs.version || '0.0.0-dev' }}
   # Compiled into PhotoRig Dev by crates/app/build.rs; the release ignores them.
-  PHOTORIG_BUILD: ${{ inputs.build-source }}
   PHOTORIG_BUILD_COMMIT: ${{ inputs.build-commit }}
   PHOTORIG_BUILD_TIME: ${{ inputs.build-time }}
   # Builds that know what they are go under names of their own, which is all the Dev builds
-  # workflow takes: one without could not switch back.
-  ARTIFACT: ${{ inputs.release-tag != '' && 'photorig' || inputs.build-source != '' && 'photorig-dev-updating' || 'photorig-dev' }}
+  # workflow takes: one without could never update itself again.
+  ARTIFACT: ${{ inputs.release-tag != '' && 'photorig' || inputs.build-commit != '' && 'photorig-dev-updating' || 'photorig-dev' }}
 
 jobs:
   macos:
