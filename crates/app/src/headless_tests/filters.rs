@@ -95,12 +95,15 @@ fn a_right_click_hides_a_colour_and_a_click_shows_it_again() {
 }
 
 #[test]
-fn a_star_shows_that_rating_and_up() {
+fn a_star_shows_that_rating_and_up_and_the_popover_picks_an_exact_one() {
     let mut app = marked_app();
 
     app.click("filter-star-3");
-
     assert_eq!(app.state().browsing.order().visible(), [1, 4]);
+    app.click("detail-filter-button");
+    app.click("filter-rating-3");
+
+    assert_eq!(app.state().browsing.order().visible(), [4]);
 }
 
 #[test]

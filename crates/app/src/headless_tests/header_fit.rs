@@ -402,6 +402,8 @@ fn every_filter_row_is_inside_the_popover() {
         "filter-rejected",
         "filter-star-1",
         "filter-star-5",
+        "filter-rating-0",
+        "filter-rating-5",
         "filter-red",
         "filter-no-label",
     ] {
