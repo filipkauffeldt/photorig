@@ -4,11 +4,21 @@ name: Package
 # artifacts only: nothing is released or tagged. They are PhotoRig Dev, which installs beside the
 # released app, with the prerelease version 0.0.0-dev.g<short commit sha> in their file names and
 # About. Releases come from the Release workflow.
-# Only changes that can reach a package start this workflow: the website and the docs never do.
+# On main every change that can reach a package starts this workflow: the website and the docs
+# never do. A pull request starts it only when it changes the packaging, the updater, the
+# dependencies or the build: main packages every other change once it is merged.
 on:
   pull_request:
     paths:
-      - 'crates/**'
+      - 'crates/*/Cargo.toml'
+      - 'crates/*/build.rs'
+      - 'crates/update/**'
+      - 'crates/dev-publish/**'
+      - 'crates/core/src/channel.rs'
+      - 'crates/app/src/build_info.rs'
+      - 'crates/app/src/dev_builds.rs'
+      - 'crates/app/src/update_source.rs'
+      - 'crates/app/src/state/updates.rs'
       - 'assets/**'
       - 'packaging/**'
       - 'LICENSE'
