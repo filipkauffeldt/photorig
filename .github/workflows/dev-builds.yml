@@ -61,6 +61,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: dev-builds
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Build the collector
         run: cargo build --release --locked -p photorig-dev-publish
       - name: Collect the build of main

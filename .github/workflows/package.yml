@@ -39,7 +39,8 @@ on:
 
 concurrency:
   group: package-${{ github.ref }}
-  cancel-in-progress: true
+  # A run of main always finishes: it fills the caches that pull requests start from.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
@@ -94,6 +95,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: dev-builds
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: actions/download-artifact@v8
         with:
           pattern: photorig-dev-updating-*
