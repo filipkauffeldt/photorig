@@ -8,7 +8,6 @@ use crate::capture_time::Endian;
 use crate::capture_time::{
     redo_capture_time_shift, shift_capture_time, undo_capture_time_shift, xmp_capture_time,
 };
-use crate::crop::Crop;
 use crate::dng::tests::{dng, dng_beside, iim_block, packet, short, tiff_holding};
 use crate::dng::{IPTC_TAG, ORIENTATION_TAG, XMP_TAG, writable_first_directory};
 use crate::photo::{read_photo_metadata, write_metadata_change, write_photo_metadata};
@@ -134,43 +133,6 @@ fn contact_details_inside_and_beside_a_dng_are_read_and_saved_member_by_member()
     assert_eq!(read().unshown_contact_info, None);
     assert_eq!(read().fields.creator_city.as_deref(), Some("Written"));
     assert!(!sidecar().contains("pager"));
-}
-
-#[test]
-fn no_crop_is_written_into_a_dng_or_the_sidecar_beside_it() {
-    let beside = packet("<crs:HasCrop>False</crs:HasCrop>");
-    for sidecar in [None, Some(beside.as_str())] {
-        let file = without_iim(&packet(""));
-        let (folder, path) = dng_beside(&file, sidecar);
-        let cropped = |metadata: &mut PhotoMetadata| {
-            metadata.crop = Some(Crop {
-                left: 0.1,
-                top: 0.2,
-                right: 0.9,
-                bottom: 0.8,
-                angle_degrees: 1.0,
-            });
-        };
-        let sidecar_now = || fs::read_to_string(sidecar_of_the_dng(folder.path())).ok();
-
-        edit(&path, cropped).unwrap();
-        let mut whole = read_photo_metadata(&path).unwrap();
-        cropped(&mut whole);
-        write_photo_metadata(&path, &whole).unwrap();
-
-        assert_eq!(fs::read(&path).unwrap(), file, "{sidecar:?}");
-        assert_eq!(sidecar_now().as_deref(), sidecar);
-
-        edit(&path, |metadata| {
-            cropped(metadata);
-            metadata.tagged = true;
-        })
-        .unwrap();
-
-        assert!(read_photo_metadata(&path).unwrap().tagged, "{sidecar:?}");
-        assert_eq!(read_photo_metadata(&path).unwrap().crop, None);
-        assert_eq!(sidecar_now().as_deref(), sidecar);
-    }
 }
 
 #[test]

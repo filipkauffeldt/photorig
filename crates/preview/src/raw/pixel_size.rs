@@ -10,13 +10,14 @@ pub(super) fn read_pixel_size(
     directories: &Directories,
     previews: &[Preview],
 ) -> Result<Option<(u32, u32)>> {
+    // why: a DNG's crop is a fraction of this frame, and its Exif can describe the whole sensor
+    if let Some(frame) = read_dng_frame_size(source, directories)? {
+        return Ok(Some(frame));
+    }
     if let Some(stated) = read_exif_pixel_dimensions(source, directories)? {
         return Ok(Some(stated));
     }
     if let Some(cropped) = read_vendor_crop_size(source, directories)? {
-        return Ok(Some(cropped));
-    }
-    if let Some(cropped) = read_dng_default_crop_size(source, directories)? {
         return Ok(Some(cropped));
     }
     Ok(largest_jpeg_size(previews))
@@ -48,20 +49,21 @@ fn read_vendor_crop_size(
     Ok(plausible(cropped))
 }
 
-fn read_dng_default_crop_size(
+fn read_dng_frame_size(
     source: &mut impl Source,
     directories: &Directories,
 ) -> Result<Option<(u32, u32)>> {
     let tiff = directories.tiff;
-    if let Some(cropped) = read_full_resolution_crop_size(source, tiff, &directories.main_ifd)? {
-        return Ok(Some(cropped));
+    let is_dng = directories.main_ifd.entry(tag::DNG_VERSION).is_some();
+    if let Some(frame) = read_full_resolution_frame(source, tiff, &directories.main_ifd, is_dng)? {
+        return Ok(Some(frame));
     }
     for offset in sub_ifd_offsets(source, tiff, &directories.main_ifd)? {
         let Some(sub_ifd) = none_if_damaged(tiff.read_ifd(source, offset))? else {
             continue;
         };
-        if let Some(cropped) = read_full_resolution_crop_size(source, tiff, &sub_ifd)? {
-            return Ok(Some(cropped));
+        if let Some(frame) = read_full_resolution_frame(source, tiff, &sub_ifd, is_dng)? {
+            return Ok(Some(frame));
         }
     }
     Ok(None)
@@ -75,15 +77,67 @@ fn sub_ifd_offsets(source: &mut impl Source, tiff: Tiff, ifd: &Ifd) -> Result<Ve
     Ok(offsets.unwrap_or_default())
 }
 
-fn read_full_resolution_crop_size(
+// DNG Specification, "DefaultCropSize" and "DefaultScale": the final picture is the default crop,
+// scaled. Without that tag it is the whole active area.
+fn read_full_resolution_frame(
+    source: &mut impl Source,
+    tiff: Tiff,
+    ifd: &Ifd,
+    is_dng: bool,
+) -> Result<Option<(u32, u32)>> {
+    if !is_full_resolution_image(source, tiff, ifd)? {
+        return Ok(None);
+    }
+    let mut frame = plausible(read_default_crop_size(source, tiff, ifd)?);
+    if frame.is_none() && is_dng {
+        frame = match plausible(read_active_area_size(source, tiff, ifd)?) {
+            Some(active_area) => Some(active_area),
+            None => plausible(read_image_size(source, tiff, ifd)?),
+        };
+    }
+    let Some(frame) = frame else {
+        return Ok(None);
+    };
+    Ok(plausible(Some(scaled_by_default_scale(
+        source, tiff, ifd, frame,
+    )?)))
+}
+
+fn read_active_area_size(
     source: &mut impl Source,
     tiff: Tiff,
     ifd: &Ifd,
 ) -> Result<Option<(u32, u32)>> {
-    match is_full_resolution_image(source, tiff, ifd)? {
-        true => Ok(plausible(read_default_crop_size(source, tiff, ifd)?)),
-        false => Ok(None),
-    }
+    let Some(entry) = ifd.entry(tag::ACTIVE_AREA) else {
+        return Ok(None);
+    };
+    let edges = none_if_damaged(tiff.read_unsigned_values(source, entry))?;
+    Ok(match edges.as_deref() {
+        Some(&[top, left, bottom, right]) => right.checked_sub(left).zip(bottom.checked_sub(top)),
+        _ => None,
+    })
+}
+
+fn read_image_size(source: &mut impl Source, tiff: Tiff, ifd: &Ifd) -> Result<Option<(u32, u32)>> {
+    let width = tiff.first_unsigned_value(source, ifd, tag::IMAGE_WIDTH)?;
+    let height = tiff.first_unsigned_value(source, ifd, tag::IMAGE_HEIGHT)?;
+    Ok(width.zip(height))
+}
+
+fn scaled_by_default_scale(
+    source: &mut impl Source,
+    tiff: Tiff,
+    ifd: &Ifd,
+    (width, height): (u32, u32),
+) -> Result<(u32, u32)> {
+    let scales = none_if_damaged(tiff.read_rationals(source, ifd, tag::DEFAULT_SCALE))?;
+    Ok(match scales.flatten().as_deref() {
+        Some(&[across, down]) => (
+            (f64::from(width) * across).round() as u32,
+            (f64::from(height) * down).round() as u32,
+        ),
+        _ => (width, height),
+    })
 }
 
 fn is_full_resolution_image(source: &mut impl Source, tiff: Tiff, ifd: &Ifd) -> Result<bool> {

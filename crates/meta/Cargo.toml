@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 photorig-core.workspace = true
+photorig-preview.workspace = true
 chrono.workspace = true
 encoding_rs = "0.8"
 serde.workspace = true
@@ -16,5 +17,4 @@ thiserror.workspace = true
 quick-xml = "0.38"
 
 [dev-dependencies]
-photorig-preview.workspace = true
 tempfile = "3"

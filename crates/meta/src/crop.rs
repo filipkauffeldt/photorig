@@ -156,6 +156,14 @@ fn state_no_crop(document: &mut XmlElement) {
     set_described_text(document, HAS_CROP_PROPERTY, "False");
 }
 
+/// Leaves the document saying nothing of a crop, for whatever else states one to be read.
+pub(crate) fn remove_crop_statement(document: &mut XmlElement) {
+    remove_properties_of_the_old_crop(document);
+    remove_described(document, CAMERA_RAW_NAMESPACE, |local| {
+        local == HAS_CROP_PROPERTY.local_name()
+    });
+}
+
 fn remove_properties_of_the_old_crop(document: &mut XmlElement) {
     remove_described(document, CAMERA_RAW_NAMESPACE, |local| {
         PROPERTIES_OF_ONE_CROP.contains(&local)
@@ -163,7 +171,7 @@ fn remove_properties_of_the_old_crop(document: &mut XmlElement) {
 }
 
 // Lightroom marks a picture it exported: the crop beside the mark is cut into the pixels.
-fn is_already_in_the_pixels(document: &XmlElement) -> bool {
+pub(crate) fn is_already_in_the_pixels(document: &XmlElement) -> bool {
     described_text(document, ALREADY_APPLIED_PROPERTY)
         .is_some_and(|text| text.trim().eq_ignore_ascii_case("true"))
 }

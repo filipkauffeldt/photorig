@@ -220,6 +220,56 @@ fn finds_the_dng_preview_in_a_sub_ifd_and_the_size_in_the_default_crop() {
     }
 }
 
+fn dng_of_a_sensor(frame_tags: Vec<(u16, TagValue)>) -> Vec<u8> {
+    let mut writer = TiffWriter::new(Little);
+    let mut sensor_tags = vec![
+        (NEW_SUBFILE_TYPE, TagValue::Long(vec![FULL_RESOLUTION])),
+        (tag::IMAGE_WIDTH, TagValue::Long(vec![6120])),
+        (tag::IMAGE_HEIGHT, TagValue::Long(vec![4016])),
+    ];
+    sensor_tags.extend(frame_tags);
+    let sensor_ifd = writer.append_ifd(sensor_tags, 0);
+    let exif_ifd = writer.append_ifd(
+        vec![
+            (tag::PIXEL_X_DIMENSION, TagValue::Long(vec![6120])),
+            (tag::PIXEL_Y_DIMENSION, TagValue::Long(vec![4016])),
+        ],
+        0,
+    );
+    let main_ifd = writer.append_ifd(
+        vec![
+            (NEW_SUBFILE_TYPE, TagValue::Long(vec![REDUCED_RESOLUTION])),
+            (tag::DNG_VERSION, TagValue::Undefined(vec![1, 4, 0, 0])),
+            (tag::SUB_IFDS, TagValue::Long(vec![sensor_ifd])),
+            (tag::EXIF_IFD, TagValue::Long(vec![exif_ifd])),
+        ],
+        0,
+    );
+    writer.finish(main_ifd)
+}
+
+#[test]
+fn a_dngs_size_is_the_frame_its_crop_is_a_fraction_of() {
+    let active_area = || (tag::ACTIVE_AREA, TagValue::Long(vec![8, 16, 4008, 6016]));
+    let default_crop = || (tag::DEFAULT_CROP_SIZE, TagValue::Long(vec![5976, 3984]));
+    let tall_pixels = (tag::DEFAULT_SCALE, TagValue::Rational(vec![(1, 1), (3, 2)]));
+    let cases = [
+        (
+            "default crop",
+            vec![active_area(), default_crop()],
+            (5976, 3984),
+        ),
+        ("scaled", vec![default_crop(), tall_pixels], (5976, 5976)),
+        ("active area", vec![active_area()], (6000, 4000)),
+        ("whole image", vec![], (6120, 4016)),
+    ];
+    for (name, frame_tags, frame) in cases {
+        let info = RawInfo::from_bytes(&dng_of_a_sensor(frame_tags)).unwrap();
+
+        assert_eq!(info.pixel_size, Some(frame), "{name}");
+    }
+}
+
 const UNDEFINED: u16 = 7;
 const ASCII: u16 = 2;
 const JPG_FROM_RAW: u16 = 0x002E;

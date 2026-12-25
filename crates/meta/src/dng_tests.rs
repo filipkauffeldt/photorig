@@ -6,6 +6,7 @@ use photorig_core::Rating;
 
 use super::*;
 use crate::capture_time::xmp_capture_time;
+use crate::dng_crop::tests::dng_showing;
 use crate::dng_rewrite::{NewBlocks, rewritten_dng};
 use crate::iim::encode_iim;
 use crate::photo::read_photo_metadata;
@@ -172,7 +173,8 @@ fn a_dng_shows_the_crop_and_capture_time_inside_it_until_the_sidecar_states_othe
     let inside = packet(
         "<photoshop:DateCreated>2021-10-25T07:57:10.25</photoshop:DateCreated><crs:HasCrop>True</crs:HasCrop><crs:CropLeft>0.1</crs:CropLeft><crs:CropTop>0.1</crs:CropTop><crs:CropRight>0.9</crs:CropRight><crs:CropBottom>0.9</crs:CropBottom>",
     );
-    let (folder, path) = dng_beside(&dng(Endian::Little, &inside, &[]), None);
+    let file = dng_showing((1500, 1000), "A camera", "2026:12:01", &inside);
+    let (folder, path) = dng_beside(&file, None);
     assert_eq!(read_photo_metadata(&path).unwrap().crop.unwrap().left, 0.1);
     assert_eq!(
         xmp_capture_time(&path).unwrap().to_string(),
@@ -192,36 +194,8 @@ fn a_dng_shows_the_crop_and_capture_time_inside_it_until_the_sidecar_states_othe
     );
 }
 
-#[test]
-fn only_a_sidecar_crops_a_dng_whose_previews_adobe_rendered() {
-    let cropped = "<crs:HasCrop>True</crs:HasCrop><crs:CropLeft>0.1</crs:CropLeft><crs:CropTop>0.1</crs:CropTop><crs:CropRight>0.9</crs:CropRight><crs:CropBottom>0.9</crs:CropBottom>";
-    let cases = [
-        ("Adobe Photoshop Lightroom Classic", None, None),
-        ("Adobe DNG Converter", Some(packet(cropped)), Some(0.1)),
-        ("Another Developer 2.1", None, Some(0.1)),
-    ];
-    for (application, sidecar, left) in cases {
-        let file = tiff_holding(
-            Endian::Little,
-            &[
-                (XMP_TAG, 1, packet(cropped).into_bytes()),
-                (
-                    PREVIEW_APPLICATION_NAME_TAG,
-                    2,
-                    format!("{application}\0").into_bytes(),
-                ),
-            ],
-        );
-        let (_folder, path) = dng_beside(&file, sidecar.as_deref());
-
-        let read = read_photo_metadata(&path).unwrap();
-
-        assert_eq!(read.crop.map(|crop| crop.left), left, "{application}");
-    }
-}
-
 fn rewrite_ignoring_damage(file: &[u8]) {
-    let _ = rewritten_dng(file, |existing| {
+    let _ = rewritten_dng(file, |_, existing| {
         existing.whole_xmp_document()?;
         Ok(NewBlocks {
             xmp_packet: Some(packet("").into_bytes()),

@@ -1,3 +1,5 @@
+use crate::dng_crop::DngCropRefusal;
+
 pub type Result<T> = std::result::Result<T, MetaError>;
 
 #[derive(Debug, thiserror::Error)]
@@ -60,6 +62,8 @@ pub enum MetaError {
     DngKeptChanging,
     #[error("the DNG did not read back as written")]
     DngWriteUnverified,
+    #[error(transparent)]
+    DngCropRefused(#[from] DngCropRefusal),
     #[error("unknown metadata field {name}")]
     UnknownField { name: String },
     #[error("metadata file not found: {path}")]

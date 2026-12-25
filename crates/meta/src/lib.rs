@@ -7,6 +7,7 @@ mod crop;
 mod digital_source;
 mod dng;
 mod dng_complete;
+mod dng_crop;
 mod dng_metadata;
 mod dng_rewrite;
 mod error;
@@ -51,7 +52,11 @@ pub use codes::{
 };
 pub use crop::{CAMERA_RAW_NAMESPACE, Crop};
 pub use digital_source::{DIGITAL_SOURCE_TYPES, digital_source_type_name};
-pub use dng_metadata::{DngCopy, dng_copy_with_metadata, dng_states_a_rating};
+pub use dng_crop::DngCropRefusal;
+pub use dng_metadata::{
+    DngCopy, crop_kept_off_the_dng_preview, dng_copy_with_metadata, dng_crop_refusal,
+    dng_states_a_rating,
+};
 pub use error::{MetaError, Result};
 pub use exif::{ExifByteOrder, ExifColorSpace, ExifFacts, encode_exif_tiff};
 pub use expand::{

@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use photorig_core::{ImageId, ImageRecord};
+use photorig_meta::{DngCropRefusal, dng_crop_refusal};
 use photorig_preview::{RawFile, jpeg_frame_size};
 
 use crate::facts::{is_jpeg, read_jpeg_header};
@@ -12,14 +13,18 @@ const SAME_SHAPE_WITHIN: f64 = 0.01;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum CropRefusal {
-    #[error("Can't crop DNG yet")]
-    Dng,
     #[error("No picture to crop")]
     NoPicture,
     #[error("Can't crop: the RAW and the JPEG have different shapes")]
     DifferentShapes,
     #[error("Can't crop: the preview doesn't show the whole RAW frame")]
     PreviewNotWholeFrame,
+    #[error("Can't crop: this preview is already cropped")]
+    PreviewAlreadyCropped,
+    #[error("Can't crop: the preview may already be cropped")]
+    PreviewMayBeCropped,
+    #[error("Can't crop: the crop is part of the image")]
+    CropAlreadyApplied,
 }
 
 pub(crate) struct CropPictureRequest {
@@ -42,14 +47,20 @@ pub(crate) fn crop_picture_worker(
     })
 }
 
-pub(crate) fn refusal_by_name(path: &Path) -> Option<CropRefusal> {
-    let is_dng = path
-        .extension()
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("dng"));
-    is_dng.then_some(CropRefusal::Dng)
+// why: what is wrong with a DNG's preview only reading it can tell; none for any other file
+fn dng_refusal(path: &Path) -> Option<CropRefusal> {
+    dng_crop_refusal(path).map(|refusal| match refusal {
+        DngCropRefusal::NoWholePreview => CropRefusal::PreviewNotWholeFrame,
+        DngCropRefusal::PreviewAlreadyCropped => CropRefusal::PreviewAlreadyCropped,
+        DngCropRefusal::PreviewMayBeCropped => CropRefusal::PreviewMayBeCropped,
+        DngCropRefusal::CropAlreadyApplied => CropRefusal::CropAlreadyApplied,
+    })
 }
 
 pub(crate) fn read_picture_to_crop(record: &ImageRecord) -> Result<(u32, u32), CropRefusal> {
+    if let Some(refusal) = dng_refusal(&record.path) {
+        return Err(refusal);
+    }
     match is_jpeg(&record.path) {
         true => jpeg_size(&record.path),
         false => read_raw_picture_to_crop(record),
@@ -91,7 +102,10 @@ fn have_the_same_shape(one: (u32, u32), other: (u32, u32)) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    use std::path::PathBuf;
+
+    use photorig_meta::Crop;
     use photorig_preview::{RgbaImage, encode_jpeg};
 
     use super::*;
@@ -105,6 +119,34 @@ mod tests {
             pixels: [90, 90, 90, 255].repeat((width * height) as usize),
         };
         encode_jpeg(&grey, 80).unwrap()
+    }
+
+    pub(crate) fn dng_with_preview(folder: &Path, (width, height): (u32, u32)) -> PathBuf {
+        let path = folder.join("a.DNG");
+        let preview = jpeg(width, height);
+        let dng = raw_with_recorded_size_and_previews(1, (600, 400), &[&preview]);
+        std::fs::write(&path, dng).unwrap();
+        path
+    }
+
+    pub(crate) const WIDE_CROP: Crop = Crop {
+        left: 0.0,
+        top: 0.0775,
+        right: 1.0,
+        bottom: 0.9225,
+        angle_degrees: 0.0,
+    };
+
+    pub(crate) fn dng_with_the_wide_crop_cut_into_its_preview(folder: &Path) -> PathBuf {
+        let path = dng_with_preview(folder, (600, 338));
+        let sidecar = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/">
+            <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+            <rdf:Description xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
+                crs:HasCrop="True" crs:CropLeft="0" crs:CropTop="0.0775" crs:CropRight="1"
+                crs:CropBottom="0.9225" crs:CropAngle="0"/>
+            </rdf:RDF></x:xmpmeta>"#;
+        std::fs::write(folder.join("a.xmp"), sidecar).unwrap();
+        path
     }
 
     fn raw_and_jpeg(
