@@ -5,6 +5,7 @@ use photorig_core::Rating;
 use photorig_meta::{PhotoMetadata, read_photo_metadata, write_photo_metadata};
 
 use super::*;
+use crate::headless_tests::unplugged_folders::rename_once_released;
 use crate::state::Filter;
 
 const PHOTOS: &[(&str, &str, &str)] = &[
@@ -432,7 +433,7 @@ fn refreshing_a_folder_that_is_gone_says_so_and_dims_its_row() {
     let mut app = open(&folder);
     let path = folder.path().to_owned();
     let moved = path.with_extension("moved");
-    std::fs::rename(&path, &moved).unwrap();
+    rename_once_released(&path, &moved);
 
     app.press(Key::Function(5));
     app.wait_for_the_refresh();

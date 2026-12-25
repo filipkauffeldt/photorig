@@ -49,7 +49,7 @@ impl Drive {
 }
 
 // Windows refuses to rename a folder while a background reader still has one of its files open.
-fn rename_once_released(from: &Path, to: &Path) {
+pub(super) fn rename_once_released(from: &Path, to: &Path) {
     let deadline = Instant::now() + Duration::from_secs(10);
     while let Err(refusal) = std::fs::rename(from, to) {
         assert!(Instant::now() < deadline, "{}: {refusal}", from.display());
