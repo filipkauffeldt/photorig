@@ -151,7 +151,7 @@ pub(crate) mod tests {
         encode_jpeg(&grey, 80).unwrap()
     }
 
-    // As a camera set to another shape saves them: the raw whole, the JPEG cut to the framing.
+    // why: a camera set to another shape keeps the raw whole and cuts only the JPEG
     pub(crate) fn framed_pair(folder: &Path) -> [PathBuf; 2] {
         let pair = [folder.join("a.DNG"), folder.join("a.jpg")];
         std::fs::write(&pair[0], dng_framed_in_the_middle(1)).unwrap();

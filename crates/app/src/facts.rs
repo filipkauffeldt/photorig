@@ -287,7 +287,6 @@ pub(crate) mod tests {
         angle_degrees: 0.0,
     };
 
-    // A 600 by 400 DNG whose DefaultUserCrop asks for FRAMED_IN_THE_MIDDLE.
     pub(crate) fn dng_framed_in_the_middle(orientation: u16) -> Vec<u8> {
         let grey = RgbaImage {
             width: 600,

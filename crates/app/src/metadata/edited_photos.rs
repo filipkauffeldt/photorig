@@ -426,7 +426,7 @@ impl EditedPhotos {
         if was_the_raw_alone {
             carried = carried.without(MetadataPart::Orientation);
         }
-        // Neither way: each half's crop is a part of its own picture.
+        // why: each half's crop is a part of its own picture, so it is carried neither way
         if read.jpeg_is_cut_by_the_camera {
             carried = carried.without(MetadataPart::Crop);
         }

@@ -111,7 +111,7 @@ fn exif_of(shot: u8, preview: &[u8], in_camera: InCamera) -> Vec<u8> {
         }
         tags.push((0x8769, Value::Long(exif_start)));
         if in_camera.framed {
-            // DNGVersion, and DefaultUserCrop asking for FRAMED_IN_THE_MIDDLE.
+            // why: DNGVersion lets DefaultUserCrop frame it as FRAMED_IN_THE_MIDDLE
             tags.push((0xC612, Value::Bytes(vec![1, 4, 0, 0])));
             tags.push((0xC7B5, Value::Fractions([1, 2, 9, 8], 10)));
         }

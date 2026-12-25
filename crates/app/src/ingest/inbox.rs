@@ -9,7 +9,7 @@ use super::media::Media;
 use crate::metadata::HalvesRead;
 use crate::problem::Problem;
 
-// Read off the UI thread, for the landing that follows.
+// why: read on the event thread, so the UI thread opens no file when one lands
 #[derive(Debug, Default)]
 pub(crate) struct ReadOnArrival {
     pub(crate) halves: Option<Box<HalvesRead>>,
