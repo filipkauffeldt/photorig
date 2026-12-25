@@ -339,6 +339,14 @@
     {
       "chord": "alt+c",
       "action": "Crop"
+    },
+    {
+      "chord": "shift+c",
+      "action": "CopyCrop"
+    },
+    {
+      "chord": "shift+v",
+      "action": "PasteCrop"
     }
   ],
   "actionNames": {
@@ -399,6 +407,8 @@
     "RotateLeft": "Rotate left",
     "RotateRight": "Rotate right",
     "Crop": "Crop",
+    "CopyCrop": "Copy crop",
+    "PasteCrop": "Paste crop",
     "Undo": "Undo",
     "Redo": "Redo",
     "Search": "Search",

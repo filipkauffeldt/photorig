@@ -14,6 +14,9 @@ mod code_viewer;
 mod compare;
 mod connection_trust;
 mod context_menu;
+mod crop_paste;
+#[cfg(test)]
+mod crop_paste_tests;
 mod crop_tool;
 mod cropping;
 mod default_upload;

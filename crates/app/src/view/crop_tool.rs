@@ -203,6 +203,7 @@ fn turning_zones(
 pub(super) fn crop_bar(
     tool: &CropTool,
     saved: &[CustomRatio],
+    holds_a_crop: bool,
     [width, stage_height]: [f32; 2],
 ) -> El {
     let mut popups = Vec::new();
@@ -216,10 +217,20 @@ pub(super) fn crop_bar(
         .center_y()
         .child(shapes)
         .children(is_saved.then(remove_ratio));
+    let shaping_width = shaping_width(tool.shape(), holds_a_crop);
+    let one_row_from = size::CROP_ONE_ROW.max(shaping_width + size::CROP_ONE_ROW_BESIDE_SHAPING);
+    let two_rows_from = size::CROP_TWO_ROWS.max(shaping_width + size::CROP_TWO_ROWS_BESIDE_SHAPING);
+    let clipboard = group("crop-clipboard")
+        .child(copy())
+        .children(holds_a_crop.then(paste));
     let shape = group("crop-shaping").child(picked).child(swap());
+    let (shape, clipboard_row) = match width >= shaping_width + 2.0 * size::SHEET_PAD {
+        true => (shape.child(clipboard), None),
+        false => (shape, Some(bar_row("crop-clipboard-row").child(clipboard))),
+    };
     let finish = group("crop-finishing").child(reset()).child(done());
     let rows = match width {
-        width if width >= size::CROP_ONE_ROW => vec![
+        width if width >= one_row_from => vec![
             bar_row("crop-row")
                 .child(shape)
                 .child(angle(tool))
@@ -227,7 +238,7 @@ pub(super) fn crop_bar(
                 .child(cut_size(tool))
                 .child(finish),
         ],
-        width if width >= size::CROP_TWO_ROWS => vec![
+        width if width >= two_rows_from => vec![
             bar_row("crop-first-row")
                 .child(shape)
                 .child(spacer())
@@ -237,14 +248,20 @@ pub(super) fn crop_bar(
                 .child(spacer())
                 .child(cut_size(tool)),
         ],
-        _ => vec![
-            bar_row("crop-first-row").child(shape),
-            bar_row("crop-second-row").child(angle(tool)),
-            bar_row("crop-third-row")
-                .child(cut_size(tool))
-                .child(spacer())
-                .child(finish),
-        ],
+        _ => [
+            Some(bar_row("crop-first-row").child(shape)),
+            clipboard_row,
+            Some(bar_row("crop-second-row").child(angle(tool))),
+            Some(
+                bar_row("crop-third-row")
+                    .child(cut_size(tool))
+                    .child(spacer())
+                    .child(finish),
+            ),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
     };
     col()
         .key(BAR)
@@ -254,6 +271,20 @@ pub(super) fn crop_bar(
         .gap(space::S)
         .children(rows)
         .children(popups)
+}
+
+fn shaping_width(shape: CropShape, holds_a_crop: bool) -> f32 {
+    let characters = shape.label().chars().count() as f32;
+    let name = characters * size::CROP_RATIO_CHARACTER + size::CROP_SHAPE_AROUND_NAME;
+    let remove = match shape {
+        CropShape::Custom(_) => size::CROP_REMOVE_RATIO,
+        _ => 0.0,
+    };
+    let buttons = match holds_a_crop {
+        true => 3.0,
+        false => 2.0,
+    };
+    name.max(size::CROP_RATIO_FIELD) + remove + buttons * size::CROP_BUTTON_AND_GAP
 }
 
 fn bar_row(key: &'static str) -> El {
@@ -420,7 +451,7 @@ fn cut_size(tool: &CropTool) -> El {
 }
 
 fn swap() -> El {
-    quiet_button("Swap", "crop-swap", |state| {
+    quiet_button("Swap", "crop-swap", |state, _| {
         state.change_crop_shape(|tool, _| {
             tool.swap();
             true
@@ -428,19 +459,35 @@ fn swap() -> El {
     })
 }
 
+fn copy() -> El {
+    quiet_button("Copy", "crop-copy", |state, transaction| {
+        // why: Rune moves a removed button's focus to the caption, where typing would land, and
+        // a focused button takes the Enter which keeps the crop.
+        transaction.blur();
+        state.copy_crop();
+    })
+}
+
+fn paste() -> El {
+    quiet_button("Paste", "crop-paste", |state, transaction| {
+        transaction.blur();
+        state.paste_crop_into_the_tool();
+    })
+}
+
 fn reset() -> El {
-    quiet_button("Reset", "crop-reset", |state| {
+    quiet_button("Reset", "crop-reset", |state, _| {
         on_tool(state, CropTool::reset)
     })
 }
 
-fn quiet_button(label: &str, key: &str, press: fn(&mut State)) -> El {
+fn quiet_button(label: &str, key: &str, press: fn(&mut State, &mut Tx)) -> El {
     Button::new(label)
         .variant(ButtonVariant::Ghost)
         .control_size(ControlSize::Small)
         .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
-            press(state);
+            press(state, transaction);
         })
         .build(kit())
         .key(key.to_owned())

@@ -58,6 +58,8 @@ pub(crate) const NAMED_ACTIONS: &[(Action, &str)] = &[
     (Action::RotateLeft, "Rotate left"),
     (Action::RotateRight, "Rotate right"),
     (Action::Crop, "Crop"),
+    (Action::CopyCrop, "Copy crop"),
+    (Action::PasteCrop, "Paste crop"),
     (Action::Undo, "Undo"),
     (Action::Redo, "Redo"),
     (Action::Search, "Search"),

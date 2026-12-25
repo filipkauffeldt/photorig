@@ -114,6 +114,8 @@ impl State {
             Action::SelectTagged => self.select_tagged(),
             Action::RotateLeft => self.rotate_targets(Turn::CounterClockwise, transaction),
             Action::RotateRight => self.rotate_targets(Turn::Clockwise, transaction),
+            Action::CopyCrop => self.copy_crop(),
+            Action::PasteCrop => self.paste_crop(transaction),
             Action::OpenInEditor => self.open_in_editor(transaction),
             Action::PlayVoiceMemo => return self.play_voice_memo(),
             Action::DeleteSelection => return self.open_delete_confirmation(),
@@ -254,7 +256,9 @@ impl State {
             self.photos.read_camera_orientation_if_unknown(index);
             self.photos.rotate(index, turn);
         }
-        self.save_marks_of(&pictures, |shown| MarkEdit::Orientation(shown.orientation));
+        self.save_marks_of(&pictures, |_, shown| {
+            MarkEdit::Orientation(shown.orientation)
+        });
     }
 }
 

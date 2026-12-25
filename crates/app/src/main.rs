@@ -9,6 +9,7 @@ mod clip_picture;
 mod config_files;
 mod contained_panic;
 mod crash_log;
+mod crop_clipboard;
 mod crop_frame;
 mod crop_geometry;
 mod crop_picture;

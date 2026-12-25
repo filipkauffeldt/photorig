@@ -1,18 +1,33 @@
+use std::collections::HashMap;
+
 use photorig_meta::Crop;
 
 use super::State;
-use crate::metadata::MarkEdit;
+use crate::metadata::{MarkEdit, StepId};
 
 impl State {
     pub(crate) fn crop_photo(&mut self, index: usize, crop: Option<Crop>) {
-        let Some(photo) = self.open_metadata(index) else {
-            return;
-        };
-        let crop = crop.and_then(Crop::as_written);
-        self.save_marks_of(&[index], |_| MarkEdit::Crop(crop));
-        if let Some(held) = self.metadata.crop(photo) {
-            self.photos.adopt_crop(photo, held);
+        if self.open_metadata(index).is_some() {
+            self.crop_photos(&[(index, crop)]);
         }
+    }
+
+    // The photos are open; all of them are one undo step.
+    pub(super) fn crop_photos(&mut self, crops: &[(usize, Option<Crop>)]) -> Option<StepId> {
+        let indices: Vec<usize> = crops.iter().map(|&(index, _)| index).collect();
+        let crop_of: HashMap<usize, Option<Crop>> = (crops.iter())
+            .map(|&(index, crop)| (index, crop.and_then(Crop::as_written)))
+            .collect();
+        let step = self.save_marks_of(&indices, |index, _| MarkEdit::Crop(crop_of[&index]));
+        for index in indices {
+            let Some(photo) = self.photos.record(index).map(|record| record.id) else {
+                continue;
+            };
+            if let Some(held) = self.metadata.crop(photo) {
+                self.photos.adopt_crop(photo, held);
+            }
+        }
+        step
     }
 }
 

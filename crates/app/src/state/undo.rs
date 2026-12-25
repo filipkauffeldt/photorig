@@ -37,6 +37,10 @@ impl State {
     }
 
     fn undo_latest_change(&mut self, transaction: &mut Tx) -> bool {
+        // Undoing an earlier step instead would leave the paste to land afterwards.
+        if self.cancel_the_crop_paste_being_read() {
+            return true;
+        }
         self.commit_typing();
         match self.metadata.next_to_undo() {
             None => false,

@@ -32,6 +32,7 @@ pub(crate) struct Toast {
     pub(crate) undo: Option<UndoTarget>,
     pub(crate) copies_diagnostics: bool,
     pub(crate) shows_hidden_crop: bool,
+    pub(crate) wraps_message: bool,
     shown_for: Duration,
     expires_at: Option<f64>,
 }
@@ -48,6 +49,7 @@ impl Toast {
             undo,
             copies_diagnostics: false,
             shows_hidden_crop: false,
+            wraps_message: false,
             shown_for: SHOWN_FOR,
             expires_at: None,
         }
@@ -65,6 +67,19 @@ impl Notices {
             None,
             Some(UndoTarget::Metadata(step)),
         ));
+    }
+
+    pub(in crate::state) fn show_crop_paste_toast(
+        &mut self,
+        message: String,
+        step: Option<StepId>,
+        offers_to_show_crops: bool,
+    ) {
+        self.toast = Some(Toast {
+            shows_hidden_crop: offers_to_show_crops,
+            wraps_message: true,
+            ..Toast::showing(message, None, step.map(UndoTarget::Metadata))
+        });
     }
 
     pub(in crate::state) fn show_file_undo_toast(&mut self, message: String) {
