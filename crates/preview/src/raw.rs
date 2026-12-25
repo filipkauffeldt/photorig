@@ -102,7 +102,11 @@ mod tag {
     pub(super) const EXPOSURE_BIAS: u16 = 0x9204;
     pub(super) const FOCAL_LENGTH: u16 = 0x920A;
     pub(super) const LENS_MODEL: u16 = 0xA434;
+    // Adobe DNG Specification, under each tag's name
+    pub(super) const DNG_VERSION: u16 = 0xC612;
+    pub(super) const DEFAULT_SCALE: u16 = 0xC61E;
     pub(super) const DEFAULT_CROP_SIZE: u16 = 0xC620;
+    pub(super) const ACTIVE_AREA: u16 = 0xC68D;
     pub(super) const NIKON_LENS_TYPE: u16 = 0x0083;
     pub(super) const NIKON_LENS_INFO: u16 = 0x0084;
     pub(super) const NIKON_SERIAL: u16 = 0x001D;
