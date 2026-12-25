@@ -21,6 +21,9 @@ pub const XMP_RIGHTS_NAMESPACE: &str = "http://ns.adobe.com/xap/1.0/rights/";
 
 const XPACKET_HEADER: &str = "<?xpacket begin=\"\u{feff}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n";
 const XPACKET_FOOTER: &str = "<?xpacket end=\"w\"?>\n";
+// XMP Specification Part 1, "Packet Padding": 2 to 4 KB of blanks, broken into lines.
+const PACKET_PADDING_BYTES: usize = 2048;
+const PADDING_LINE_BYTES: usize = 100;
 const LOWEST_TIFF_ORIENTATION: u16 = 1;
 const HIGHEST_TIFF_ORIENTATION: u16 = 8;
 const DEFAULT_LANGUAGE: &str = "x-default";
@@ -302,6 +305,26 @@ pub fn serialize_packet(document: &XmlElement) -> String {
         "{XPACKET_HEADER}{}{XPACKET_FOOTER}",
         serialize_document(document)
     )
+}
+
+/// A packet of `room` bytes where it fits in them with the padding a later save can use, and
+/// with that much padding after it where it does not.
+pub(crate) fn packet_with_padding(packet: &[u8], room: usize) -> Vec<u8> {
+    let Some(body) = packet.strip_suffix(XPACKET_FOOTER.as_bytes()) else {
+        return packet.to_vec();
+    };
+    let length = room.max(packet.len() + PACKET_PADDING_BYTES);
+    let padding = (0..length - packet.len()).map(|position| {
+        match position % PADDING_LINE_BYTES == PADDING_LINE_BYTES - 1 {
+            true => b'\n',
+            false => b' ',
+        }
+    });
+    body.iter()
+        .copied()
+        .chain(padding)
+        .chain(XPACKET_FOOTER.bytes())
+        .collect()
 }
 
 pub fn new_document() -> XmlElement {

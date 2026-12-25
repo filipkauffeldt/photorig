@@ -4,7 +4,7 @@ use std::sync::Arc;
 use photorig_core::{ImageRecord, MetadataFields, Orientation, is_heif_path, is_video_path};
 use photorig_meta::{
     CodeReplacementSet, Crop, ExpansionContext, crop_kept_off_the_dng_preview, existing_sidecar_of,
-    expand_hot_codes_then_variables, is_dng_path, is_tiff_path, sidecar_path_for,
+    expand_hot_codes_then_variables, is_dng_path, is_written_into, sidecar_path_for,
     takes_metadata_inside,
 };
 
@@ -226,9 +226,9 @@ fn original_with_its_sidecar(request: &SendRequest, source: PathBuf) -> Vec<Plan
     std::iter::once(original).chain(sidecar).collect()
 }
 
-// why: Lightroom ignores a sidecar beside a DNG or TIFF, so a template goes inside its copy
+// why: Lightroom ignores a sidecar beside a DNG, TIFF or PSD, so a template goes inside its copy
 fn takes_a_template_inside(source: &Path) -> bool {
-    is_dng_path(source) || (is_tiff_path(source) && takes_metadata_inside(source))
+    is_dng_path(source) || (is_written_into(source) && takes_metadata_inside(source))
 }
 
 fn planned_sidecar(request: &SendRequest, described: &Path) -> Option<PlannedFile> {
@@ -362,7 +362,7 @@ mod tests {
         WIDE_CROP, dng_with_the_wide_crop_cut_into_its_preview, framed_pair,
     };
     use crate::facts::tests::FRAMED_IN_THE_MIDDLE;
-    use crate::picture_file::tests::grey_tiff_of;
+    use crate::picture_file::tests::{grey_psd_of, grey_tiff_of};
     use crate::send::options::Transmit;
     use crate::state::tests::record_named;
 
@@ -433,7 +433,7 @@ mod tests {
     }
 
     #[test]
-    fn a_template_goes_inside_a_tiff_only_where_the_tiff_can_hold_it() {
+    fn a_template_goes_inside_a_tiff_or_psd_only_where_the_file_can_hold_it() {
         let folder = tempfile::tempdir().unwrap();
         let planned_for = |name: &str, bytes: &[u8]| {
             let mut tiff = scenario();
@@ -445,9 +445,11 @@ mod tests {
         let big_tiff = b"II+\0\x08\0\0\0";
 
         let held = planned_for("held.tif", &grey_tiff_of(4, 4, 0));
+        let held_psd = planned_for("held.psd", &grey_psd_of(4, 4, 0, None));
         let not_held = planned_for("big.tif", big_tiff);
 
         assert!(matches!(held.as_slice(), [Content::TemplatedCopy(_)]));
+        assert!(matches!(held_psd.as_slice(), [Content::TemplatedCopy(_)]));
         assert!(matches!(
             not_held.as_slice(),
             [Content::Original, Content::TemplatedSidecar(_)]

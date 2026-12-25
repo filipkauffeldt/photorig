@@ -1,8 +1,8 @@
-//! A TIFF's metadata (a DNG is one): read from inside it with its sidecar standing over that, and
-//! written into it, after which the sidecar gives up what was written.
+//! The metadata of a DNG, TIFF, PSD or PSB: read from inside it with its sidecar standing over
+//! that, and written into it, after which the sidecar gives up what was written.
 
 use std::fs::{self, File};
-use std::io::{Cursor, Read, Seek};
+use std::io::{self, Cursor, Read, Seek};
 use std::path::Path;
 
 use photorig_core::{Orientation, Rating};
@@ -23,10 +23,11 @@ use crate::photo::{
     change_xmp_file_metadata, changed_iim_block, fill_fields_missing_in_xmp, merge_change,
     read_xmp_file_document, reject_a_new_unparseable_date,
 };
+use crate::psd::{blocks_of_a_psd, plan_psd_rewrite, rewrite_psd_file, rewritten_psd};
 use crate::psir::{block_with_copies, resource_spans};
 use crate::tiff::{
     ARTIST_TAG, COPYRIGHT_TAG, DESCRIPTION_TAG, FileKind, HeldBlocks, INLINE_VALUE_BYTES,
-    PHOTOSHOP_TAG, Repeats, blocks_of, read_held_blocks,
+    PHOTOSHOP_TAG, Repeats, blocks_of,
 };
 use crate::tiff_rewrite::{NewBlocks, plan_rewrite, rewrite_tiff_file, rewritten_tiff};
 use crate::xml::XmlElement;
@@ -47,7 +48,13 @@ const TAGS_SAYING_A_FIELD_AGAIN: [(u16, FieldName); 3] = [
 // ImageJ, OME-TIFF and tifffile keep what a picture's pages mean in ImageDescription.
 const PROGRAM_RECORD_STARTS: [&[u8]; 4] = [b"ImageJ=", b"<?xml", b"<OME", b"{\"shape\""];
 
-/// What a copy of a card's DNG or TIFF and of its sidecar should hold; `None` keeps the card's bytes.
+/// Whether a file of this name takes its metadata inside, as a DNG, TIFF, PSD or PSB does.
+pub fn is_written_into(path: &Path) -> bool {
+    FileKind::of(path).is_some()
+}
+
+/// What a copy of a card's file that takes its metadata inside and of its sidecar should hold;
+/// `None` keeps the card's bytes.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct CopyWithMetadata {
     pub file: Option<Vec<u8>>,
@@ -73,8 +80,9 @@ impl EmbeddedEdit<'_> {
     }
 }
 
-/// Puts the metadata `desired` makes of what a TIFF shows into a copy of it held in memory; `name`
-/// says what kind of TIFF it is. A TIFF that cannot be rewritten gets it all in the sidecar.
+/// Puts the metadata `desired` makes of what a file shows into a copy of it held in memory; `name`
+/// says what kind of file it is. One but a DNG that cannot be rewritten gets it all in the
+/// sidecar.
 pub fn copy_with_metadata_inside(
     name: &Path,
     bytes: &[u8],
@@ -85,18 +93,23 @@ pub fn copy_with_metadata_inside(
         return Ok(CopyWithMetadata::default());
     };
     let sidecar = parsed_card_sidecar(card_sidecar)?;
-    let blocks = blocks_of(&mut Cursor::new(bytes))?;
+    let blocks = blocks_held_in(&mut Cursor::new(bytes), kind)?;
     let edit = edit_of_the_copy(&blocks, kind, sidecar.as_ref(), desired);
     if edit.is_empty() {
         return Ok(CopyWithMetadata::default());
     }
     let beside = sidecar.clone().unwrap_or_else(new_document);
-    let rewritten = rewritten_tiff(bytes, |file, existing| {
-        composed_blocks(file, existing, kind, &beside, &edit)
-    });
+    let rewritten = match kind {
+        FileKind::Photoshop => rewritten_psd(bytes, |file, existing| {
+            composed_blocks(file, existing, kind, &beside, &edit)
+        }),
+        FileKind::Dng | FileKind::Tiff => rewritten_tiff(bytes, |file, existing| {
+            composed_blocks(file, existing, kind, &beside, &edit)
+        }),
+    };
     let file = match rewritten {
         Ok(file) => file,
-        Err(refusal) if kind == FileKind::Tiff && refusal.leaves_the_file_unwritable() => {
+        Err(refusal) if kind != FileKind::Dng && refusal.leaves_the_file_unwritable() => {
             eprintln!("{}: {refusal}; kept in its sidecar instead", name.display());
             return Ok(CopyWithMetadata {
                 file: None,
@@ -113,16 +126,19 @@ pub fn copy_with_metadata_inside(
     Ok(CopyWithMetadata { file, card_sidecar })
 }
 
-/// What the sidecar of a TIFF too large to rewrite in memory should say, read against the copy of
-/// it at `tiff`; `None` where `desired` changes nothing.
+/// What the sidecar of a file too large to rewrite in memory should say, read against the copy of
+/// it at `path`; `None` where `desired` changes nothing.
 pub fn sidecar_beside_large_file(
     path: &Path,
     card_sidecar: Option<&[u8]>,
     desired: impl FnOnce(PhotoMetadata) -> PhotoMetadata,
 ) -> Result<Option<Vec<u8>>> {
+    let Some(kind) = FileKind::of(path) else {
+        return Ok(None);
+    };
     let sidecar = parsed_card_sidecar(card_sidecar)?;
     let blocks = read_held_blocks(path)?;
-    let edit = edit_of_the_copy(&blocks, FileKind::Tiff, sidecar.as_ref(), desired);
+    let edit = edit_of_the_copy(&blocks, kind, sidecar.as_ref(), desired);
     let beside = sidecar.unwrap_or_else(new_document);
     Ok((!edit.is_empty()).then(|| card_sidecar_stating(beside, &edit)))
 }
@@ -152,29 +168,39 @@ fn card_sidecar_stating(mut document: XmlElement, edit: &EmbeddedEdit) -> Vec<u8
     serialize_packet(&document).into_bytes()
 }
 
-/// Whether a copy of this TIFF can carry metadata inside it.
+/// Whether a copy of this file can carry metadata inside it.
 pub fn takes_metadata_inside(path: &Path) -> bool {
-    let Ok(mut file) = File::open(path) else {
+    let (Some(kind), Ok(mut file)) = (FileKind::of(path), File::open(path)) else {
         return false;
     };
-    plan_rewrite(&mut file, |_, existing| {
-        existing.whole_xmp_document()?;
-        if let Some(resources) = photoshop_resources(existing)? {
-            resource_spans(resources)?;
+    let planned = match kind {
+        FileKind::Photoshop => {
+            plan_psd_rewrite(&mut file, |_, existing| reading_every_block(existing)).map(drop)
         }
-        if let Some(block) = existing
-            .iim(FileKind::Tiff)
-            .filter(|block| !is_blank(block))
-        {
-            decode_iim(block)?;
+        FileKind::Dng | FileKind::Tiff => {
+            plan_rewrite(&mut file, |_, existing| reading_every_block(existing)).map(drop)
         }
-        Ok(NewBlocks::default())
-    })
-    .is_ok()
+    };
+    planned.is_ok()
 }
 
-/// Writes `metadata` into a DNG or TIFF, or fails: nothing goes beside it, as it would when
-/// `write_photo_metadata` meets a TIFF it cannot rewrite.
+// Changes nothing, and fails on what a save would have to refuse.
+fn reading_every_block(existing: &HeldBlocks) -> Result<NewBlocks> {
+    existing.whole_xmp_document()?;
+    if let Some(resources) = photoshop_resources(existing)? {
+        resource_spans(resources)?;
+    }
+    if let Some(block) = existing
+        .iim(FileKind::Tiff)
+        .filter(|block| !is_blank(block))
+    {
+        decode_iim(block)?;
+    }
+    Ok(NewBlocks::default())
+}
+
+/// Writes `metadata` into a file that takes it inside, or fails: nothing goes beside it, as it
+/// would when `write_photo_metadata` meets a file it cannot rewrite.
 pub fn write_metadata_inside(path: &Path, metadata: &PhotoMetadata) -> Result<()> {
     let Some(kind) = FileKind::of(path) else {
         return Err(MetaError::TiffDirectoryDamaged);
@@ -299,7 +325,7 @@ pub(crate) fn change_embedded_metadata(
 ) -> Result<()> {
     match kind {
         FileKind::Dng => change_dng_metadata(path, sidecar, change),
-        FileKind::Tiff => change_picture_metadata(path, sidecar, change),
+        FileKind::Tiff | FileKind::Photoshop => change_picture_metadata(path, sidecar, change),
     }
 }
 
@@ -317,7 +343,7 @@ fn change_dng_metadata(dng: &Path, sidecar: &Path, change: &MetadataChange) -> R
 }
 
 fn change_picture_metadata(path: &Path, sidecar: &Path, change: &MetadataChange) -> Result<()> {
-    // why: no preview of a TIFF's own takes a crop, so one stays a statement beside the file
+    // why: no preview of a picture's own takes a crop, so one stays a statement beside the file
     let crop = change.only(|part| part == MetadataPart::Crop);
     if !crop.is_empty() {
         change_xmp_file_metadata(sidecar, &crop)?;
@@ -327,7 +353,10 @@ fn change_picture_metadata(path: &Path, sidecar: &Path, change: &MetadataChange)
 }
 
 fn save_or_keep_beside(path: &Path, sidecar: &Path, edit: &EmbeddedEdit) -> Result<()> {
-    match save_into_file(path, sidecar, FileKind::Tiff, edit) {
+    let Some(kind) = FileKind::of(path) else {
+        return Ok(());
+    };
+    match save_into_file(path, sidecar, kind, edit) {
         Err(refusal) if refusal.leaves_the_file_unwritable() => {
             eprintln!("{}: {refusal}; kept in its sidecar instead", path.display());
             let mut document = read_xmp_file_document(sidecar)?;
@@ -362,7 +391,7 @@ pub(crate) fn write_embedded_metadata(
         .without(MetadataPart::Crop);
     match kind {
         FileKind::Dng => save_into_file(path, sidecar, kind, &EmbeddedEdit::of(change)),
-        FileKind::Tiff => change_picture_metadata(path, sidecar, &change),
+        FileKind::Tiff | FileKind::Photoshop => change_picture_metadata(path, sidecar, &change),
     }
 }
 
@@ -394,7 +423,26 @@ pub(crate) fn write_embedded_capture_dates(
     };
     match kind {
         FileKind::Dng => save_into_file(path, sidecar, kind, &edit),
-        FileKind::Tiff => save_or_keep_beside(path, sidecar, &edit),
+        FileKind::Tiff | FileKind::Photoshop => save_or_keep_beside(path, sidecar, &edit),
+    }
+}
+
+/// What the file at `path` holds inside; nothing for one that is not there or takes none.
+pub(crate) fn read_held_blocks(path: &Path) -> Result<HeldBlocks> {
+    let Some(kind) = FileKind::of(path) else {
+        return Ok(HeldBlocks::default());
+    };
+    match File::open(path) {
+        Ok(mut file) => blocks_held_in(&mut file, kind),
+        Err(failure) if failure.kind() == io::ErrorKind::NotFound => Ok(HeldBlocks::default()),
+        Err(failure) => Err(failure.into()),
+    }
+}
+
+fn blocks_held_in(file: &mut (impl Read + Seek), kind: FileKind) -> Result<HeldBlocks> {
+    match kind {
+        FileKind::Photoshop => blocks_of_a_psd(file),
+        FileKind::Dng | FileKind::Tiff => blocks_of(file),
     }
 }
 
@@ -409,7 +457,7 @@ fn metadata_inside(blocks: &HeldBlocks, kind: FileKind) -> PhotoMetadata {
     // why: as in Adobe's DNG SDK, the first directory stands over the XMP inside the file
     let stated_by_the_first_directory = blocks.orientation.map(Orientation::from_exif);
     metadata.orientation = stated_by_the_first_directory.or(metadata.orientation);
-    if kind == FileKind::Tiff {
+    if kind != FileKind::Dng {
         metadata.crop = CropStatement::Unstated;
     }
     metadata
@@ -423,9 +471,13 @@ fn save_into_file(path: &Path, sidecar: &Path, kind: FileKind, edit: &EmbeddedEd
     }
     let sidecar_after = sidecar_after_the_save(path, sidecar, kind, edit)?;
     let beside = read_xmp_file_document(sidecar)?;
-    rewrite_tiff_file(path, |file, existing| {
+    let compose = |file: &mut File, existing: &HeldBlocks| {
         composed_blocks(file, existing, kind, &beside, edit)
-    })?;
+    };
+    match kind {
+        FileKind::Photoshop => rewrite_psd_file(path, compose)?,
+        FileKind::Dng | FileKind::Tiff => rewrite_tiff_file(path, compose)?,
+    }
     if let Some(document) = sidecar_after {
         replace_file_with_bytes(sidecar, serialize_packet(&document).as_bytes())?;
     }
@@ -504,7 +556,9 @@ fn composed_blocks(
         .transpose()?;
     let repeats = match kind {
         FileKind::Dng => Repeats::new(),
-        FileKind::Tiff => repeats_in_step(existing, edit, &after, &xmp_packet, &iim_block)?,
+        FileKind::Tiff | FileKind::Photoshop => {
+            repeats_in_step(existing, edit, &after, &xmp_packet, &iim_block)?
+        }
     };
     Ok(NewBlocks {
         orientation: orientation_to_state(existing, kind, edit, &after),
@@ -514,11 +568,11 @@ fn composed_blocks(
     })
 }
 
-// A DNG gets no IPTC it did not have; a TIFF does, as a JPEG does.
+// A DNG gets no IPTC it did not have; a picture does, as a JPEG does.
 fn held_iim(existing: &HeldBlocks, kind: FileKind) -> Option<&[u8]> {
     match kind {
         FileKind::Dng => existing.iim(kind),
-        FileKind::Tiff => Some(existing.iim(kind).unwrap_or_default()),
+        FileKind::Tiff | FileKind::Photoshop => Some(existing.iim(kind).unwrap_or_default()),
     }
 }
 
@@ -537,8 +591,8 @@ fn orientation_to_state(
         FileKind::Dng => {
             stated.filter(|&turned| existing.orientation.is_some_and(|held| held != turned))
         }
-        // why: undoing the turn of a TIFF that had no tag states no orientation, which is upright
-        FileKind::Tiff => {
+        // why: undoing the turn of a picture that had none states no orientation, which is upright
+        FileKind::Tiff | FileKind::Photoshop => {
             Some(stated.unwrap_or(UPRIGHT)).filter(|&turned| existing.orientation != Some(turned))
         }
     }

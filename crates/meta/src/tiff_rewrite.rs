@@ -76,12 +76,12 @@ pub(crate) fn rewrite_tiff_file(
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
     let mut tiff = File::open(path)?;
-    let stamp_when_read = stamp_of(&tiff)?;
+    let stamp_when_read = stamp_of(&tiff.metadata()?);
     let Some(rewrite) = plan_rewrite(&mut tiff, compose)? else {
         return Ok(());
     };
     let mut writable = open_for_rewriting(path)?;
-    if stamp_of(&writable)? != stamp_when_read {
+    if stamp_of(&writable.metadata()?) != stamp_when_read {
         return Err(MetaError::FileChanged);
     }
     apply_rewrite(&mut writable, &rewrite)
@@ -100,9 +100,9 @@ pub(crate) fn rewritten_tiff(
     Ok(Some(copy.into_inner()))
 }
 
-fn stamp_of(tiff: &File) -> io::Result<(u64, Option<SystemTime>)> {
-    let metadata = tiff.metadata()?;
-    Ok((metadata.len(), metadata.modified().ok()))
+/// What tells a file from the one it was: its length and when it was written.
+pub(crate) fn stamp_of(metadata: &fs::Metadata) -> (u64, Option<SystemTime>) {
+    (metadata.len(), metadata.modified().ok())
 }
 
 fn open_for_rewriting(path: &Path) -> Result<File> {

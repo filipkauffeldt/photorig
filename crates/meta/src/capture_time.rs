@@ -6,7 +6,9 @@ use photorig_core::Rating;
 
 use crate::atomic_replace::{replace_file_with, replace_file_with_bytes};
 use crate::change::MetadataChange;
-use crate::embedded_metadata::{embedded_capture_dates, write_embedded_capture_dates};
+use crate::embedded_metadata::{
+    embedded_capture_dates, read_held_blocks, write_embedded_capture_dates,
+};
 use crate::error::Result;
 use crate::jpeg::{
     self, APP1_MARKER, EOI_MARKER, JpegMetadataEmbed, MARKER_PREFIX, SEGMENT_LENGTH_FIELD_BYTES,
@@ -16,7 +18,7 @@ use crate::paths::{
     MetadataTarget, existing_sidecar_of, is_jpeg_path, metadata_target, sidecar_path_for,
 };
 use crate::photo::{read_photo_metadata, write_metadata_change};
-use crate::tiff::{FileKind, read_held_blocks};
+use crate::tiff::FileKind;
 use crate::xml::XmlElement;
 use crate::xmp::{
     EXIF_NAMESPACE, PHOTOSHOP_NAMESPACE, XMP_NAMESPACE, carries_no_properties, has_property,
@@ -82,7 +84,7 @@ impl CaptureTimeShift {
     /// Rates a sidecar this shift created, so that undoing the shift still removes it and
     /// redoing the shift rates it again.
     pub fn rate_the_new_sidecar(&mut self, path: &Path, rating: Rating) -> Result<()> {
-        // A DNG or TIFF takes the dates inside, and what rated it is in there already.
+        // A file written into takes the dates inside, and what rated it is in there already.
         if self.sidecar_before.is_none() && FileKind::of(path).is_none() {
             write_metadata_change(path, &MetadataChange::of_rating(rating))?;
             self.sidecar_after = read_sidecar_text(path);

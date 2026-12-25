@@ -8,11 +8,10 @@ use crate::capture_time::Endian;
 use crate::capture_time::{
     redo_capture_time_shift, shift_capture_time, undo_capture_time_shift, xmp_capture_time,
 };
+use crate::embedded_metadata::read_held_blocks;
 use crate::photo::{read_photo_metadata, write_metadata_change, write_photo_metadata};
 use crate::tiff::tests::{dng, dng_beside, iim_block, packet, short, tiff_holding};
-use crate::tiff::{
-    FileKind, IPTC_TAG, ORIENTATION_TAG, XMP_TAG, read_held_blocks, writable_first_directory,
-};
+use crate::tiff::{FileKind, IPTC_TAG, ORIENTATION_TAG, XMP_TAG, writable_first_directory};
 use crate::xmp::RDF_NAMESPACE;
 
 fn without_iim(xmp: &str) -> Vec<u8> {

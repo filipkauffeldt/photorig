@@ -1,3 +1,4 @@
+use crate::embedded_metadata::read_held_blocks;
 use std::fs;
 use std::io::Cursor;
 use std::ops::Range;
@@ -12,7 +13,7 @@ use crate::iim::{decode_iim, encode_iim};
 use crate::photo::{read_photo_metadata, write_metadata_change, write_photo_metadata};
 use crate::psir::{IIM_RESOURCE, IPTC_DIGEST_RESOURCE, XMP_RESOURCE, resource_spans};
 use crate::tiff::tests::{long, packet, short, tiff_holding, xorshift_below};
-use crate::tiff::{IPTC_TAG, XMP_TAG, read_held_blocks, writable_first_directory};
+use crate::tiff::{IPTC_TAG, XMP_TAG, writable_first_directory};
 
 const BYTE: u16 = 1;
 const ASCII: u16 = 2;

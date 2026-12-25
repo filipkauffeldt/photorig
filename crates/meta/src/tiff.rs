@@ -1,5 +1,4 @@
 use std::collections::BTreeMap;
-use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::ops::Range;
 use std::path::Path;
@@ -9,7 +8,7 @@ use photorig_core::MetadataFields;
 use crate::capture_time::{Endian, read_u16, read_u32};
 use crate::error::{MetaError, Result};
 use crate::iim::decode_iim;
-use crate::paths::{is_dng_path, is_tiff_path};
+use crate::paths::extension_of;
 use crate::psir::{IIM_RESOURCE, resource_spans};
 use crate::xml::{XmlElement, parse_document_keeping_everything};
 use crate::xmp::parse_xmp;
@@ -63,19 +62,21 @@ pub(crate) type Entry = [u8; ENTRY_BYTES];
 /// The repeating tags a directory holds; `None` for a value that cannot be read.
 pub(crate) type Repeats = BTreeMap<u16, Option<Vec<u8>>>;
 
-/// The TIFF files that take their metadata inside.
+/// The files that take their metadata inside.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FileKind {
     Dng,
     Tiff,
+    Photoshop,
 }
 
 impl FileKind {
     pub(crate) fn of(path: &Path) -> Option<Self> {
-        if is_dng_path(path) {
-            Some(Self::Dng)
-        } else {
-            is_tiff_path(path).then_some(Self::Tiff)
+        match extension_of(path).as_str() {
+            "dng" => Some(Self::Dng),
+            "tif" | "tiff" => Some(Self::Tiff),
+            "psd" | "psb" => Some(Self::Photoshop),
+            _ => None,
         }
     }
 }
@@ -142,7 +143,7 @@ impl HeldBlocks {
     pub(crate) fn iim(&self, kind: FileKind) -> Option<&[u8]> {
         match kind {
             FileKind::Dng => self.iim_block.as_deref(),
-            FileKind::Tiff => self
+            FileKind::Tiff | FileKind::Photoshop => self
                 .iim_block
                 .as_deref()
                 .or_else(|| self.iim_among_photoshop_resources()),
@@ -177,17 +178,6 @@ impl HeldBlocks {
         parse_document_keeping_everything(text)
             .map(Some)
             .map_err(|_| unreadable())
-    }
-}
-
-pub(crate) fn read_held_blocks(path: &Path) -> Result<HeldBlocks> {
-    if FileKind::of(path).is_none() {
-        return Ok(HeldBlocks::default());
-    }
-    match File::open(path) {
-        Ok(mut file) => blocks_of(&mut file),
-        Err(failure) if failure.kind() == io::ErrorKind::NotFound => Ok(HeldBlocks::default()),
-        Err(failure) => Err(failure.into()),
     }
 }
 

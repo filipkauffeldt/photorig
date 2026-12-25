@@ -9,7 +9,7 @@ use photorig_meta::{
     CodeReplacementSet, CopyWithMetadata, ExpansionContext, JpegMetadataEmbed, JpegSegments,
     MetaError, MetadataTemplate, PhotoMetadata, TemplateApplication, XmlElement, apply_template,
     copy_with_metadata_inside, decode_iim, embed_metadata, encode_iim_merged, iptc_resources,
-    is_dng_path, is_jpeg_path, is_tiff_path, merge_metadata, new_document, parse_xmp,
+    is_dng_path, is_jpeg_path, is_written_into, merge_metadata, new_document, parse_xmp,
     read_jpeg_segments, read_metadata, serialize_packet, sidecar_beside_large_file,
 };
 
@@ -25,12 +25,12 @@ pub(crate) fn apply_template_to_file(
     };
     match (
         is_jpeg_path(file.destination),
-        is_tiff_or_dng(file.destination),
+        is_written_into(file.destination),
     ) {
         (true, _) => application
             .rewrite_jpeg()
             .map(MetadataOutput::RewrittenFile),
-        (_, true) => application.rewrite_tiff(),
+        (_, true) => application.rewrite_inside(),
         _ => application.write_sidecar().map(MetadataOutput::Sidecar),
     }
 }
@@ -42,8 +42,8 @@ pub(crate) fn write_in_camera_rating_to_file(
     if is_jpeg_path(file.destination) || in_camera_rating == Rating::default() {
         return Ok(MetadataOutput::Unchanged);
     }
-    if is_tiff_or_dng(file.destination) {
-        return with_metadata_in_the_tiff(&file, |mut shown| {
+    if is_written_into(file.destination) {
+        return with_metadata_in_the_file(&file, |mut shown| {
             if let Some(rating) = rating_after_precedence(&shown, None, in_camera_rating) {
                 shown.set_rating(rating);
             }
@@ -62,16 +62,12 @@ pub(crate) fn write_in_camera_rating_to_file(
     ))
 }
 
-fn is_tiff_or_dng(destination: &Path) -> bool {
-    is_dng_path(destination) || is_tiff_path(destination)
-}
-
-fn with_metadata_in_the_tiff(
+fn with_metadata_in_the_file(
     file: &FileForMetadata,
     desired: impl FnOnce(PhotoMetadata) -> PhotoMetadata,
 ) -> Result<MetadataOutput, MetaError> {
     // why: a picture too large to hold is copied first and handed over without its bytes
-    if file.bytes.is_empty() && is_tiff_path(file.destination) {
+    if file.bytes.is_empty() && !is_dng_path(file.destination) {
         let sidecar = sidecar_beside_large_file(file.destination, file.card_sidecar, desired)?;
         return Ok(sidecar.map_or(MetadataOutput::Unchanged, MetadataOutput::Sidecar));
     }
@@ -111,8 +107,8 @@ impl Application<'_> {
         Ok(serialize_packet(&document).into_bytes())
     }
 
-    fn rewrite_tiff(&self) -> Result<MetadataOutput, MetaError> {
-        with_metadata_in_the_tiff(&self.file, |shown| self.with_template_applied(shown))
+    fn rewrite_inside(&self) -> Result<MetadataOutput, MetaError> {
+        with_metadata_in_the_file(&self.file, |shown| self.with_template_applied(shown))
     }
 
     fn rewrite_jpeg(&self) -> Result<Vec<u8>, MetaError> {
@@ -238,6 +234,7 @@ mod tests {
 
     use super::*;
     use crate::facts::tests::{dng_stating_only_its_orientation, jpeg_taken_with};
+    use crate::picture_file::tests::grey_psd_of;
     use crate::state::tests::record_named;
 
     fn captioned_template() -> MetadataTemplate {
@@ -318,10 +315,15 @@ mod tests {
     }
 
     #[test]
-    fn a_tiff_takes_the_metadata_inside_and_one_too_large_to_hold_gets_it_beside() {
+    fn a_tiff_or_psd_takes_the_metadata_inside_and_one_too_large_to_hold_gets_it_beside() {
+        takes_it_inside_or_beside("shot.tif", &dng_stating_only_its_orientation(1));
+        takes_it_inside_or_beside("shot.psd", &grey_psd_of(4, 4, 0, None));
+    }
+
+    fn takes_it_inside_or_beside(name: &str, picture: &[u8]) {
         let folder = tempfile::tempdir().unwrap();
-        let copied = folder.path().join("shot.tif");
-        std::fs::write(&copied, dng_stating_only_its_orientation(1)).unwrap();
+        let copied = folder.path().join(name);
+        std::fs::write(&copied, picture).unwrap();
         let mut held = PhotoMetadata::default();
         held.fields.keywords = vec!["scan".into()];
         photorig_meta::write_photo_metadata(&copied, &held).unwrap();
