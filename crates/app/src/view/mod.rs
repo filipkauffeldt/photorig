@@ -162,9 +162,10 @@ fn overlay(state: &State, popups: &mut Vec<El>) -> Option<El> {
         Overlay::UploadDialog(dialog) => upload_dialog::upload_dialog(state, dialog, popups),
         Overlay::Export(dialog) => {
             let targets = state.browsing.action_targets();
+            let is_resized = dialog.resize.pixels().is_some();
             let cropped_count = match dialog.apply_crop {
                 true => (targets.iter())
-                    .filter(|&&photo| state.photos.crop_to_export(photo).is_some())
+                    .filter(|&&photo| state.photos.crop_to_export(photo, is_resized).is_some())
                     .count(),
                 false => 0,
             };

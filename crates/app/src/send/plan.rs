@@ -10,6 +10,7 @@ use photorig_meta::{
 use super::metadata::TemplateUse;
 use super::options::{PairedFiles, SendOptions};
 use super::render::RenderSpec;
+use crate::crop_picture::framing_cut_into;
 use crate::facts::is_jpeg;
 use crate::metadata::expansion_context;
 
@@ -109,17 +110,11 @@ fn plan_photo_file(request: &SendRequest, source: PathBuf) -> Vec<PlannedFile> {
 
 fn rendered_jpeg(request: &SendRequest, source: PathBuf) -> PlannedFile {
     let options = request.options;
+    let (source, crop) = source_and_crop_to_render(request, source);
     let spec = RenderSpec {
         quality: options.jpeg_quality_in_range(),
         size_limit_bytes: options.size_limit_bytes(),
-        crop: options
-            .apply_crop
-            .then(|| {
-                request
-                    .crop
-                    .or_else(|| crop_only_the_jpeg_can_take(request.record, &source))
-            })
-            .flatten(),
+        crop,
         long_edge: options.resize_long_edge,
         convert_to_srgb: options.convert_to_srgb,
         watermark: options.watermark.clone(),
@@ -146,6 +141,25 @@ fn file_holding_its_metadata(request: &SendRequest, source: PathBuf) -> PlannedF
         remote_file_name: remote_name(request, &source, &extension_of(&source)),
         content,
         source,
+    }
+}
+
+// why: a JPEG the camera cut shows nothing outside its framing, so any other crop is of the raw
+fn source_and_crop_to_render(request: &SendRequest, source: PathBuf) -> (PathBuf, Option<Crop>) {
+    if !request.options.apply_crop {
+        return (source, None);
+    }
+    let raw = &request.record.path;
+    let is_the_companion = request.record.companion.as_deref() == Some(source.as_path());
+    let cut_to = (is_the_companion.then(|| framing_cut_into(&source, raw))).flatten();
+    match cut_to {
+        Some(framing) if request.crop == Some(framing) => (source, None),
+        Some(_) => (raw.clone(), request.crop),
+        None => {
+            let crop =
+                (request.crop).or_else(|| crop_only_the_jpeg_can_take(request.record, &source));
+            (source, crop)
+        }
     }
 }
 
@@ -339,7 +353,10 @@ pub(crate) fn name_with_extension(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::crop_picture::tests::{WIDE_CROP, dng_with_the_wide_crop_cut_into_its_preview};
+    use crate::crop_picture::tests::{
+        WIDE_CROP, dng_with_the_wide_crop_cut_into_its_preview, framed_pair,
+    };
+    use crate::facts::tests::FRAMED_IN_THE_MIDDLE;
     use crate::send::options::Transmit;
     use crate::state::tests::record_named;
 
@@ -348,6 +365,7 @@ mod tests {
         options: SendOptions,
         include_sidecar: bool,
         sequence: u32,
+        crop: Option<Crop>,
     }
 
     fn scenario() -> Scenario {
@@ -356,10 +374,18 @@ mod tests {
             options: SendOptions::default(),
             include_sidecar: false,
             sequence: 7,
+            crop: None,
         }
     }
 
     fn planned_contents(scenario: &Scenario) -> Vec<Content> {
+        planned_files(scenario)
+            .into_iter()
+            .map(|planned| planned.content)
+            .collect()
+    }
+
+    fn planned_files(scenario: &Scenario) -> Vec<PlannedFile> {
         let fields = MetadataFields::default();
         let codes = Arc::new(CodeReplacementSet::empty(None));
         let request = SendRequest {
@@ -368,16 +394,13 @@ mod tests {
             stem_already_taken: None,
             fields: &fields,
             orientation: Orientation::Normal,
-            crop: None,
+            crop: scenario.crop,
             options: &scenario.options,
             sequence: scenario.sequence,
             include_sidecar: scenario.include_sidecar,
             codes: &codes,
         };
         plan_files(&request)
-            .into_iter()
-            .map(|planned| planned.content)
-            .collect()
     }
 
     fn a_watermark() -> crate::send::Watermark {
@@ -611,6 +634,42 @@ mod tests {
         scenario.record.path = PathBuf::from("/photos/DSC_0001.NEF");
         scenario.record.companion = Some(PathBuf::from("/photos/DSC_0001.JPG"));
         scenario
+    }
+
+    #[test]
+    fn a_jpeg_the_camera_cut_is_sent_only_while_the_crop_is_its_framing() {
+        let folder = tempfile::tempdir().unwrap();
+        let [raw, jpeg] = framed_pair(folder.path());
+        let other_crop = Crop {
+            left: 0.0,
+            ..FRAMED_IN_THE_MIDDLE
+        };
+        let cases = [
+            (Some(FRAMED_IN_THE_MIDDLE), true, (&jpeg, None)),
+            (Some(other_crop), true, (&raw, Some(other_crop))),
+            (None, true, (&raw, None)),
+            (Some(other_crop), false, (&jpeg, None)),
+        ];
+
+        for (crop, apply_crop, (source, rendered_crop)) in cases {
+            let mut pair = scenario();
+            pair.record.path.clone_from(&raw);
+            pair.record.companion = Some(jpeg.clone());
+            pair.options.transmit = Transmit::SavedAsJpeg;
+            pair.options.apply_crop = apply_crop;
+            pair.crop = crop;
+
+            let planned = planned_files(&pair);
+
+            let Content::Rendered { spec, .. } = &planned[0].content else {
+                panic!("{planned:?}");
+            };
+            assert_eq!(
+                (&planned[0].source, spec.crop),
+                (source, rendered_crop),
+                "{crop:?} {apply_crop}"
+            );
+        }
     }
 
     #[test]

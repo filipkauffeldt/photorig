@@ -2,6 +2,7 @@ use photorig_core::ColorLabel;
 use photorig_preview::RgbaImage;
 
 use super::*;
+use crate::facts::tests::FRAMED_IN_THE_MIDDLE;
 use crate::headless_tests::durable_uploads::{
     PASSWORD, address_nobody_listens_on, keychain_destination,
 };
@@ -43,6 +44,7 @@ enum Value {
     Short(u16),
     Long(u32),
     Bytes(Vec<u8>),
+    Fractions([u32; 4], u32),
 }
 
 fn directory(tags: &[(u16, Value)], start: usize) -> Vec<u8> {
@@ -55,6 +57,14 @@ fn directory(tags: &[(u16, Value)], start: usize) -> Vec<u8> {
             Value::Short(number) => (3, 1, number.to_le_bytes().to_vec()),
             Value::Long(number) => (4, 1, number.to_le_bytes().to_vec()),
             Value::Bytes(bytes) => (7, bytes.len(), bytes.clone()),
+            Value::Fractions(numerators, denominator) => {
+                let pairs = numerators.map(|numerator| [numerator, *denominator]);
+                let bytes = pairs
+                    .as_flattened()
+                    .iter()
+                    .flat_map(|part| part.to_le_bytes());
+                (5, numerators.len(), bytes.collect())
+            }
         };
         entries.extend(tag.to_le_bytes());
         entries.extend(kind.to_le_bytes());
@@ -100,6 +110,11 @@ fn exif_of(shot: u8, preview: &[u8], in_camera: InCamera) -> Vec<u8> {
             tags.push((0x8298, Value::Text("(c) Alex Example")));
         }
         tags.push((0x8769, Value::Long(exif_start)));
+        if in_camera.framed {
+            // why: DNGVersion lets DefaultUserCrop frame it as FRAMED_IN_THE_MIDDLE
+            tags.push((0xC612, Value::Bytes(vec![1, 4, 0, 0])));
+            tags.push((0xC7B5, Value::Fractions([1, 2, 9, 8], 10)));
+        }
         directory(&tags, HEADER.len())
     };
     let exif_start = HEADER.len() + main(0, 0).len();
@@ -178,6 +193,7 @@ struct InCamera {
     // As a camera with an IPTC preset writes it into the XMP of its JPEG, which a raw's reader
     // does not show.
     captioned: bool,
+    framed: bool,
 }
 
 impl InCamera {
@@ -186,6 +202,7 @@ impl InCamera {
             rating: Some(stars),
             signed: false,
             captioned: false,
+            framed: false,
         }
     }
 
@@ -395,7 +412,7 @@ fn a_crop_made_before_the_join_reaches_both_files() {
         assert_eq!(shown, Some(crop), "{}", first.name());
         for half in [HalfOf::Raw, HalfOf::Jpeg] {
             let written = metadata_of(&cards.landed(half)).crop;
-            assert_eq!(written, Some(crop), "{}", half.name());
+            assert_eq!(written.stated_crop(), Some(crop), "{}", half.name());
         }
     }
 }
@@ -432,6 +449,7 @@ fn joining_writes_nothing_when_only_the_camera_filled_the_files() {
                 rating: Some(0),
                 signed: true,
                 captioned: false,
+                framed: false,
             },
             ..TwoCards::landing_first(first)
         };
@@ -912,5 +930,19 @@ fn a_send_made_before_the_second_half_arrived_goes_once_as_it_was_queued() {
             );
             drop(server);
         }
+    }
+}
+
+#[test]
+fn a_raw_framed_in_the_camera_shows_its_framing_whichever_half_lands_first() {
+    for first in [HalfOf::Raw, HalfOf::Jpeg] {
+        let mut cards = TwoCards::landing_first(first);
+        cards.in_camera.framed = true;
+        let mut app = cards.ingest_the_first();
+
+        cards.ingest_the_second(&mut app);
+
+        let shown = app.state().photos.crop_of(app.state().browsing.cursor());
+        assert_eq!(shown, Some(FRAMED_IN_THE_MIDDLE), "{}", first.name());
     }
 }

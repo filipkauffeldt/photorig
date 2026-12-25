@@ -1,8 +1,6 @@
 //! Whether a crop can be drawn on the preview a DNG shows: Adobe software cuts the crop into the
 //! previews it renders, and nothing in the file says outright that it did.
 
-use std::io::{Read, Seek};
-
 use photorig_preview::RawInfo;
 
 use crate::crop::Crop;
@@ -40,11 +38,10 @@ struct PreviewFacts<'a> {
 
 /// `stated` is the crop the DNG shows, its sidecar standing over it.
 pub(crate) fn check_that_the_preview_takes_a_crop(
-    dng: &mut (impl Read + Seek),
+    raw: &RawInfo,
     blocks: &TiffBlocks,
     stated: Option<Crop>,
 ) -> Result<(), DngCropRefusal> {
-    let raw = RawInfo::from_reader(dng).map_err(|_| DngCropRefusal::NoWholePreview)?;
     let shown = raw.preview_for(u32::MAX);
     let Some((frame, preview)) = raw.pixel_size.zip(shown) else {
         return Err(DngCropRefusal::NoWholePreview);

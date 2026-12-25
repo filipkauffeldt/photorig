@@ -6,6 +6,7 @@ use chrono::{NaiveDate, NaiveDateTime, TimeDelta};
 use photorig_core::{
     CameraInfo, ImageRecord, Orientation, ShootingData, is_picture_path, is_video_path,
 };
+use photorig_meta::{Crop, camera_crop};
 use photorig_preview::{MovieInfo, RawInfo};
 
 use crate::picture_file;
@@ -27,6 +28,7 @@ pub(crate) struct CaptureFacts {
     pub(crate) camera: CameraInfo,
     pub(crate) orientation: Orientation,
     pub(crate) shooting: ShootingData,
+    pub(crate) camera_crop: Option<Crop>,
 }
 
 impl CaptureFacts {
@@ -36,6 +38,7 @@ impl CaptureFacts {
             camera: record.camera,
             orientation: record.orientation,
             shooting: record.shooting,
+            camera_crop: None,
         }
     }
 
@@ -52,7 +55,7 @@ pub(crate) fn read_capture_facts(path: &Path) -> CaptureFacts {
         (true, ..) => read_jpeg_exif(path).map(facts_from),
         (_, true, _) => read_movie_info(path).map(facts_from_movie),
         (_, _, true) => read_picture_exif(path).map(facts_from),
-        (false, false, false) => read_raw_header(path).map(facts_from),
+        (false, false, false) => read_raw_facts(path),
     }
     .unwrap_or_default();
     if !is_jpeg(path)
@@ -87,6 +90,7 @@ pub(crate) fn synthetic_capture_facts(index: u32) -> CaptureFacts {
         },
         orientation: Orientation::Normal,
         shooting: ShootingData::default(),
+        camera_crop: None,
     }
 }
 
@@ -106,6 +110,7 @@ fn facts_from(info: RawInfo) -> CaptureFacts {
         camera: info.camera,
         orientation: info.orientation,
         shooting: info.shooting,
+        camera_crop: None,
     }
 }
 
@@ -113,9 +118,22 @@ fn read_picture_exif(path: &Path) -> Option<RawInfo> {
     Some(picture_file::header_of(path).ok()?.exif)
 }
 
-fn read_raw_header(path: &Path) -> Option<RawInfo> {
+pub(crate) fn read_camera_crop(path: &Path) -> Option<Crop> {
+    let is_raw = !is_jpeg(path) && !is_video_path(path) && !is_picture_path(path);
+    is_raw
+        .then(|| read_raw_facts(path))
+        .flatten()
+        .and_then(|facts| facts.camera_crop)
+}
+
+fn read_raw_facts(path: &Path) -> Option<CaptureFacts> {
     let mut file = BufReader::new(File::open(path).ok()?);
-    RawInfo::from_reader(&mut file).ok()
+    let info = RawInfo::from_reader(&mut file).ok()?;
+    let camera_crop = camera_crop(path, &mut file, &info);
+    Some(CaptureFacts {
+        camera_crop,
+        ..facts_from(info)
+    })
 }
 
 fn read_jpeg_exif(path: &Path) -> Option<RawInfo> {
@@ -258,6 +276,50 @@ pub(crate) mod tests {
         let mut dng = b"II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0".to_vec();
         dng.extend(u32::from(orientation).to_le_bytes());
         dng.extend([0; 4]);
+        dng
+    }
+
+    pub(crate) const FRAMED_IN_THE_MIDDLE: Crop = Crop {
+        left: 0.2,
+        top: 0.1,
+        right: 0.8,
+        bottom: 0.9,
+        angle_degrees: 0.0,
+    };
+
+    pub(crate) fn dng_framed_in_the_middle(orientation: u16) -> Vec<u8> {
+        let grey = RgbaImage {
+            width: 600,
+            height: 400,
+            pixels: [90, 90, 90, 255].repeat(600 * 400),
+        };
+        let preview = photorig_preview::encode_jpeg(&grey, 80).unwrap();
+        let entry_count: u16 = 6;
+        let size_start = 8 + 2 + u32::from(entry_count) * 12 + 4;
+        let user_crop_start = size_start + 8;
+        let preview_start = user_crop_start + 32;
+        let mut dng = b"II*\0\x08\0\0\0".to_vec();
+        dng.extend(entry_count.to_le_bytes());
+        for (tag, kind, count, value) in [
+            (ORIENTATION_TAG, 3u16, 1, u32::from(orientation)),
+            (0x0201, 4, 1, preview_start),
+            (0x0202, 4, 1, preview.len() as u32),
+            (0xC612, 1, 4, u32::from_le_bytes([1, 4, 0, 0])),
+            (0xC620, 4, 2, size_start),
+            (0xC7B5, 5, 4, user_crop_start),
+        ] {
+            dng.extend(tag.to_le_bytes());
+            dng.extend(kind.to_le_bytes());
+            dng.extend(u32::to_le_bytes(count));
+            dng.extend(value.to_le_bytes());
+        }
+        dng.extend([0; 4]);
+        dng.extend([600u32, 400].map(u32::to_le_bytes).concat());
+        let top_left_bottom_right: [u32; 4] = [1, 2, 9, 8];
+        for tenths in top_left_bottom_right {
+            dng.extend([tenths, 10].map(u32::to_le_bytes).concat());
+        }
+        dng.extend(preview);
         dng
     }
 

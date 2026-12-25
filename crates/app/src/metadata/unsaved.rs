@@ -20,7 +20,14 @@ pub(super) struct SaveFailure {
 #[derive(Default)]
 struct HeldFile {
     changes: MetadataChange,
+    raw_of_the_jpeg: Option<PathBuf>,
     before_the_operation: Option<PhotoMetadata>,
+}
+
+pub(super) struct HeldChange {
+    pub(super) file: PathBuf,
+    pub(super) raw_of_the_jpeg: Option<PathBuf>,
+    pub(super) change: MetadataChange,
 }
 
 #[derive(Default)]
@@ -92,19 +99,31 @@ impl UnsavedChanges {
         self.lock().held.extend(held);
     }
 
-    pub(super) fn holds_back(&self, file: &Path, change: &MetadataChange) -> bool {
+    pub(super) fn holds_back(
+        &self,
+        file: &Path,
+        raw_of_the_jpeg: Option<&Path>,
+        change: &MetadataChange,
+    ) -> bool {
         let mut unsaved = self.lock();
         let Some(held) = unsaved.held.get_mut(file) else {
             return false;
         };
+        if let Some(raw) = raw_of_the_jpeg {
+            held.raw_of_the_jpeg = Some(raw.to_owned());
+        }
         held.changes = std::mem::take(&mut held.changes).followed_by(change);
         true
     }
 
-    pub(super) fn held_changes(&self) -> Vec<(PathBuf, MetadataChange)> {
+    pub(super) fn held_changes(&self) -> Vec<HeldChange> {
         (self.lock().held.iter())
             .filter(|(_, held)| !held.changes.is_empty())
-            .map(|(file, held)| (file.clone(), held.changes.clone()))
+            .map(|(file, held)| HeldChange {
+                file: file.clone(),
+                raw_of_the_jpeg: held.raw_of_the_jpeg.clone(),
+                change: held.changes.clone(),
+            })
             .collect()
     }
 

@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use chrono::NaiveDateTime;
 use photorig_core::{ColorLabel, ImageId, Rating};
-use photorig_meta::Crop;
+use photorig_meta::{Crop, CropStatement};
 
 use super::Photos;
 use crate::shooting_info::ShootingInfo;
@@ -44,8 +44,8 @@ impl Photos {
     }
 
     pub(crate) fn stage_crop(&mut self, index: usize, crop: Crop) {
-        if let Some(record) = self.records.get(index) {
-            self.crops.insert(record.id, crop);
+        if let Some(photo) = self.records.get(index).map(|record| record.id) {
+            self.adopt_crop(photo, CropStatement::Cropped(crop));
         }
     }
 

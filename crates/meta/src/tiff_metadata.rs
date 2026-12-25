@@ -6,11 +6,12 @@ use std::io::{Cursor, Read, Seek};
 use std::path::Path;
 
 use photorig_core::{Orientation, Rating};
+use photorig_preview::RawInfo;
 
 use crate::atomic_replace::replace_file_with_bytes;
 use crate::capture_time::{StoredCaptureDates, states_a_capture_date};
 use crate::change::{MetadataChange, MetadataPart};
-use crate::crop::{Crop, is_already_in_the_pixels};
+use crate::crop::{Crop, CropStatement, is_already_in_the_pixels};
 use crate::dng_crop::{
     DngCropRefusal, check_that_the_preview_takes_a_crop, state_that_the_preview_is_whole,
 };
@@ -94,8 +95,8 @@ pub fn dng_states_a_rating(path: &Path) -> bool {
 
 pub(crate) fn read_dng_metadata(dng: &Path, sidecar: &Path) -> Result<PhotoMetadata> {
     let mut stated = StatedOfADng::read(dng, sidecar)?;
-    if stated.metadata.crop.is_some() && stated.crop_refusal(dng).is_some() {
-        stated.metadata.crop = None;
+    if stated.metadata.crop.stated_crop().is_some() && stated.crop_refusal(dng).is_some() {
+        stated.metadata.crop = CropStatement::NoCrop;
     }
     Ok(stated.metadata)
 }
@@ -119,6 +120,7 @@ pub fn crop_kept_off_the_dng_preview(dng: &Path) -> Option<Crop> {
     stated
         .metadata
         .crop
+        .stated_crop()
         .filter(|_| stated.crop_refusal(dng).is_some())
 }
 
@@ -147,7 +149,8 @@ impl StatedOfADng {
         let Ok(mut file) = File::open(dng) else {
             return Some(DngCropRefusal::NoWholePreview);
         };
-        check_the_crop(&mut file, &self.blocks, &self.beside, self.metadata.crop).err()
+        let crop = self.metadata.crop.stated_crop();
+        check_the_crop(&mut file, &self.blocks, &self.beside, crop).err()
     }
 }
 
@@ -161,7 +164,8 @@ fn check_the_crop(
     if inside.iter().chain([beside]).any(is_already_in_the_pixels) {
         return Err(DngCropRefusal::CropAlreadyApplied);
     }
-    check_that_the_preview_takes_a_crop(dng, blocks, stated)
+    let raw = RawInfo::from_reader(dng).map_err(|_| DngCropRefusal::NoWholePreview)?;
+    check_that_the_preview_takes_a_crop(&raw, blocks, stated)
 }
 
 pub(crate) fn change_dng_metadata(
@@ -304,10 +308,10 @@ fn composed_blocks(
     edit.change.apply_to(&mut after);
     reject_a_new_unparseable_date(&after.fields, before.fields.date_created.as_deref())?;
     let mut document = edited_document(held.clone(), edit);
-    if edit.change.changes(MetadataPart::Crop) && after.crop.is_some() {
+    if edit.change.changes(MetadataPart::Crop) && after.crop.stated_crop().is_some() {
         let mut shown = before.clone();
         overlay_sidecar(&mut shown, beside);
-        check_the_crop(dng, existing, beside, shown.crop)?;
+        check_the_crop(dng, existing, beside, shown.crop.stated_crop())?;
         state_that_the_preview_is_whole(&mut document, existing);
     }
     let iim_block = match held_iim {

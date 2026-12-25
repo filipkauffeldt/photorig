@@ -44,8 +44,10 @@ impl Photos {
                 if self.shifted_since_listed.contains(&record.id) {
                     facts.capture_time = record.capture_time;
                 }
+                let (photo, camera) = (record.id, facts.camera_crop);
                 facts.apply_to(record);
                 record.file_size = read.file_size;
+                self.adopt_camera_crop(photo, camera);
             }
         }
     }
@@ -66,9 +68,8 @@ impl Photos {
                     self.orientations.insert(index, orientation);
                 }
             }
-            if let Some(crop) = reading.crop {
-                self.crops.insert(record.id, crop);
-            }
+            let photo = record.id;
+            self.hold_crop(photo, reading.crop);
         }
     }
 

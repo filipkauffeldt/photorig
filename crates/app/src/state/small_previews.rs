@@ -64,8 +64,9 @@ impl State {
 
     fn crop_the_open_export_cuts(&self, index: usize) -> Option<Crop> {
         let dialog = self.overlay.export_dialog()?;
+        let is_resized = dialog.resize.pixels().is_some();
         (dialog.apply_crop)
-            .then(|| self.photos.crop_to_export(index))
+            .then(|| self.photos.crop_to_export(index, is_resized))
             .flatten()
     }
 

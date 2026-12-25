@@ -2,9 +2,11 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
+use photorig_meta::CropStatement;
 use rune::Tx;
 
-use super::{Photos, State, ViewMode, unculled_record};
+use super::photos::Shown;
+use super::{State, ViewMode, unculled_record};
 use crate::error::AppError;
 use crate::facts::{CaptureFacts, read_capture_facts};
 use crate::inbox::{Inbox, Post};
@@ -31,17 +33,21 @@ struct Reread {
     scanned: Option<ScannedPhoto>,
 }
 
-#[derive(Clone, Copy)]
-pub(super) enum MarksAfterReread {
-    ReadFromFile,
-    KeepWhatIsShown(Marks),
+// why: a file can be read before the save of an edit made since the read began has reached it
+#[derive(Clone, Copy, Default)]
+pub(super) struct KeptEdits {
+    marks: Option<Marks>,
+    stated_crop: Option<CropStatement>,
 }
 
-impl MarksAfterReread {
-    pub(super) fn keeping_edits(shown_now: Option<Marks>, shown_before: Marks) -> Self {
-        match shown_now {
-            Some(shown) if shown != shown_before => Self::KeepWhatIsShown(shown),
-            _ => Self::ReadFromFile,
+impl KeptEdits {
+    pub(super) fn since(before: Option<Shown>, now: Option<Shown>) -> Self {
+        let Some((before, now)) = before.zip(now) else {
+            return Self::default();
+        };
+        Self {
+            marks: (now.marks != before.marks).then_some(now.marks),
+            stated_crop: (now.stated_crop != before.stated_crop).then_some(now.stated_crop),
         }
     }
 }
@@ -73,7 +79,7 @@ pub(crate) struct Refresh {
     started: u64,
     turns: u32,
     turned_at: Option<Instant>,
-    marks_shown_when_started: HashMap<PathBuf, Marks>,
+    shown_when_started: HashMap<PathBuf, Shown>,
     paths_listed_when_started: HashSet<PathBuf>,
 }
 
@@ -92,7 +98,7 @@ impl Refresh {
 
     pub(super) fn cancel(&mut self) {
         self.running = None;
-        self.marks_shown_when_started.clear();
+        self.shown_when_started.clear();
         self.paths_listed_when_started.clear();
     }
 
@@ -208,15 +214,15 @@ impl State {
             .into_iter()
             .map(|(path, index)| (path.to_owned(), index))
             .collect();
-        let shown_when_started = std::mem::take(&mut self.refresh.marks_shown_when_started);
+        let shown_when_started = std::mem::take(&mut self.refresh.shown_when_started);
         let listed_when_started = std::mem::take(&mut self.refresh.paths_listed_when_started);
         for photo in photos {
             let path = photo.item.path();
             match unlisted.remove(&path) {
                 Some(index) => {
-                    let marks =
-                        marks_after_refresh(&self.photos, index, shown_when_started.get(&path));
-                    self.update_photo(index, photo, marks);
+                    let before = shown_when_started.get(&path).copied();
+                    let kept = KeptEdits::since(before, self.photos.shown_of(index));
+                    self.update_photo(index, photo, kept);
                 }
                 None => self.add_photo(photo),
             }
@@ -233,21 +239,16 @@ impl State {
         record.file_size = photo.size;
         let index = self.append_record(record);
         if let Some(reread) = photo.reread {
-            self.show_reread(index, reread, MarksAfterReread::ReadFromFile);
+            self.show_reread(index, reread, KeptEdits::default());
         }
     }
 
     fn remember_what_is_shown_as_the_refresh_starts(&mut self) {
-        self.refresh.marks_shown_when_started = self.photos.marks_shown_by_path();
+        self.refresh.shown_when_started = self.photos.shown_by_path();
         self.refresh.paths_listed_when_started = self.photos.paths_of_listed_photos();
     }
 
-    pub(super) fn update_photo(
-        &mut self,
-        index: usize,
-        photo: RescannedPhoto,
-        marks: MarksAfterReread,
-    ) {
+    pub(super) fn update_photo(&mut self, index: usize, photo: RescannedPhoto, kept: KeptEdits) {
         if !self.photos.update_files(index, photo.size, &photo.item) {
             return;
         }
@@ -256,7 +257,7 @@ impl State {
             Some(reread) => {
                 let typed = self.typed_into(index);
                 self.forget_what_was_shown_of(index);
-                self.show_reread(index, reread, marks);
+                self.show_reread(index, reread, kept);
                 self.type_again(index, typed);
             }
             None if self.loader.is_unreadable(index) => self.retry_thumbnail(index),
@@ -288,17 +289,15 @@ impl State {
         self.metadata.forget_what_was_read_of(photo);
     }
 
-    fn show_reread(&mut self, index: usize, reread: Reread, marks_policy: MarksAfterReread) {
-        let marks = match marks_policy {
-            MarksAfterReread::KeepWhatIsShown(shown) => shown,
-            MarksAfterReread::ReadFromFile => reread
-                .scanned
-                .as_ref()
-                .map(|scanned| scanned.marks)
-                .unwrap_or_default(),
-        };
-        let crop = reread.scanned.as_ref().and_then(|scanned| scanned.crop);
-        let Some(photo) = self.photos.show_reread(index, reread.facts, marks, crop) else {
+    fn show_reread(&mut self, index: usize, reread: Reread, kept: KeptEdits) {
+        let scanned = reread.scanned.as_ref();
+        let marks = (kept.marks)
+            .or_else(|| scanned.map(|scanned| scanned.marks))
+            .unwrap_or_default();
+        let stated = (kept.stated_crop)
+            .or_else(|| scanned.map(|scanned| scanned.crop))
+            .unwrap_or_default();
+        let Some(photo) = self.photos.show_reread(index, reread.facts, marks, stated) else {
             return;
         };
         if let Some(scanned) = reread.scanned {
@@ -383,19 +382,6 @@ fn read_again(path: &Path, unsaved: &UnsavedChanges) -> Reread {
     Reread {
         facts: read_capture_facts(path),
         scanned: scan_sidecar(photorig_core::ImageId(0), path, unsaved),
-    }
-}
-
-fn marks_after_refresh(
-    photos: &Photos,
-    index: usize,
-    shown_before: Option<&Marks>,
-) -> MarksAfterReread {
-    match shown_before {
-        Some(&shown_before) => {
-            MarksAfterReread::keeping_edits(photos.marks_shown_of(index), shown_before)
-        }
-        None => MarksAfterReread::ReadFromFile,
     }
 }
 

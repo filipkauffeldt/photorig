@@ -92,6 +92,13 @@ impl Default for SyntheticCr3 {
 }
 
 impl SyntheticCr3 {
+    pub(super) fn with_maker_note(maker_note: Vec<u8>) -> Self {
+        Self {
+            maker_note_box: Some(maker_note),
+            ..Self::default()
+        }
+    }
+
     pub(super) fn build(&self) -> Vec<u8> {
         let track_jpeg = solid_jpeg(TRACK_SIZE.0, TRACK_SIZE.1);
         let header_with_placeholder = self.header_boxes(0, track_jpeg.len());

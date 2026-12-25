@@ -9,13 +9,15 @@ use std::thread::JoinHandle;
 
 use photorig_core::{ImageRecord, MetadataFields, Orientation, is_video_path};
 use photorig_meta::{
-    CodeReplacementSet, Crop, PhotoMetadata, expand_hot_codes_then_variables, read_photo_metadata,
+    CodeReplacementSet, Crop, CropStatement, PhotoMetadata, expand_hot_codes_then_variables,
+    read_photo_metadata,
 };
 use photorig_transfer::{IfExists, JobId, ResolvedDestination, UploadEvent};
 use rune::Waker;
 
 use crate::contained_panic::{StoppedUnexpectedly, contain_a_panic};
 use crate::durable_copy;
+use crate::held_crop::{HeldCrop, is_cropped_on_export};
 use crate::library;
 use crate::metadata::{Marks, SaveCheck, expansion_context};
 use crate::send::{
@@ -167,7 +169,7 @@ pub(crate) struct PhotoToPlan {
     pub(crate) record: ImageRecord,
     pub(crate) fields_in_memory: Option<MetadataFields>,
     pub(crate) orientation: Orientation,
-    pub(crate) crop: Option<Crop>,
+    pub(crate) crop: HeldCrop,
     pub(crate) options: Arc<SendOptions>,
     pub(crate) sequence: u32,
     pub(crate) include_sidecar: bool,
@@ -251,8 +253,9 @@ pub(crate) struct ExportEntry {
     pub(crate) source: PathBuf,
     pub(crate) record: ImageRecord,
     pub(crate) orientation: Orientation,
-    // The crop to cut, where the export applies one to this photo.
-    pub(crate) crop: Option<Crop>,
+    // None where the export applies no crop.
+    pub(crate) crop: Option<HeldCrop>,
+    pub(crate) is_scanned: bool,
     pub(crate) rename: Option<String>,
     pub(crate) codes: Arc<CodeReplacementSet>,
     pub(crate) resize: Option<u32>,
@@ -397,12 +400,16 @@ fn plan_photo(plan: PlanPhoto) -> WorkNotice {
         check
             .refuse_unsaved(&photo.record.path)
             .and_then(|()| match &photo.fields_in_memory {
-                Some(fields) => Ok(fields.clone()),
-                None => fields_of(&photo.record.path),
+                Some(fields) => Ok((fields.clone(), photo.crop)),
+                None => fields_and_crop_of(&photo.record.path, photo.crop),
             });
-    let fields = match read {
-        Ok(fields) => fields,
+    let (fields, held_crop) = match read {
+        Ok(read) => read,
         Err(reason) => return plan_failed(placeholder, photo, reason, cancel),
+    };
+    let photo = PhotoToPlan {
+        crop: held_crop,
+        ..photo
     };
     let joined = match &photo.joined {
         Some(joined) => match plan_the_first_half(&photo, joined, &fields) {
@@ -440,7 +447,7 @@ fn send_request_of<'a>(
         sent_as,
         fields,
         orientation: photo.orientation,
-        crop: photo.crop,
+        crop: photo.crop.of_file_to_send(&record.path),
         options: &photo.options,
         sequence: photo.sequence,
         include_sidecar: photo.include_sidecar,
@@ -615,8 +622,9 @@ fn export_each_entry(
 }
 
 fn export_entry(entry: &ExportEntry, folder: &Path) -> Result<(), String> {
-    let wanted_name = exported_name(entry)?;
-    match rendering_of(entry) {
+    let spec = rendering_of(entry, crop_to_cut(entry));
+    let wanted_name = exported_name(entry, spec.is_some())?;
+    match spec {
         Some(spec) => {
             let jpeg = rendered_jpeg(entry, &spec)?;
             durable_copy::write_to_free_name(folder, &wanted_name, |file| file.write_all(&jpeg))
@@ -633,13 +641,23 @@ fn export_entry(entry: &ExportEntry, folder: &Path) -> Result<(), String> {
     }
 }
 
+// why: an export can be asked for before the header or the sidecar has been read
+fn crop_to_cut(entry: &ExportEntry) -> Option<Crop> {
+    let mut held = entry.crop.filter(|_| is_cropped_on_export(&entry.source))?;
+    if !entry.is_scanned && held.stated == CropStatement::Unstated {
+        // why: metadata too damaged to read states no crop, and the file can still be copied
+        held.stated = metadata_of(&entry.source).map_or(held.stated, |metadata| metadata.crop);
+    }
+    held.of_file_to_export(&entry.source, entry.resize.is_some())
+}
+
 // Whether an entry is rendered, and how, or copied as it is. A video has no picture to render.
-fn rendering_of(entry: &ExportEntry) -> Option<RenderSpec> {
-    let asks_for_another_picture = entry.resize.is_some() || entry.crop.is_some();
+fn rendering_of(entry: &ExportEntry, crop: Option<Crop>) -> Option<RenderSpec> {
+    let asks_for_another_picture = entry.resize.is_some() || crop.is_some();
     (asks_for_another_picture && !is_video_path(&entry.source)).then_some(RenderSpec {
         quality: RENDERED_JPEG_QUALITY,
         size_limit_bytes: None,
-        crop: entry.crop,
+        crop,
         long_edge: entry.resize,
         convert_to_srgb: entry.convert_to_srgb,
         watermark: None,
@@ -647,7 +665,7 @@ fn rendering_of(entry: &ExportEntry) -> Option<RenderSpec> {
     })
 }
 
-fn exported_name(entry: &ExportEntry) -> Result<String, String> {
+fn exported_name(entry: &ExportEntry, is_rendered: bool) -> Result<String, String> {
     let template = entry
         .rename
         .as_deref()
@@ -664,9 +682,9 @@ fn exported_name(entry: &ExportEntry) -> Result<String, String> {
         None => library::file_name(&entry.source),
     };
     let extension = source_extension(&entry.source);
-    let output_extension = match rendering_of(entry) {
-        Some(_) => "jpg",
-        None => &extension,
+    let output_extension = match is_rendered {
+        true => "jpg",
+        false => &extension,
     };
     Ok(name_with_extension(&base, &extension, output_extension))
 }
@@ -709,6 +727,16 @@ fn metadata_of(source: &Path) -> Result<PhotoMetadata, String> {
 
 fn fields_of(source: &Path) -> Result<MetadataFields, String> {
     metadata_of(source).map(|metadata| metadata.fields)
+}
+
+// why: what was not scanned yet is held as unstated, so the file's own word is taken with its fields
+fn fields_and_crop_of(source: &Path, held: HeldCrop) -> Result<(MetadataFields, HeldCrop), String> {
+    let metadata = metadata_of(source)?;
+    let crop = HeldCrop {
+        stated: metadata.crop,
+        ..held
+    };
+    Ok((metadata.fields, crop))
 }
 
 fn rendered_jpeg(entry: &ExportEntry, spec: &RenderSpec) -> Result<Vec<u8>, String> {
@@ -763,10 +791,12 @@ pub(crate) fn save_copy_in_background(copy: PendingCopy, sink: NoticeSink) {
 
 #[cfg(test)]
 mod tests {
+    use photorig_meta::{MetadataChange, write_metadata_change};
     use photorig_preview::decode_jpeg;
 
     use super::*;
     use crate::display_color::tests::{assert_color_at, assert_says_srgb, grey_gamma_2_2_profile};
+    use crate::facts::tests::{FRAMED_IN_THE_MIDDLE, dng_framed_in_the_middle};
     use crate::picture_file::tests::png_of;
 
     fn export_everything(request: &ExportRequest) -> usize {
@@ -821,7 +851,7 @@ mod tests {
                 record,
                 fields_in_memory,
                 orientation: Orientation::Normal,
-                crop: None,
+                crop: HeldCrop::default(),
                 options: Arc::new(options),
                 sequence: 1,
                 include_sidecar: false,
@@ -1088,18 +1118,19 @@ mod tests {
     fn a_dot_in_an_exported_name_is_not_mistaken_for_an_extension() {
         let folder = tempfile::tempdir().unwrap();
         let jpeg = jpeg_source(folder.path(), "a.jpg");
-        let name = |source: &Path, rename: Option<&str>, resize| {
-            exported_name(&ExportEntry {
+        let name = |source: &Path, rename: Option<&str>, resize: Option<u32>| {
+            let entry = ExportEntry {
                 source: source.to_owned(),
                 record: crate::state::tests::record_named("a"),
                 orientation: Orientation::Normal,
                 crop: None,
+                is_scanned: true,
                 rename: rename.map(str::to_owned),
                 codes: Arc::new(CodeReplacementSet::empty(None)),
                 resize,
                 convert_to_srgb: false,
-            })
-            .unwrap()
+            };
+            exported_name(&entry, resize.is_some()).unwrap()
         };
 
         for resize in [None, Some(24)] {
@@ -1128,6 +1159,7 @@ mod tests {
                     record: crate::state::tests::record_named("a"),
                     orientation: Orientation::Normal,
                     crop: None,
+                    is_scanned: true,
                     rename: Some("{filenamebase}-copy".into()),
                     codes: Arc::new(CodeReplacementSet::empty(None)),
                     resize: None,
@@ -1138,6 +1170,7 @@ mod tests {
                     record: crate::state::tests::record_named("a"),
                     orientation: Orientation::Normal,
                     crop: None,
+                    is_scanned: true,
                     rename: None,
                     codes: Arc::new(CodeReplacementSet::empty(None)),
                     resize: Some(24),
@@ -1239,6 +1272,7 @@ mod tests {
             record: crate::state::tests::record_named("a"),
             orientation: Orientation::Normal,
             crop: None,
+            is_scanned: true,
             rename: None,
             codes: Arc::new(CodeReplacementSet::empty(None)),
             resize: None,
@@ -1461,12 +1495,15 @@ mod tests {
     fn cropped_entry(source: &Path, edges: [f32; 4], resize: Option<u32>) -> ExportEntry {
         let [left, top, right, bottom] = edges;
         ExportEntry {
-            crop: Some(Crop {
-                left,
-                top,
-                right,
-                bottom,
-                angle_degrees: 0.0,
+            crop: Some(HeldCrop {
+                stated: CropStatement::Cropped(Crop {
+                    left,
+                    top,
+                    right,
+                    bottom,
+                    angle_degrees: 0.0,
+                }),
+                camera: None,
             }),
             resize,
             ..copy_entry(source)
@@ -1549,6 +1586,78 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_photo_exported_before_it_is_read_is_cut_as_its_files_say() {
+        let folder = tempfile::tempdir().unwrap();
+        let framed = folder.path().join("a.DNG");
+        let removed = folder.path().join("b.DNG");
+        for dng in [&framed, &removed] {
+            std::fs::write(dng, dng_framed_in_the_middle(1)).unwrap();
+        }
+        let no_crop = PhotoMetadata {
+            crop: CropStatement::NoCrop,
+            ..PhotoMetadata::default()
+        };
+        let removal = MetadataChange::between(&PhotoMetadata::default(), &no_crop);
+        write_metadata_change(&removed, &removal).unwrap();
+        let unread = |source: &Path| ExportEntry {
+            crop: Some(HeldCrop::default()),
+            is_scanned: false,
+            resize: Some(600),
+            ..copy_entry(source)
+        };
+
+        let size_of = |source: &Path| {
+            let picture = exported(unread(source));
+            (picture.width, picture.height)
+        };
+
+        assert_eq!(size_of(&framed), (360, 320));
+        assert_eq!(size_of(&removed), (600, 400));
+    }
+
+    #[test]
+    fn a_raw_only_the_camera_framed_is_copied_unchanged_without_resize() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = folder.path().join("a.DNG");
+        std::fs::write(&source, dng_framed_in_the_middle(1)).unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let framed = ExportEntry {
+            crop: Some(HeldCrop {
+                camera: Some(FRAMED_IN_THE_MIDDLE),
+                ..HeldCrop::default()
+            }),
+            ..copy_entry(&source)
+        };
+
+        export_entry(&framed, out.path()).unwrap();
+
+        let copied = std::fs::read(out.path().join("a.DNG")).unwrap();
+        assert_eq!(copied, dng_framed_in_the_middle(1));
+    }
+
+    #[test]
+    fn a_photo_whose_metadata_is_damaged_is_still_copied() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = folder.path().join("a.NEF");
+        std::fs::write(&source, b"raw bytes").unwrap();
+        std::fs::write(folder.path().join("a.xmp"), b"<x:xmpmeta").unwrap();
+        assert!(read_photo_metadata(&source).is_err());
+        let out = tempfile::tempdir().unwrap();
+        let unscanned = ExportEntry {
+            crop: Some(HeldCrop::default()),
+            is_scanned: false,
+            ..copy_entry(&source)
+        };
+
+        export_entry(&unscanned, out.path()).unwrap();
+
+        assert_eq!(
+            std::fs::read(out.path().join("a.NEF")).unwrap(),
+            b"raw bytes"
+        );
+    }
+
     // The smallest preview of a NEF is a letterboxed thumbnail, which a crop must not be cut from.
     #[test]
     fn a_cropped_raw_sample_is_cut_from_a_preview_of_the_whole_frame() {
@@ -1615,7 +1724,7 @@ mod tests {
                 ..entry_renamed(&source, "[band]")
             };
 
-            assert_eq!(exported_name(&entry).unwrap(), expected, "{value}");
+            assert_eq!(exported_name(&entry, false).unwrap(), expected, "{value}");
         }
     }
 
@@ -1624,8 +1733,11 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let source = jpeg_source(folder.path(), "a.jpg");
 
-        let name =
-            exported_name(&entry_renamed(&source, "{date:%Y/%m/%d}-{filenamebase}")).unwrap();
+        let name = exported_name(
+            &entry_renamed(&source, "{date:%Y/%m/%d}-{filenamebase}"),
+            false,
+        )
+        .unwrap();
 
         assert!(!name.contains(['/', '\\']));
         assert!(name.ends_with("-a.jpg"));
@@ -1666,7 +1778,7 @@ mod tests {
 
         for expanding_to_no_name in ["{photofolder}", "..", "."] {
             let entry = entry_renamed(&source, expanding_to_no_name);
-            assert_eq!(exported_name(&entry).unwrap(), "a.jpg");
+            assert_eq!(exported_name(&entry, false).unwrap(), "a.jpg");
         }
     }
 

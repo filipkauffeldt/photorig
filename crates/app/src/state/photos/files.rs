@@ -2,10 +2,10 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use photorig_core::{ImageId, ImageRecord, Orientation};
-use photorig_meta::Crop;
 
 use super::{PathIndex, Photos, Placeholders, unculled_records};
 use crate::file_ops::MovedFile;
+use crate::held_crop::HeldCrop;
 use crate::library::Item;
 use crate::loader::indices_of_files;
 
@@ -67,14 +67,14 @@ impl Photos {
 
     pub(in crate::state) fn take_listed(
         &mut self,
-    ) -> impl Iterator<Item = (ImageRecord, Option<Orientation>, Option<Crop>)> + '_ {
+    ) -> impl Iterator<Item = (ImageRecord, Option<Orientation>, HeldCrop)> + '_ {
         let records = std::mem::take(&mut self.records);
         self.paths = PathIndex::default();
         (records.into_iter().enumerate())
             .filter(|(index, _)| !self.placeholders.contains(*index))
             .map(|(index, record)| {
                 let orientation = self.orientations.get(&index).copied();
-                let crop = self.crops.get(&record.id).copied();
+                let crop = self.crops.get(&record.id).copied().unwrap_or_default();
                 (record, orientation, crop)
             })
     }
@@ -98,7 +98,7 @@ impl Photos {
             .collect()
     }
 
-    fn crops_by_path(&self) -> HashMap<PathBuf, Crop> {
+    fn crops_by_path(&self) -> HashMap<PathBuf, HeldCrop> {
         (self.records.iter())
             .filter_map(|record| {
                 let crop = self.crops.get(&record.id)?;
@@ -121,8 +121,8 @@ impl Photos {
 
     fn crops_of_relisted_photos(
         &self,
-        remembered: HashMap<PathBuf, Crop>,
-    ) -> HashMap<ImageId, Crop> {
+        remembered: HashMap<PathBuf, HeldCrop>,
+    ) -> HashMap<ImageId, HeldCrop> {
         (self.records.iter())
             .filter_map(|record| {
                 let crop = remembered.get(&record.path)?;
@@ -165,6 +165,8 @@ fn drop_if_trashed(trashed: &HashSet<&Path>, path: &mut Option<PathBuf>) -> bool
 
 #[cfg(test)]
 mod tests {
+    use photorig_meta::{Crop, CropStatement};
+
     use super::*;
     use crate::state::Placeholder;
     use crate::state::photos::unculled_record;
@@ -211,6 +213,43 @@ mod tests {
             photos.index_of_path(Path::new("/shoot/landed.NEF")),
             Some(0)
         );
+    }
+
+    #[test]
+    fn a_removed_crop_and_the_cameras_framing_follow_their_photo_through_a_relisting() {
+        let [a, b] = ["a", "b"].map(photo_with_companions);
+        let mut photos = Photos::listing(std::slice::from_ref(&b));
+        let framing = Crop {
+            left: 0.2,
+            top: 0.1,
+            right: 0.8,
+            bottom: 0.9,
+            angle_degrees: 0.0,
+        };
+        let photo = photos.records()[0].id;
+        photos.adopt_camera_crop(photo, Some(framing));
+        photos.adopt_crop(photo, CropStatement::NoCrop);
+
+        photos.relist(&[a, b]);
+
+        let held = photos.held_crop_of(1);
+        assert_eq!(
+            (held.stated, held.camera),
+            (CropStatement::NoCrop, Some(framing))
+        );
+        assert_eq!(photos.crop_of(0), None);
+    }
+
+    #[test]
+    fn a_photo_with_no_crop_to_speak_of_takes_no_room() {
+        let mut photos = Photos::listing(&[photo_with_companions("a")]);
+        let photo = photos.records()[0].id;
+        photos.adopt_camera_crop(photo, None);
+        photos.adopt_crop(photo, CropStatement::NoCrop);
+
+        photos.adopt_crop(photo, CropStatement::Unstated);
+
+        assert!(photos.crops.is_empty());
     }
 
     #[test]

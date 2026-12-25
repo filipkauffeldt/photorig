@@ -1,10 +1,14 @@
+use std::fs::File;
+use std::io::BufReader;
 use std::path::Path;
 
 use photorig_core::{ImageId, ImageRecord};
-use photorig_meta::{DngCropRefusal, dng_crop_refusal};
-use photorig_preview::{RawFile, jpeg_frame_size};
+use photorig_meta::{
+    Crop, DngCropRefusal, MetadataChange, MetadataPart, camera_crop, dng_crop_refusal,
+};
+use photorig_preview::{RawFile, RawInfo, jpeg_frame_size};
 
-use crate::facts::{is_jpeg, read_jpeg_header};
+use crate::facts::{is_jpeg, read_camera_crop, read_jpeg_header};
 use crate::inbox::Post;
 use crate::latest_request_worker::LatestRequestWorker;
 
@@ -34,17 +38,23 @@ pub(crate) struct CropPictureRequest {
 pub(crate) struct CropPictureRead {
     pub(crate) photo: ImageId,
     pub(crate) size: Result<(u32, u32), CropRefusal>,
+    pub(crate) camera_crop: Option<Crop>,
 }
 
 pub(crate) fn crop_picture_worker(
     post: Post<CropPictureRead>,
 ) -> LatestRequestWorker<CropPictureRequest> {
     LatestRequestWorker::new("crop-picture-read", move |request: CropPictureRequest| {
-        post.send(CropPictureRead {
-            photo: request.record.id,
-            size: read_picture_to_crop(&request.record),
-        });
+        post.send(read_for_the_crop_tool(&request.record));
     })
+}
+
+pub(crate) fn read_for_the_crop_tool(record: &ImageRecord) -> CropPictureRead {
+    CropPictureRead {
+        photo: record.id,
+        size: read_picture_to_crop(record),
+        camera_crop: read_camera_crop(&record.path),
+    }
 }
 
 // why: what is wrong with a DNG's preview only reading it can tell; none for any other file
@@ -83,10 +93,45 @@ fn read_raw_picture_to_crop(record: &ImageRecord) -> Result<(u32, u32), CropRefu
         return Ok(preview);
     };
     let companion_size = jpeg_size(companion)?;
-    match have_the_same_shape(companion_size, frame) {
-        true => Ok(companion_size),
-        false => Err(CropRefusal::DifferentShapes),
+    if have_the_same_shape(companion_size, frame) {
+        return Ok(companion_size);
     }
+    match framing_cut_into(companion, &record.path) {
+        Some(_) => Ok(preview),
+        None => Err(CropRefusal::DifferentShapes),
+    }
+}
+
+// why: a camera set to another shape cuts its JPEG itself and leaves the raw whole
+pub(crate) fn framing_cut_into(jpeg: &Path, raw: &Path) -> Option<Crop> {
+    let mut file = BufReader::new(File::open(raw).ok()?);
+    let info = RawInfo::from_reader(&mut file).ok()?;
+    let framing = camera_crop(raw, &mut file, &info)?;
+    let full_jpeg = info.full_jpeg().map(|full| (full.width, full.height));
+    let frame = info.pixel_size.or(full_jpeg)?;
+    is_cut_to(framing, frame, jpeg_size(jpeg).ok()?).then_some(framing)
+}
+
+// why: a crop is a part of the raw's frame, which a JPEG the camera cut does not show
+pub(crate) fn without_a_crop_of_the_raw(
+    change: MetadataChange,
+    jpeg: &Path,
+    raw: &Path,
+) -> MetadataChange {
+    let is_cut = change.changes(MetadataPart::Crop) && framing_cut_into(jpeg, raw).is_some();
+    match is_cut {
+        true => change.without(MetadataPart::Crop),
+        false => change,
+    }
+}
+
+fn is_cut_to(framing: Crop, frame: (u32, u32), jpeg: (u32, u32)) -> bool {
+    let framed = |length: u32, start: f32, end: f32| ((end - start) * length as f32).round() as u32;
+    let framed_part = (
+        framed(frame.0, framing.left, framing.right),
+        framed(frame.1, framing.top, framing.bottom),
+    );
+    !have_the_same_shape(jpeg, frame) && have_the_same_shape(jpeg, framed_part)
 }
 
 fn jpeg_size(path: &Path) -> Result<(u32, u32), CropRefusal> {
@@ -105,10 +150,10 @@ pub(crate) fn have_the_same_shape(one: (u32, u32), other: (u32, u32)) -> bool {
 pub(crate) mod tests {
     use std::path::PathBuf;
 
-    use photorig_meta::Crop;
     use photorig_preview::{RgbaImage, encode_jpeg};
 
     use super::*;
+    use crate::facts::tests::dng_framed_in_the_middle;
     use crate::shooting_info::tests::raw_with_recorded_size_and_previews;
     use crate::state::tests::record_named;
 
@@ -119,6 +164,14 @@ pub(crate) mod tests {
             pixels: [90, 90, 90, 255].repeat((width * height) as usize),
         };
         encode_jpeg(&grey, 80).unwrap()
+    }
+
+    // why: a camera set to another shape keeps the raw whole and cuts only the JPEG
+    pub(crate) fn framed_pair(folder: &Path) -> [PathBuf; 2] {
+        let pair = [folder.join("a.DNG"), folder.join("a.jpg")];
+        std::fs::write(&pair[0], dng_framed_in_the_middle(1)).unwrap();
+        std::fs::write(&pair[1], jpeg(360, 320)).unwrap();
+        pair
     }
 
     pub(crate) fn dng_with_preview(folder: &Path, (width, height): (u32, u32)) -> PathBuf {

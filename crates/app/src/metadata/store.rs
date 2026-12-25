@@ -17,6 +17,7 @@ use super::in_camera_rating::{
 };
 use super::unsaved::{SaveFailure, UnsavedChanges};
 use crate::contained_panic::contain_a_panic;
+use crate::crop_picture::without_a_crop_of_the_raw;
 use crate::error::describe;
 use crate::facts::read_capture_facts;
 use crate::work_gate::WorkGate;
@@ -91,6 +92,9 @@ pub(crate) trait MetadataStore {
         })
     }
     fn save(&mut self, photo: &Path, change: MetadataChange);
+    fn save_to_the_jpeg_of_a_pair(&mut self, jpeg: &Path, _raw: &Path, change: MetadataChange) {
+        self.save(jpeg, change);
+    }
     fn unsaved(&self) -> UnsavedChanges {
         UnsavedChanges::default()
     }
@@ -169,7 +173,7 @@ struct Writing {
 }
 
 enum Work {
-    Save(PathBuf, Box<MetadataChange>),
+    Save(SaveTo, Box<MetadataChange>),
     RetryUnsaved,
     DiscardUnsaved(Vec<(PathBuf, MetadataChange)>),
     Hold(Vec<PathBuf>),
@@ -177,6 +181,11 @@ enum Work {
         moves: Vec<(PathBuf, PathBuf)>,
         deleted: Vec<PathBuf>,
     },
+}
+
+struct SaveTo {
+    file: PathBuf,
+    raw_of_the_jpeg: Option<PathBuf>,
 }
 
 enum Job {
@@ -239,6 +248,11 @@ impl SidecarStore {
         }
     }
 
+    fn queue_a_save(&mut self, to: SaveTo, change: MetadataChange) {
+        self.counts.note_queued();
+        self.queue(Work::Save(to, Box::new(change)));
+    }
+
     fn queue(&mut self, work: Work) {
         if let Err(Job::Do(work)) = self.send(Job::Do(work)) {
             perform(work, &self.unsaved, &self.counts, &self.writing);
@@ -280,8 +294,19 @@ impl MetadataStore for SidecarStore {
     }
 
     fn save(&mut self, photo: &Path, change: MetadataChange) {
-        self.counts.note_queued();
-        self.queue(Work::Save(photo.to_owned(), Box::new(change)));
+        let to = SaveTo {
+            file: photo.to_owned(),
+            raw_of_the_jpeg: None,
+        };
+        self.queue_a_save(to, change);
+    }
+
+    fn save_to_the_jpeg_of_a_pair(&mut self, jpeg: &Path, raw: &Path, change: MetadataChange) {
+        let to = SaveTo {
+            file: jpeg.to_owned(),
+            raw_of_the_jpeg: Some(raw.to_owned()),
+        };
+        self.queue_a_save(to, change);
     }
 
     fn unsaved(&self) -> UnsavedChanges {
@@ -386,13 +411,17 @@ fn do_each(
 
 fn perform(work: Work, unsaved: &UnsavedChanges, counts: &SaveCounts, writing: &Writing) {
     match work {
-        Work::Save(photo, change) => {
-            write_unless_held(photo, *change, unsaved, writing);
+        Work::Save(to, change) => {
+            write_unless_held(to, *change, unsaved, writing);
             counts.note_written();
         }
         Work::RetryUnsaved => {
             for file in unsaved.files() {
-                write_unless_held(file, MetadataChange::default(), unsaved, writing);
+                let to = SaveTo {
+                    file,
+                    raw_of_the_jpeg: None,
+                };
+                write_unless_held(to, MetadataChange::default(), unsaved, writing);
             }
         }
         Work::DiscardUnsaved(asked) => unsaved.discard(&asked),
@@ -404,13 +433,13 @@ fn perform(work: Work, unsaved: &UnsavedChanges, counts: &SaveCounts, writing: &
 }
 
 fn write_unless_held(
-    photo: PathBuf,
+    to: SaveTo,
     change: MetadataChange,
     unsaved: &UnsavedChanges,
     writing: &Writing,
 ) {
-    if !unsaved.holds_back(&photo, &change) {
-        write_after_what_is_unsaved(photo, change, unsaved, writing);
+    if !unsaved.holds_back(&to.file, to.raw_of_the_jpeg.as_deref(), &change) {
+        write_after_what_is_unsaved(to, change, unsaved, writing);
     }
 }
 
@@ -425,10 +454,14 @@ fn write_what_was_held_back(
     unsaved.forget(deleted);
     let now_at: HashMap<&PathBuf, &PathBuf> = moves.iter().map(|(from, to)| (from, to)).collect();
     let deleted: HashSet<&PathBuf> = deleted.iter().collect();
-    for (file, change) in unsaved.held_changes() {
-        if !deleted.contains(&file) {
-            let target = now_at.get(&file).map_or(&file, |&to| to).clone();
-            write_after_what_is_unsaved(target, change, unsaved, writing);
+    let now = |file: PathBuf| now_at.get(&file).map_or(file, |&to| to.clone());
+    for held in unsaved.held_changes() {
+        if !deleted.contains(&held.file) {
+            let to = SaveTo {
+                file: now(held.file),
+                raw_of_the_jpeg: held.raw_of_the_jpeg.map(now),
+            };
+            write_after_what_is_unsaved(to, held.change, unsaved, writing);
         }
     }
     unsaved.release();
@@ -436,11 +469,16 @@ fn write_what_was_held_back(
 
 // One write holds both, so a later save can neither drop nor overtake what failed before it.
 fn write_after_what_is_unsaved(
-    photo: PathBuf,
+    to: SaveTo,
     change: MetadataChange,
     unsaved: &UnsavedChanges,
     writing: &Writing,
 ) {
+    let photo = to.file;
+    let change = match &to.raw_of_the_jpeg {
+        Some(raw) => without_a_crop_of_the_raw(change, &photo, raw),
+        None => change,
+    };
     let change = match unsaved.change_of(&photo) {
         Some(failed_before) => failed_before.followed_by(&change),
         None => change,
@@ -478,12 +516,43 @@ mod tests {
     use std::time::Duration;
 
     use photorig_core::Rating;
+    use photorig_meta::{CropStatement, read_photo_metadata};
 
     use super::*;
+    use crate::crop_picture::tests::framed_pair;
+    use crate::facts::tests::FRAMED_IN_THE_MIDDLE;
     use crate::metadata::SaveCheck;
 
     fn a_rating() -> MetadataChange {
         MetadataChange::of_rating(Rating::new(3).unwrap())
+    }
+
+    #[test]
+    fn a_crop_held_while_a_pair_moves_stays_off_the_jpeg_the_camera_cut() {
+        let folder = tempfile::tempdir().unwrap();
+        let [raw, jpeg] = framed_pair(folder.path());
+        let moved = [folder.path().join("b.DNG"), folder.path().join("b.jpg")];
+        let cropped = PhotoMetadata {
+            crop: CropStatement::Cropped(FRAMED_IN_THE_MIDDLE),
+            ..PhotoMetadata::default()
+        };
+        let change = MetadataChange::between(&PhotoMetadata::default(), &cropped);
+        let mut store = SidecarStore::new();
+        store.hold(vec![raw.clone(), jpeg.clone()]);
+        store.save_to_the_jpeg_of_a_pair(&jpeg, &raw, change.and_rating(Rating::new(3).unwrap()));
+        store.wait_for_saves();
+        std::fs::rename(&raw, &moved[0]).unwrap();
+        std::fs::rename(&jpeg, &moved[1]).unwrap();
+
+        store.release(
+            vec![(raw, moved[0].clone()), (jpeg, moved[1].clone())],
+            Vec::new(),
+        );
+        store.wait_for_saves();
+
+        let written = read_photo_metadata(&moved[1]).unwrap();
+        assert_eq!(written.rating, Rating::new(3).unwrap());
+        assert_eq!(written.crop, CropStatement::Unstated);
     }
 
     fn save_photos(store: &mut SidecarStore, folder: &Path, names: &[&str]) {

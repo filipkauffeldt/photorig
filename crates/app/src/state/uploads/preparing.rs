@@ -511,7 +511,7 @@ mod tests {
             record,
             fields_in_memory: None,
             orientation: Default::default(),
-            crop: None,
+            crop: Default::default(),
             options: Default::default(),
             sequence: 1,
             include_sidecar: false,

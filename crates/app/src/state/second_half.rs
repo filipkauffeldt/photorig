@@ -1,12 +1,13 @@
 use std::sync::Arc;
 
 use photorig_core::ImageRecord;
-use photorig_meta::PhotoMetadata;
+use photorig_meta::{Crop, PhotoMetadata};
 use photorig_transfer::{DestinationPreset, JobId};
 
 use super::State;
 use super::upload_commands::queued_upload_of;
 use super::uploads::{AlreadyTaken, HeldJob, PresetKey};
+use crate::held_crop::HeldCrop;
 use crate::library;
 use crate::metadata::Marks;
 use crate::problem::Problem;
@@ -21,6 +22,7 @@ impl State {
         lone_half: Option<usize>,
         pair: &ImageRecord,
         of_the_pair: Option<&PhotoMetadata>,
+        camera_crop: Option<Crop>,
     ) {
         if self.uploads.marks.mark_of(&pair.path).is_none() {
             return;
@@ -35,8 +37,12 @@ impl State {
         let to_plan = JoinedShot {
             fields: (of_the_pair.map(|metadata| metadata.fields.clone()))
                 .or_else(|| self.metadata.fields(listed_photo?).cloned()),
-            crop: (of_the_pair.and_then(|metadata| metadata.crop))
-                .or_else(|| self.photos.crop_of(lone_half?)),
+            crop: HeldCrop {
+                stated: (of_the_pair.map(|metadata| metadata.crop))
+                    .or_else(|| Some(self.photos.held_crop_of(lone_half?).stated))
+                    .unwrap_or_default(),
+                camera: camera_crop,
+            },
             orientation: (lone_half.map(|index| self.photos.orientation_of(index)))
                 .unwrap_or(pair.orientation),
             first_half,
@@ -236,7 +242,7 @@ struct JoinedShot {
     first_half: ImageRecord,
     pair: ImageRecord,
     fields: Option<photorig_core::MetadataFields>,
-    crop: Option<photorig_meta::Crop>,
+    crop: HeldCrop,
     orientation: photorig_core::Orientation,
     tagged: Option<bool>,
 }

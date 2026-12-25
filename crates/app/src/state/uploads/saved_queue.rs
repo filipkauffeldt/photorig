@@ -362,7 +362,7 @@ mod tests {
             record: crate::state::tests::record_named(name),
             fields_in_memory: None,
             orientation: photorig_core::Orientation::Normal,
-            crop: None,
+            crop: Default::default(),
             options: Arc::default(),
             sequence: 1,
             include_sidecar: false,

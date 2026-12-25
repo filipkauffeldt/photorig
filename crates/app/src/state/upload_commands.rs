@@ -337,7 +337,7 @@ impl State {
             fields_in_memory: self.metadata.fields(record.id).cloned(),
             record,
             orientation: self.photos.orientation_of(send.photo),
-            crop: self.photos.crop_of(send.photo),
+            crop: self.photos.held_crop_of(send.photo),
             options: send.options.clone(),
             sequence: send.sequence,
             include_sidecar: send.include_sidecar,
@@ -451,9 +451,8 @@ impl State {
                     source: source_for_pair(record, pair_file),
                     record: record.clone(),
                     orientation: self.photos.orientation_of(photo),
-                    crop: apply_crop
-                        .then(|| self.photos.crop_to_export(photo))
-                        .flatten(),
+                    crop: apply_crop.then(|| self.photos.held_crop_of(photo)),
+                    is_scanned: !self.metadata.awaits_a_scan_of(record.id),
                     rename: rename.clone(),
                     codes: codes.clone(),
                     resize,

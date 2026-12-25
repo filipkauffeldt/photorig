@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::change::MetadataPart;
 use crate::contact::{self, contact_members, member_texts, serialize_unshown};
-use crate::crop::{Crop, crop_of, remove_crop_statement, states_a_crop};
+use crate::crop::{CropStatement, crop_statement_of, remove_crop_statement, states_a_crop};
 use crate::fields::{self, FieldName, FieldValue};
 use crate::namespaces::{declare_namespaces_of, repair_undeclared_prefixes};
 use crate::xml::{XmlAttribute, XmlContent, XmlElement, parse_document, serialize_document};
@@ -37,7 +37,7 @@ pub struct PhotoMetadata {
     #[serde(default)]
     pub unshown_contact_info: Option<String>,
     #[serde(skip)]
-    pub crop: Option<Crop>,
+    pub crop: CropStatement,
     /// An `xmp:Rating` that is no [`Rating`], kept until a rating is set.
     #[serde(skip)]
     pub raw_rating: Option<i32>,
@@ -349,7 +349,7 @@ pub fn read_metadata(document: &XmlElement) -> PhotoMetadata {
         tagged: tagged_of(document),
         orientation: orientation_of(document),
         unshown_contact_info: serialize_unshown(contact_members),
-        crop: crop_of(document),
+        crop: crop_statement_of(document),
         raw_rating,
         raw_label,
     }
@@ -382,7 +382,7 @@ pub(crate) fn overlay_sidecar(metadata: &mut PhotoMetadata, sidecar: &XmlElement
     if stated.unshown_contact_info.is_some() {
         metadata.unshown_contact_info = stated.unshown_contact_info;
     }
-    if states_a_crop(sidecar) {
+    if stated.crop != CropStatement::Unstated {
         metadata.crop = stated.crop;
     }
 }
@@ -1046,7 +1046,7 @@ mod tests {
             tagged: true,
             orientation: Some(Orientation::Rotate90),
             unshown_contact_info: None,
-            crop: None,
+            crop: CropStatement::Unstated,
             raw_rating: None,
             raw_label: None,
         }
@@ -1118,7 +1118,7 @@ mod tests {
             tagged: false,
             orientation: None,
             unshown_contact_info: None,
-            crop: None,
+            crop: CropStatement::Unstated,
             raw_rating: None,
             raw_label: None,
         };

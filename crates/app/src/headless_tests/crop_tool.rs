@@ -42,6 +42,7 @@ fn written_crop(app: &mut Harness, folder: &TempDir) -> Option<Crop> {
     read_photo_metadata(&folder.path().join("a.jpg"))
         .unwrap()
         .crop
+        .stated_crop()
 }
 
 fn cut_size(app: &Harness) -> [u32; 2] {
@@ -282,7 +283,10 @@ fn dng_and_jpeg() -> TempDir {
 
 fn crops_in_the_pair(app: &mut Harness, folder: &TempDir) -> [Option<Crop>; 2] {
     app.runtime.state.metadata.wait_for_saves();
-    ["a.DNG", "a.jpg"].map(|name| read_photo_metadata(&folder.path().join(name)).unwrap().crop)
+    ["a.DNG", "a.jpg"].map(|name| {
+        let metadata = read_photo_metadata(&folder.path().join(name)).unwrap();
+        metadata.crop.stated_crop()
+    })
 }
 
 #[test]

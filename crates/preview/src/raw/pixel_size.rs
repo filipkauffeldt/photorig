@@ -69,6 +69,25 @@ fn read_dng_frame_size(
     Ok(None)
 }
 
+// DNG Specification, "DefaultUserCrop": it stands beside the raw image, the one of full resolution.
+pub(super) fn full_resolution_ifd(
+    source: &mut impl Source,
+    directories: &Directories,
+) -> Result<Option<Ifd>> {
+    let tiff = directories.tiff;
+    let mut offsets = vec![directories.main_ifd_offset];
+    offsets.extend(sub_ifd_offsets(source, tiff, &directories.main_ifd)?);
+    for offset in offsets {
+        let Some(ifd) = none_if_damaged(tiff.read_ifd(source, offset))? else {
+            continue;
+        };
+        if is_full_resolution_image(source, tiff, &ifd)? {
+            return Ok(Some(ifd));
+        }
+    }
+    Ok(None)
+}
+
 fn sub_ifd_offsets(source: &mut impl Source, tiff: Tiff, ifd: &Ifd) -> Result<Vec<u32>> {
     let Some(entry) = ifd.entry(tag::SUB_IFDS) else {
         return Ok(Vec::new());

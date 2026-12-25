@@ -109,8 +109,8 @@ impl State {
             if let Some(marks) = self.metadata.marks(photo) {
                 self.photos.adopt_orientation(index, marks.orientation);
             }
-            if let Some(crop) = self.metadata.crop(photo) {
-                self.photos.adopt_crop(photo, crop);
+            if let Some(stated) = self.metadata.crop(photo) {
+                self.photos.adopt_crop(photo, stated);
             }
         }
     }

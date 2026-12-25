@@ -5,7 +5,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use photorig_core::{ImageId, MetadataFields};
-use photorig_meta::Crop;
+use photorig_meta::CropStatement;
 use rune::Waker;
 
 use super::edited_photos::Marks;
@@ -23,7 +23,7 @@ pub(crate) struct ScannedPhoto {
     pub(crate) photo: ImageId,
     pub(crate) marks: Marks,
     pub(crate) fields: MetadataFields,
-    pub(crate) crop: Option<Crop>,
+    pub(crate) crop: CropStatement,
 }
 
 #[derive(Default)]
@@ -182,12 +182,14 @@ pub(crate) fn scan_sidecar(
     let marks = Marks::of(&metadata);
     let has_search_text = !search_text_of(&metadata.fields).trim().is_empty();
     let crop = metadata.crop;
-    (marks != Marks::default() || has_search_text || crop.is_some()).then_some(ScannedPhoto {
-        photo,
-        marks,
-        fields: metadata.fields,
-        crop,
-    })
+    (marks != Marks::default() || has_search_text || crop != CropStatement::Unstated).then_some(
+        ScannedPhoto {
+            photo,
+            marks,
+            fields: metadata.fields,
+            crop,
+        },
+    )
 }
 
 #[cfg(test)]
@@ -237,7 +239,7 @@ mod tests {
             photo,
             marks: Marks::default(),
             fields: MetadataFields::default(),
-            crop: None,
+            crop: Default::default(),
         }
     }
 
