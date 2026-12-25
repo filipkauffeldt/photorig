@@ -26,6 +26,7 @@ const PACKET_PADDING_BYTES: usize = 2048;
 const PADDING_LINE_BYTES: usize = 100;
 const LOWEST_TIFF_ORIENTATION: u16 = 1;
 const HIGHEST_TIFF_ORIENTATION: u16 = 8;
+const XPACKET_TRAILER_START: &[u8] = b"<?xpacket end=";
 const DEFAULT_LANGUAGE: &str = "x-default";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -307,24 +308,38 @@ pub fn serialize_packet(document: &XmlElement) -> String {
     )
 }
 
-/// A packet of `room` bytes where it fits in them with the padding a later save can use, and
-/// with that much padding after it where it does not.
-pub(crate) fn packet_with_padding(packet: &[u8], room: usize) -> Vec<u8> {
-    let Some(body) = packet.strip_suffix(XPACKET_FOOTER.as_bytes()) else {
-        return packet.to_vec();
-    };
-    let length = room.max(packet.len() + PACKET_PADDING_BYTES);
-    let padding = (0..length - packet.len()).map(|position| {
+/// The packet made `length` bytes long with blanks before its trailer, or `None` when it is
+/// longer than that already.
+pub(crate) fn packet_padded_to(packet: &[u8], length: usize) -> Option<Vec<u8>> {
+    let body = packet.strip_suffix(XPACKET_FOOTER.as_bytes())?;
+    let padding = (0..length.checked_sub(packet.len())?).map(|position| {
         match position % PADDING_LINE_BYTES == PADDING_LINE_BYTES - 1 {
             true => b'\n',
             false => b' ',
         }
     });
-    body.iter()
-        .copied()
-        .chain(padding)
-        .chain(XPACKET_FOOTER.bytes())
-        .collect()
+    Some(
+        body.iter()
+            .copied()
+            .chain(padding)
+            .chain(XPACKET_FOOTER.bytes())
+            .collect(),
+    )
+}
+
+/// The length to write `packet` at where `room` bytes held the last one: the same, unless that
+/// leaves a later save too little to write over.
+pub(crate) fn length_with_padding(packet: &[u8], room: usize) -> usize {
+    room.max(packet.len() + PACKET_PADDING_BYTES)
+}
+
+/// Whether a packet lets a program write another over it.
+pub(crate) fn is_marked_writable(packet: &[u8]) -> bool {
+    let trailer = packet
+        .windows(XPACKET_TRAILER_START.len())
+        .rposition(|window| window == XPACKET_TRAILER_START)
+        .and_then(|start| packet.get(start + XPACKET_TRAILER_START.len()..));
+    trailer.is_some_and(|rest| rest.starts_with(b"\"w\"") || rest.starts_with(b"'w'"))
 }
 
 pub fn new_document() -> XmlElement {

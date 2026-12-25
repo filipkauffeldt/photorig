@@ -8,7 +8,7 @@ use std::path::Path;
 use photorig_core::{Orientation, Rating};
 use photorig_preview::RawInfo;
 
-use crate::atomic_replace::replace_file_with_bytes;
+use crate::atomic_replace::{replace_file_with_bytes, sync_the_folder_of};
 use crate::capture_time::{StoredCaptureDates, states_a_capture_date};
 use crate::change::{MetadataChange, MetadataPart};
 use crate::crop::{Crop, CropStatement, is_already_in_the_pixels};
@@ -23,18 +23,26 @@ use crate::photo::{
     change_xmp_file_metadata, changed_iim_block, fill_fields_missing_in_xmp, merge_change,
     read_xmp_file_document, reject_a_new_unparseable_date,
 };
+use crate::photomechanic::PHOTORIG_NAMESPACE;
 use crate::psd::{blocks_of_a_psd, plan_psd_rewrite, rewrite_psd_file, rewritten_psd};
 use crate::psir::{block_with_copies, resource_spans};
 use crate::tiff::{
     ARTIST_TAG, COPYRIGHT_TAG, DESCRIPTION_TAG, FileKind, HeldBlocks, INLINE_VALUE_BYTES,
     PHOTOSHOP_TAG, Repeats, blocks_of,
 };
-use crate::tiff_rewrite::{NewBlocks, plan_rewrite, rewrite_tiff_file, rewritten_tiff};
+use crate::tiff_rewrite::{
+    NewBlocks, Storage, open_for_rewriting, plan_rewrite, rewrite_tiff_file, rewritten_tiff,
+};
 use crate::xml::XmlElement;
 use crate::xmp::{
-    PhotoMetadata, RATING_PROPERTY, has_property, new_document, overlay_sidecar, parse_xmp,
-    read_metadata, remove_part, replace_property, serialize_packet, state_as_empty, states_part,
+    PhotoMetadata, PropertySpec, RATING_PROPERTY, described_text, has_property, new_document,
+    overlay_sidecar, parse_xmp, read_metadata, remove_part, remove_property, replace_property,
+    serialize_packet, set_described_text, simple, state_as_empty, states_part,
 };
+
+// why: a write cut short can leave half a packet in a PSD, and only one we were writing over is
+// ours to write again; the sidecar that stands in meanwhile states it
+const WRITING_OVER_PROPERTY: PropertySpec = simple(PHOTORIG_NAMESPACE, "photorig", "WritingOver");
 
 // TIFF 6.0 "Orientation": 1 is the picture as stored, which is also what no tag means.
 const UPRIGHT: u16 = 1;
@@ -62,13 +70,13 @@ pub struct CopyWithMetadata {
 }
 
 #[derive(Default)]
-struct EmbeddedEdit<'a> {
+pub(crate) struct EmbeddedEdit<'a> {
     change: MetadataChange,
     capture_dates: Option<&'a StoredCaptureDates>,
 }
 
 impl EmbeddedEdit<'_> {
-    fn of(change: MetadataChange) -> Self {
+    pub(crate) fn of(change: MetadataChange) -> Self {
         Self {
             change,
             capture_dates: None,
@@ -463,25 +471,107 @@ fn metadata_inside(blocks: &HeldBlocks, kind: FileKind) -> PhotoMetadata {
     metadata
 }
 
-// The sidecar is read first, so that a damaged one stops the save before the file changes, and
-// written last, so that it keeps winning until the file holds the values.
 fn save_into_file(path: &Path, sidecar: &Path, kind: FileKind, edit: &EmbeddedEdit) -> Result<()> {
+    save_into_file_overwriting_through(path, sidecar, kind, edit, open_for_rewriting)
+}
+
+// The sidecar is read first, so that a damaged one stops the save before the file changes, and
+// written last, so that it keeps winning until the file holds the values. A PSD written over gets
+// one in between too.
+pub(crate) fn save_into_file_overwriting_through<Writable: Storage>(
+    path: &Path,
+    sidecar: &Path,
+    kind: FileKind,
+    edit: &EmbeddedEdit,
+    open_for_overwriting: impl FnOnce(&Path) -> Result<Writable>,
+) -> Result<()> {
     if edit.is_empty() {
         return Ok(());
     }
     let sidecar_after = sidecar_after_the_save(path, sidecar, kind, edit)?;
     let beside = read_xmp_file_document(sidecar)?;
+    let held_text = sidecar.exists().then(|| fs::read(sidecar)).transpose()?;
     let compose = |file: &mut File, existing: &HeldBlocks| {
         composed_blocks(file, existing, kind, &beside, edit)
     };
-    match kind {
-        FileKind::Photoshop => rewrite_psd_file(path, compose)?,
-        FileKind::Dng | FileKind::Tiff => rewrite_tiff_file(path, compose)?,
+    let mut is_stood_in = false;
+    let saved = match kind {
+        FileKind::Photoshop => {
+            rewrite_psd_file(path, compose, open_for_overwriting, |overwritten| {
+                is_stood_in = true;
+                let held = held_text.is_some().then_some(&beside);
+                let standing = sidecar_standing_in(held, overwritten, kind, edit);
+                write_to_stay(sidecar, serialize_packet(&standing).as_bytes())
+            })
+        }
+        FileKind::Dng | FileKind::Tiff => rewrite_tiff_file(path, compose),
+    };
+    // why: nothing was written over, so another program's save must not be covered by ours
+    if is_stood_in && matches!(saved, Err(MetaError::FileChanged)) {
+        put_the_sidecar_back(sidecar, held_text.as_deref())?;
     }
-    if let Some(document) = sidecar_after {
-        replace_file_with_bytes(sidecar, serialize_packet(&document).as_bytes())?;
+    saved?;
+    match sidecar_after {
+        Some(document) => replace_file_with_bytes(sidecar, serialize_packet(&document).as_bytes()),
+        None if is_stood_in => put_the_sidecar_back(sidecar, held_text.as_deref()),
+        None => Ok(()),
     }
+}
+
+// Everything the file is about to show, so that a packet cut short half way loses none of it.
+fn sidecar_standing_in(
+    held: Option<&XmlElement>,
+    overwritten: &HeldBlocks,
+    kind: FileKind,
+    edit: &EmbeddedEdit,
+) -> XmlElement {
+    let mut sidecar = held
+        .cloned()
+        .or_else(|| overwritten.xmp_document())
+        .unwrap_or_else(new_document);
+    let inside = metadata_inside(overwritten, kind);
+    let only_in_the_file = MetadataChange::between(&PhotoMetadata::default(), &inside)
+        .only(|part| !held.is_some_and(|held| states_part(held, part)));
+    merge_change(&mut sidecar, &only_in_the_file);
+    state_beside_the_file(&mut sidecar, edit);
+    set_described_text(&mut sidecar, WRITING_OVER_PROPERTY, "True");
+    sidecar
+}
+
+// The document a save edits, and the file's own to tell whether it changed: none where our write
+// over it was cut short, which the sidecar then replaces whole.
+fn document_to_edit(
+    existing: &HeldBlocks,
+    kind: FileKind,
+    beside: &XmlElement,
+) -> Result<(XmlElement, Option<XmlElement>)> {
+    let was_being_written_over =
+        kind == FileKind::Photoshop && described_text(beside, WRITING_OVER_PROPERTY).is_some();
+    match existing.whole_xmp_document() {
+        Ok(packet) => {
+            let held = packet.unwrap_or_else(new_document);
+            Ok((held.clone(), Some(held)))
+        }
+        Err(_) if was_being_written_over => {
+            let mut standing = beside.clone();
+            remove_property(&mut standing, WRITING_OVER_PROPERTY);
+            Ok((standing, None))
+        }
+        Err(failure) => Err(failure),
+    }
+}
+
+fn write_to_stay(path: &Path, bytes: &[u8]) -> Result<()> {
+    replace_file_with_bytes(path, bytes)?;
+    sync_the_folder_of(path);
     Ok(())
+}
+
+fn put_the_sidecar_back(sidecar: &Path, held_text: Option<&[u8]>) -> Result<()> {
+    match held_text {
+        Some(text) => replace_file_with_bytes(sidecar, text),
+        None => Ok(fs::remove_file(sidecar)?),
+    }
 }
 
 fn sidecar_after_the_save(
@@ -500,6 +590,7 @@ fn sidecar_after_the_save(
         true => update_what_the_sidecar_states(&mut document, edit),
         false => drop_what_the_file_now_holds(&mut document, edit),
     }
+    remove_property(&mut document, WRITING_OVER_PROPERTY);
     Ok((document != held).then_some(document))
 }
 
@@ -530,12 +621,12 @@ fn composed_blocks(
     beside: &XmlElement,
     edit: &EmbeddedEdit,
 ) -> Result<NewBlocks> {
-    let held = existing.whole_xmp_document()?.unwrap_or_else(new_document);
+    let (document, held) = document_to_edit(existing, kind, beside)?;
     let before = metadata_inside(existing, kind);
     let mut after = before.clone();
     edit.change.apply_to(&mut after);
     reject_a_new_unparseable_date(&after.fields, before.fields.date_created.as_deref())?;
-    let mut document = edited_document(held.clone(), edit);
+    let mut document = edited_document(document, edit);
     if edit.change.changes(MetadataPart::Crop) && after.crop.stated_crop().is_some() {
         let mut shown = before.clone();
         overlay_sidecar(&mut shown, beside);
@@ -551,7 +642,7 @@ fn composed_blocks(
         }
         None => None,
     };
-    let xmp_packet = (document != held)
+    let xmp_packet = (held.as_ref() != Some(&document))
         .then(|| packet_that_reads_back(&document))
         .transpose()?;
     let repeats = match kind {

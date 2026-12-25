@@ -30,12 +30,12 @@ pub(crate) struct NewBlocks {
     pub(crate) repeats: Repeats,
 }
 
-pub(crate) trait TiffStorage: Read + Write + Seek {
+pub(crate) trait Storage: Read + Write + Seek {
     fn sync(&mut self) -> io::Result<()>;
     fn truncate(&mut self, length: u64) -> io::Result<()>;
 }
 
-impl TiffStorage for File {
+impl Storage for File {
     fn sync(&mut self) -> io::Result<()> {
         self.sync_all()
     }
@@ -45,7 +45,7 @@ impl TiffStorage for File {
     }
 }
 
-impl TiffStorage for Cursor<Vec<u8>> {
+impl Storage for Cursor<Vec<u8>> {
     fn sync(&mut self) -> io::Result<()> {
         Ok(())
     }
@@ -105,7 +105,7 @@ pub(crate) fn stamp_of(metadata: &fs::Metadata) -> (u64, Option<SystemTime>) {
     (metadata.len(), metadata.modified().ok())
 }
 
-fn open_for_rewriting(path: &Path) -> Result<File> {
+pub(crate) fn open_for_rewriting(path: &Path) -> Result<File> {
     if fs::metadata(path)?.permissions().readonly() {
         return Err(MetaError::ReadOnly);
     }
@@ -400,7 +400,7 @@ fn set_inline_value(entry: &mut Entry, byte_order: Endian, value: &[u8]) -> Resu
 
 /// Until the header is rewritten the old metadata is in force, so any failure before that leaves
 /// the file as it was.
-pub(crate) fn apply_rewrite(tiff: &mut impl TiffStorage, rewrite: &Rewrite) -> Result<()> {
+pub(crate) fn apply_rewrite(tiff: &mut impl Storage, rewrite: &Rewrite) -> Result<()> {
     if tiff.seek(SeekFrom::End(0))? != rewrite.old_length
         || directory_offset_in(tiff)? != Some(rewrite.old_directory_offset)
     {
@@ -420,14 +420,14 @@ pub(crate) fn apply_rewrite(tiff: &mut impl TiffStorage, rewrite: &Rewrite) -> R
     Ok(())
 }
 
-fn append_and_check(tiff: &mut impl TiffStorage, rewrite: &Rewrite) -> Result<()> {
+fn append_and_check(tiff: &mut impl Storage, rewrite: &Rewrite) -> Result<()> {
     tiff.seek(SeekFrom::Start(rewrite.old_length))?;
     tiff.write_all(&rewrite.appended)?;
     tiff.sync()?;
     check_that_it_reads_back(tiff, rewrite)
 }
 
-fn check_that_it_reads_back(tiff: &mut impl TiffStorage, rewrite: &Rewrite) -> Result<()> {
+fn check_that_it_reads_back(tiff: &mut impl Storage, rewrite: &Rewrite) -> Result<()> {
     let appended_length = rewrite.appended.len() as u64;
     let has_the_planned_length =
         tiff.seek(SeekFrom::End(0))? == rewrite.old_length + appended_length;
@@ -446,18 +446,18 @@ fn check_that_it_reads_back(tiff: &mut impl TiffStorage, rewrite: &Rewrite) -> R
     }
 }
 
-fn point_header_at(tiff: &mut impl TiffStorage, rewrite: &Rewrite, offset: u64) -> Result<()> {
+fn point_header_at(tiff: &mut impl Storage, rewrite: &Rewrite, offset: u64) -> Result<()> {
     let offset = u32::try_from(offset).map_err(|_| MetaError::TooLargeForTiff)?;
     tiff.seek(SeekFrom::Start(FIRST_IFD_OFFSET_POSITION as u64))?;
     tiff.write_all(&rewrite.byte_order.u32_bytes(offset))?;
     Ok(tiff.sync()?)
 }
 
-fn directory_offset_in(tiff: &mut impl TiffStorage) -> io::Result<Option<u64>> {
+fn directory_offset_in(tiff: &mut impl Storage) -> io::Result<Option<u64>> {
     Ok(read_header(tiff)?.map(|header| header.first_ifd_offset))
 }
 
-fn put_back_a_half_written_header(tiff: &mut impl TiffStorage, rewrite: &Rewrite) {
+fn put_back_a_half_written_header(tiff: &mut impl Storage, rewrite: &Rewrite) {
     let new_offset = u64::from(rewrite.new_directory_offset);
     let is_neither = directory_offset_in(tiff).is_ok_and(|offset| {
         offset.is_some_and(|offset| offset != rewrite.old_directory_offset && offset != new_offset)
@@ -469,7 +469,7 @@ fn put_back_a_half_written_header(tiff: &mut impl TiffStorage, rewrite: &Rewrite
 
 // Cuts only when the header still points at the old directory and everything past the old end
 // is what this rewrite wrote.
-fn cut_off_what_was_appended(tiff: &mut impl TiffStorage, rewrite: &Rewrite) {
+fn cut_off_what_was_appended(tiff: &mut impl Storage, rewrite: &Rewrite) {
     let header_is_old =
         directory_offset_in(tiff).is_ok_and(|offset| offset == Some(rewrite.old_directory_offset));
     let Ok(length) = tiff.seek(SeekFrom::End(0)) else {
@@ -489,7 +489,7 @@ fn cut_off_what_was_appended(tiff: &mut impl TiffStorage, rewrite: &Rewrite) {
 }
 
 // why: a name or caption the edit removed must not travel on inside a delivered file
-fn zero_the_replaced_values(tiff: &mut impl TiffStorage, rewrite: &Rewrite) -> io::Result<()> {
+fn zero_the_replaced_values(tiff: &mut impl Storage, rewrite: &Rewrite) -> io::Result<()> {
     for range in &rewrite.replaced {
         tiff.seek(SeekFrom::Start(range.start))?;
         io::copy(&mut io::repeat(0).take(range.end - range.start), tiff)?;
@@ -499,4 +499,4 @@ fn zero_the_replaced_values(tiff: &mut impl TiffStorage, rewrite: &Rewrite) -> i
 
 #[cfg(test)]
 #[path = "tiff_rewrite_tests.rs"]
-mod tests;
+pub(crate) mod tests;
