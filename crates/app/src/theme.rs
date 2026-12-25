@@ -359,9 +359,6 @@ pub(crate) mod size {
     pub(crate) const OUTLINE: f32 = 2.0;
     pub(crate) const OUTLINE_OFFSET: f32 = 3.0;
     pub(crate) const DOT: f32 = 7.0;
-    pub(crate) const TAG: f32 = 12.0;
-    pub(crate) const TAG_RADIUS: f32 = 3.0;
-    pub(crate) const TAG_BORDER: f32 = 1.5;
     pub(crate) const IMAGE_RADIUS: f32 = 2.0;
     pub(crate) const PLACEHOLDER_RADIUS: f32 = 4.0;
     pub(crate) const PLACEHOLDER: f32 = 20.0;
@@ -400,7 +397,7 @@ pub(crate) mod size {
     pub(crate) const FILTER_FLAG: f32 = 13.0;
     pub(crate) const FILTER_STAR: f32 = 18.0;
     pub(crate) const HIDDEN_DOT: f32 = 11.0;
-    pub(crate) const FILTER_DIVIDER: f32 = 16.0;
+    pub(crate) const BAR_DIVIDER: f32 = 16.0;
     pub(crate) const UNCHECKED: f32 = 0.3;
     pub(crate) const FILTER_CLEAR: f32 = 32.0;
     pub(crate) const FILTER_BUTTON: f32 = 72.0;
@@ -425,6 +422,10 @@ pub(crate) mod size {
     pub(crate) const SORT_ICON_BUTTON: f32 = 24.0;
     pub(crate) const SORT_ARROW: f32 = 14.0;
     pub(crate) const SLIDER: f32 = 96.0;
+    pub(crate) const SLIDER_ICON: f32 = 14.0;
+    pub(crate) const ZOOM_LEVEL: f32 = 96.0;
+    pub(crate) const VIEW_CONTROL: f32 =
+        SLIDER + 2.0 * (SLIDER_ICON + super::space::S) + HAIRLINE + super::space::L;
     pub(crate) const DIALOG: (f32, f32) = (760.0, 540.0);
     pub(crate) const CONFIRM_DIALOG: f32 = 320.0;
     pub(crate) const SHIFT_DIALOG: f32 = 520.0;

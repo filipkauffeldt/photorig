@@ -240,7 +240,7 @@ fn a_running_shift_shows_its_progress_in_the_footer_and_clears_it_when_done() {
 
     assert!(app.shows("batch-progress"));
     assert!(app.shows_text(SHIFT_LABEL));
-    assert!(app.shows_text("0 / 3"));
+    assert!(app.shows_text("0 of 3"));
     assert!(app.shows("batch-progress-cancel"));
     assert!(matches!(app.state().overlay.top, Overlay::None));
     release_the_shift_worker(&mut app);

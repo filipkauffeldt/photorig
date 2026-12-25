@@ -187,7 +187,7 @@ fn counts_follow_the_marks_and_the_filter() {
 
     app.click("filter-tagged");
 
-    assert!(app.shows_text("2 / 40 photos · 2 tagged · 1 selected"));
+    assert_eq!(app.photo_counts(), "2 of 40 photos, 2 tagged");
 }
 
 #[test]

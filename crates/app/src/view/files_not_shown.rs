@@ -14,7 +14,7 @@ pub(super) fn footer_notice(files_not_shown: &FilesNotShown) -> Option<El> {
     Some(
         text(count)
             .key("files-not-shown")
-            .font(type_::MONO)
+            .font(type_::SECONDARY)
             .color(colors().dim)
             .shrink()
             .min_w(0.0)
