@@ -66,6 +66,12 @@ pub(super) static COMPARE: Icon = Icon {
     body: r#"<path d="M2 3H6.5V13H2ZM9.5 3H14V13H9.5Z" stroke-linejoin="round" stroke="currentColor"/>"#,
 };
 
+pub(super) static AUTO_ADVANCE: Icon = Icon {
+    name: "auto-advance",
+    view: 16.0,
+    body: r#"<path d="M3 3.5L9 8L3 12.5ZM12.5 3.5V12.5" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor"/>"#,
+};
+
 pub(super) static SORT: Icon = Icon {
     name: "sort",
     view: 16.0,

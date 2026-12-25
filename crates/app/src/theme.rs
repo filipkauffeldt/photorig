@@ -359,9 +359,6 @@ pub(crate) mod size {
     pub(crate) const OUTLINE: f32 = 2.0;
     pub(crate) const OUTLINE_OFFSET: f32 = 3.0;
     pub(crate) const DOT: f32 = 7.0;
-    pub(crate) const TAG: f32 = 12.0;
-    pub(crate) const TAG_RADIUS: f32 = 3.0;
-    pub(crate) const TAG_BORDER: f32 = 1.5;
     pub(crate) const IMAGE_RADIUS: f32 = 2.0;
     pub(crate) const PLACEHOLDER_RADIUS: f32 = 4.0;
     pub(crate) const PLACEHOLDER: f32 = 20.0;

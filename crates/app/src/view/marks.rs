@@ -84,14 +84,6 @@ pub(super) fn tag_flag_beside_the_rating(record: &ImageRecord, side: f32) -> Opt
     shown.then(|| tag_flag(record.tagged, side))
 }
 
-pub(super) fn switch_square(switched_on: bool) -> El {
-    let square = el().size(size::TAG, size::TAG).radius(size::TAG_RADIUS);
-    match switched_on {
-        true => square.fill(colors().text),
-        false => square.border(size::TAG_BORDER, colors().line_dim),
-    }
-}
-
 fn upload_mark<'a>(
     mark: UploadMark,
     sends_newest_first: impl Iterator<Item = &'a SendAttempt>,

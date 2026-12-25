@@ -7,7 +7,7 @@ use super::files_not_shown::footer_notice;
 use super::glyphs;
 use super::greyed_out_without_photos;
 use super::mark_filters::divider;
-use super::marks::{grouped_thousands, switch_square};
+use super::marks::grouped_thousands;
 use crate::state::{Browsing, Photos, State, ViewMode};
 use crate::theme::{colors, kit, size, space, type_};
 use crate::thumbnails_per_row::ThumbnailsPerRow;
@@ -52,18 +52,28 @@ fn footer_text(content: String) -> El {
 }
 
 fn auto_advance_toggle(auto_advance: bool) -> El {
-    row()
+    let button = el()
         .key("auto-advance")
-        .gap(space::S)
-        .center_y()
-        .child(switch_square(auto_advance))
-        .child(footer_text("Auto-advance".into()))
+        .size(size::DOT_BUTTON, size::DOT_BUTTON)
+        .radius(size::CHIP_RADIUS)
+        .center()
         .role("switch")
+        .checked(auto_advance)
         .label("Auto-advance")
+        .help("Auto-advance")
         .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.apply(Action::ToggleAutoAdvance, transaction);
-        })
+        });
+    let glyph = icon(&glyphs::AUTO_ADVANCE, size::ICON);
+    match auto_advance {
+        true => button
+            .fill(colors().line_strong)
+            .child(glyph.color(colors().text)),
+        false => button
+            .hover_fill(colors().raised)
+            .child(glyph.color(colors().dim)),
+    }
 }
 
 fn view_control(
