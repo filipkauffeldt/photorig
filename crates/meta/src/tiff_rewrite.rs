@@ -1,5 +1,6 @@
-//! Changes a DNG's metadata in place: the new blocks and a new first directory go to the end of
-//! the file, and only then does the header point at them. No image data or maker note moves.
+//! Changes a TIFF's metadata in place (a DNG is one): the new blocks and a new first directory go
+//! to the end of the file, and only then does the header point at them. No image data or maker
+//! note moves.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Cursor, Read, Seek, SeekFrom, Write};
@@ -9,17 +10,16 @@ use std::sync::{Mutex, PoisonError};
 use std::time::SystemTime;
 
 use crate::capture_time::Endian;
-use crate::dng::{
-    BYTE_TYPE, DngBlocks, ENTRY_BYTES, ENTRY_TYPE_POSITION, ENTRY_VALUE_COUNT_POSITION,
-    ENTRY_VALUE_POSITION, Entry, FIRST_IFD_OFFSET_POSITION, FirstDirectory, HEADER_BYTES,
-    INLINE_VALUE_BYTES, IPTC_TAG, LARGEST_BLOCK_BYTES, ORIENTATION_TAG, XMP_TAG, blocks_in,
-    read_directory, read_exactly_at, read_header, tag_of, type_bytes, value_range,
-    writable_first_directory,
-};
-use crate::dng_complete::{PointedAt, what_a_whole_file_points_at};
 use crate::error::{MetaError, Result};
+use crate::tiff::{
+    BYTE_TYPE, ENTRY_BYTES, ENTRY_TYPE_POSITION, ENTRY_VALUE_COUNT_POSITION, ENTRY_VALUE_POSITION,
+    Entry, FIRST_IFD_OFFSET_POSITION, FirstDirectory, HEADER_BYTES, INLINE_VALUE_BYTES, IPTC_TAG,
+    LARGEST_BLOCK_BYTES, ORIENTATION_TAG, TiffBlocks, XMP_TAG, blocks_in, read_directory,
+    read_exactly_at, read_header, tag_of, type_bytes, value_range, writable_first_directory,
+};
+use crate::tiff_complete::{PointedAt, what_a_whole_file_points_at};
 
-/// What an edit puts in place of what the DNG holds; `None` keeps what is there.
+/// What an edit puts in place of what the file holds; `None` keeps what is there.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct NewBlocks {
     pub(crate) xmp_packet: Option<Vec<u8>>,
@@ -27,12 +27,12 @@ pub(crate) struct NewBlocks {
     pub(crate) orientation: Option<u16>,
 }
 
-pub(crate) trait DngStorage: Read + Write + Seek {
+pub(crate) trait TiffStorage: Read + Write + Seek {
     fn sync(&mut self) -> io::Result<()>;
     fn truncate(&mut self, length: u64) -> io::Result<()>;
 }
 
-impl DngStorage for File {
+impl TiffStorage for File {
     fn sync(&mut self) -> io::Result<()> {
         self.sync_all()
     }
@@ -42,7 +42,7 @@ impl DngStorage for File {
     }
 }
 
-impl DngStorage for Cursor<Vec<u8>> {
+impl TiffStorage for Cursor<Vec<u8>> {
     fn sync(&mut self) -> io::Result<()> {
         Ok(())
     }
@@ -59,37 +59,37 @@ pub(crate) struct Rewrite {
     old_directory_offset: u64,
     appended: Vec<u8>,
     new_directory_offset: u32,
-    expected: DngBlocks,
+    expected: TiffBlocks,
     replaced: Vec<Range<u64>>,
 }
 
-pub(crate) fn rewrite_dng_file(
+pub(crate) fn rewrite_tiff_file(
     path: &Path,
-    compose: impl FnOnce(&mut File, &DngBlocks) -> Result<NewBlocks>,
+    compose: impl FnOnce(&mut File, &TiffBlocks) -> Result<NewBlocks>,
 ) -> Result<()> {
     // Two writers appending at once would overwrite each other's blocks.
     static ONE_REWRITE_AT_A_TIME: Mutex<()> = Mutex::new(());
     let _turn = ONE_REWRITE_AT_A_TIME
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
-    let mut dng = File::open(path)?;
-    let stamp_when_read = stamp_of(&dng)?;
-    let Some(rewrite) = plan_rewrite(&mut dng, compose)? else {
+    let mut tiff = File::open(path)?;
+    let stamp_when_read = stamp_of(&tiff)?;
+    let Some(rewrite) = plan_rewrite(&mut tiff, compose)? else {
         return Ok(());
     };
     let mut writable = open_for_rewriting(path)?;
     if stamp_of(&writable)? != stamp_when_read {
-        return Err(MetaError::DngChanged);
+        return Err(MetaError::FileChanged);
     }
     apply_rewrite(&mut writable, &rewrite)
 }
 
-/// A rewritten copy of a DNG held in memory, or `None` when the edit changes nothing in it.
-pub(crate) fn rewritten_dng(
-    dng: &[u8],
-    compose: impl FnOnce(&mut Cursor<Vec<u8>>, &DngBlocks) -> Result<NewBlocks>,
+/// A rewritten copy of a TIFF held in memory, or `None` when the edit changes nothing in it.
+pub(crate) fn rewritten_tiff(
+    tiff: &[u8],
+    compose: impl FnOnce(&mut Cursor<Vec<u8>>, &TiffBlocks) -> Result<NewBlocks>,
 ) -> Result<Option<Vec<u8>>> {
-    let mut copy = Cursor::new(dng.to_vec());
+    let mut copy = Cursor::new(tiff.to_vec());
     let Some(rewrite) = plan_rewrite(&mut copy, compose)? else {
         return Ok(None);
     };
@@ -97,29 +97,29 @@ pub(crate) fn rewritten_dng(
     Ok(Some(copy.into_inner()))
 }
 
-fn stamp_of(dng: &File) -> io::Result<(u64, Option<SystemTime>)> {
-    let metadata = dng.metadata()?;
+fn stamp_of(tiff: &File) -> io::Result<(u64, Option<SystemTime>)> {
+    let metadata = tiff.metadata()?;
     Ok((metadata.len(), metadata.modified().ok()))
 }
 
 fn open_for_rewriting(path: &Path) -> Result<File> {
     if fs::metadata(path)?.permissions().readonly() {
-        return Err(MetaError::DngReadOnly);
+        return Err(MetaError::ReadOnly);
     }
     Ok(OpenOptions::new().read(true).write(true).open(path)?)
 }
 
-pub(crate) fn plan_rewrite<Dng: Read + Seek>(
-    dng: &mut Dng,
-    compose: impl FnOnce(&mut Dng, &DngBlocks) -> Result<NewBlocks>,
+pub(crate) fn plan_rewrite<Tiff: Read + Seek>(
+    tiff: &mut Tiff,
+    compose: impl FnOnce(&mut Tiff, &TiffBlocks) -> Result<NewBlocks>,
 ) -> Result<Option<Rewrite>> {
-    let old_length = dng.seek(SeekFrom::End(0))?;
-    let directory = writable_first_directory(dng)?;
-    let pointed_at = what_a_whole_file_points_at(dng, &directory, old_length)?;
+    let old_length = tiff.seek(SeekFrom::End(0))?;
+    let directory = writable_first_directory(tiff)?;
+    let pointed_at = what_a_whole_file_points_at(tiff, &directory, old_length)?;
     refuse_a_repeated_tag_we_change(&directory)?;
-    let existing = blocks_in(dng, &directory)?;
+    let existing = blocks_in(tiff, &directory)?;
     refuse_blocks_out_of_reach(&directory, &existing)?;
-    let new = compose(dng, &existing)?;
+    let new = compose(tiff, &existing)?;
     if new == NewBlocks::default() {
         return Ok(None);
     }
@@ -149,17 +149,17 @@ fn refuse_a_repeated_tag_we_change(directory: &FirstDirectory) -> Result<()> {
             > 1
     });
     match repeats_a_tag_we_change {
-        true => Err(MetaError::DngDirectoryDamaged),
+        true => Err(MetaError::TiffDirectoryDamaged),
         false => Ok(()),
     }
 }
 
-fn refuse_blocks_out_of_reach(directory: &FirstDirectory, existing: &DngBlocks) -> Result<()> {
+fn refuse_blocks_out_of_reach(directory: &FirstDirectory, existing: &TiffBlocks) -> Result<()> {
     if directory.entry(XMP_TAG).is_some() && existing.xmp_packet.is_none() {
-        return Err(MetaError::DngBlockUnreadable { block: "XMP" });
+        return Err(MetaError::BlockUnreadable { block: "XMP" });
     }
     if directory.entry(IPTC_TAG).is_some() && existing.iim_block.is_none() {
-        return Err(MetaError::DngBlockUnreadable { block: "IPTC" });
+        return Err(MetaError::BlockUnreadable { block: "IPTC" });
     }
     Ok(())
 }
@@ -170,15 +170,15 @@ fn refuse_blocks_too_large_to_read_back(new: &NewBlocks) -> Result<()> {
         .flatten()
         .any(|block| block.len() as u64 > LARGEST_BLOCK_BYTES);
     match too_large {
-        true => Err(MetaError::DngTooLarge),
+        true => Err(MetaError::TooLargeForTiff),
         false => Ok(()),
     }
 }
 
-fn blocks_after(mut blocks: DngBlocks, new: NewBlocks) -> DngBlocks {
+fn blocks_after(mut blocks: TiffBlocks, new: NewBlocks) -> TiffBlocks {
     blocks.xmp_packet = new.xmp_packet.or(blocks.xmp_packet);
     blocks.iim_block = new.iim_block.map(padded_to_longs).or(blocks.iim_block);
-    // only an orientation the DNG already states is ever set
+    // only an orientation the file already states is ever set
     blocks.orientation = blocks
         .orientation
         .map(|held| new.orientation.unwrap_or(held));
@@ -192,7 +192,7 @@ fn refuse_to_overwrite_image_data(pointed_at: &PointedAt, replaced: &[Range<u64>
         overlap(image_data, &header) || replaced.iter().any(|range| overlap(image_data, range))
     });
     match overwrites_image_data {
-        true => Err(MetaError::DngDirectoryDamaged),
+        true => Err(MetaError::TiffDirectoryDamaged),
         false => Ok(()),
     }
 }
@@ -260,13 +260,13 @@ fn appendage(
     entries.sort_by_key(|entry| tag_of(byte_order, entry));
 
     let directory_offset = append_on_an_even_offset(&mut appended, old_length, &[]);
-    let count = u16::try_from(entries.len()).map_err(|_| MetaError::DngDirectoryDamaged)?;
+    let count = u16::try_from(entries.len()).map_err(|_| MetaError::TiffDirectoryDamaged)?;
     appended.extend(byte_order.u16_bytes(count));
     appended.extend(entries.as_flattened());
     appended.extend(directory.next_offset);
 
     let new_length = old_length + appended.len() as u64;
-    u32::try_from(new_length).map_err(|_| MetaError::DngTooLarge)?;
+    u32::try_from(new_length).map_err(|_| MetaError::TooLargeForTiff)?;
     Ok((appended, directory_offset as u32))
 }
 
@@ -307,10 +307,11 @@ fn point_entry_at(
     let type_code = [entry[ENTRY_TYPE_POSITION], entry[ENTRY_TYPE_POSITION + 1]];
     let bytes_each = type_bytes(byte_order.u16_from(type_code)).unwrap_or(1);
     if !(length as u64).is_multiple_of(bytes_each) {
-        return Err(MetaError::DngDirectoryDamaged);
+        return Err(MetaError::TiffDirectoryDamaged);
     }
-    let count = u32::try_from(length as u64 / bytes_each).map_err(|_| MetaError::DngTooLarge)?;
-    let offset = u32::try_from(offset).map_err(|_| MetaError::DngTooLarge)?;
+    let count =
+        u32::try_from(length as u64 / bytes_each).map_err(|_| MetaError::TooLargeForTiff)?;
+    let offset = u32::try_from(offset).map_err(|_| MetaError::TooLargeForTiff)?;
     entry[ENTRY_VALUE_COUNT_POSITION..ENTRY_VALUE_POSITION]
         .copy_from_slice(&byte_order.u32_bytes(count));
     entry[ENTRY_VALUE_POSITION..].copy_from_slice(&byte_order.u32_bytes(offset));
@@ -335,42 +336,42 @@ fn set_inline_short(entries: &mut [Entry], byte_order: Endian, tag: u16, value: 
 }
 
 /// Until the header is rewritten the old metadata is in force, so any failure before that leaves
-/// the DNG as it was.
-pub(crate) fn apply_rewrite(dng: &mut impl DngStorage, rewrite: &Rewrite) -> Result<()> {
-    if dng.seek(SeekFrom::End(0))? != rewrite.old_length
-        || directory_offset_in(dng)? != Some(rewrite.old_directory_offset)
+/// the file as it was.
+pub(crate) fn apply_rewrite(tiff: &mut impl TiffStorage, rewrite: &Rewrite) -> Result<()> {
+    if tiff.seek(SeekFrom::End(0))? != rewrite.old_length
+        || directory_offset_in(tiff)? != Some(rewrite.old_directory_offset)
     {
-        return Err(MetaError::DngChanged);
+        return Err(MetaError::FileChanged);
     }
-    if let Err(failure) = append_and_check(dng, rewrite) {
-        cut_off_what_was_appended(dng, rewrite);
+    if let Err(failure) = append_and_check(tiff, rewrite) {
+        cut_off_what_was_appended(tiff, rewrite);
         return Err(failure);
     }
-    if let Err(failure) = point_header_at(dng, rewrite, u64::from(rewrite.new_directory_offset)) {
-        put_back_a_half_written_header(dng, rewrite);
-        cut_off_what_was_appended(dng, rewrite);
+    if let Err(failure) = point_header_at(tiff, rewrite, u64::from(rewrite.new_directory_offset)) {
+        put_back_a_half_written_header(tiff, rewrite);
+        cut_off_what_was_appended(tiff, rewrite);
         return Err(failure);
     }
     // The save is done; what is left behind here is only dead bytes.
-    let _ = zero_the_replaced_values(dng, rewrite);
+    let _ = zero_the_replaced_values(tiff, rewrite);
     Ok(())
 }
 
-fn append_and_check(dng: &mut impl DngStorage, rewrite: &Rewrite) -> Result<()> {
-    dng.seek(SeekFrom::Start(rewrite.old_length))?;
-    dng.write_all(&rewrite.appended)?;
-    dng.sync()?;
-    check_that_it_reads_back(dng, rewrite)
+fn append_and_check(tiff: &mut impl TiffStorage, rewrite: &Rewrite) -> Result<()> {
+    tiff.seek(SeekFrom::Start(rewrite.old_length))?;
+    tiff.write_all(&rewrite.appended)?;
+    tiff.sync()?;
+    check_that_it_reads_back(tiff, rewrite)
 }
 
-fn check_that_it_reads_back(dng: &mut impl DngStorage, rewrite: &Rewrite) -> Result<()> {
+fn check_that_it_reads_back(tiff: &mut impl TiffStorage, rewrite: &Rewrite) -> Result<()> {
     let appended_length = rewrite.appended.len() as u64;
     let has_the_planned_length =
-        dng.seek(SeekFrom::End(0))? == rewrite.old_length + appended_length;
-    let tail = read_exactly_at(dng, rewrite.old_length, appended_length)?;
+        tiff.seek(SeekFrom::End(0))? == rewrite.old_length + appended_length;
+    let tail = read_exactly_at(tiff, rewrite.old_length, appended_length)?;
     let new_offset = u64::from(rewrite.new_directory_offset);
-    let blocks = match read_directory(dng, rewrite.byte_order, new_offset)? {
-        Some(directory) => Some(blocks_in(dng, &directory)?),
+    let blocks = match read_directory(tiff, rewrite.byte_order, new_offset)? {
+        Some(directory) => Some(blocks_in(tiff, &directory)?),
         None => None,
     };
     let is_as_meant = has_the_planned_length
@@ -378,37 +379,37 @@ fn check_that_it_reads_back(dng: &mut impl DngStorage, rewrite: &Rewrite) -> Res
         && blocks.as_ref() == Some(&rewrite.expected);
     match is_as_meant {
         true => Ok(()),
-        false => Err(MetaError::DngWriteUnverified),
+        false => Err(MetaError::WriteUnverified),
     }
 }
 
-fn point_header_at(dng: &mut impl DngStorage, rewrite: &Rewrite, offset: u64) -> Result<()> {
-    let offset = u32::try_from(offset).map_err(|_| MetaError::DngTooLarge)?;
-    dng.seek(SeekFrom::Start(FIRST_IFD_OFFSET_POSITION as u64))?;
-    dng.write_all(&rewrite.byte_order.u32_bytes(offset))?;
-    Ok(dng.sync()?)
+fn point_header_at(tiff: &mut impl TiffStorage, rewrite: &Rewrite, offset: u64) -> Result<()> {
+    let offset = u32::try_from(offset).map_err(|_| MetaError::TooLargeForTiff)?;
+    tiff.seek(SeekFrom::Start(FIRST_IFD_OFFSET_POSITION as u64))?;
+    tiff.write_all(&rewrite.byte_order.u32_bytes(offset))?;
+    Ok(tiff.sync()?)
 }
 
-fn directory_offset_in(dng: &mut impl DngStorage) -> io::Result<Option<u64>> {
-    Ok(read_header(dng)?.map(|header| header.first_ifd_offset))
+fn directory_offset_in(tiff: &mut impl TiffStorage) -> io::Result<Option<u64>> {
+    Ok(read_header(tiff)?.map(|header| header.first_ifd_offset))
 }
 
-fn put_back_a_half_written_header(dng: &mut impl DngStorage, rewrite: &Rewrite) {
+fn put_back_a_half_written_header(tiff: &mut impl TiffStorage, rewrite: &Rewrite) {
     let new_offset = u64::from(rewrite.new_directory_offset);
-    let is_neither = directory_offset_in(dng).is_ok_and(|offset| {
+    let is_neither = directory_offset_in(tiff).is_ok_and(|offset| {
         offset.is_some_and(|offset| offset != rewrite.old_directory_offset && offset != new_offset)
     });
     if is_neither {
-        let _ = point_header_at(dng, rewrite, rewrite.old_directory_offset);
+        let _ = point_header_at(tiff, rewrite, rewrite.old_directory_offset);
     }
 }
 
 // Cuts only when the header still points at the old directory and everything past the old end
 // is what this rewrite wrote.
-fn cut_off_what_was_appended(dng: &mut impl DngStorage, rewrite: &Rewrite) {
+fn cut_off_what_was_appended(tiff: &mut impl TiffStorage, rewrite: &Rewrite) {
     let header_is_old =
-        directory_offset_in(dng).is_ok_and(|offset| offset == Some(rewrite.old_directory_offset));
-    let Ok(length) = dng.seek(SeekFrom::End(0)) else {
+        directory_offset_in(tiff).is_ok_and(|offset| offset == Some(rewrite.old_directory_offset));
+    let Ok(length) = tiff.seek(SeekFrom::End(0)) else {
         return;
     };
     let Some(added) = length
@@ -417,22 +418,22 @@ fn cut_off_what_was_appended(dng: &mut impl DngStorage, rewrite: &Rewrite) {
     else {
         return;
     };
-    let tail = read_exactly_at(dng, rewrite.old_length, added);
+    let tail = read_exactly_at(tiff, rewrite.old_length, added);
     let is_ours = tail.is_ok_and(|tail| tail.as_deref() == rewrite.appended.get(..added as usize));
-    if header_is_old && is_ours && dng.truncate(rewrite.old_length).is_ok() {
-        let _ = dng.sync();
+    if header_is_old && is_ours && tiff.truncate(rewrite.old_length).is_ok() {
+        let _ = tiff.sync();
     }
 }
 
 // why: a name or caption the edit removed must not travel on inside a delivered file
-fn zero_the_replaced_values(dng: &mut impl DngStorage, rewrite: &Rewrite) -> io::Result<()> {
+fn zero_the_replaced_values(tiff: &mut impl TiffStorage, rewrite: &Rewrite) -> io::Result<()> {
     for range in &rewrite.replaced {
-        dng.seek(SeekFrom::Start(range.start))?;
-        io::copy(&mut io::repeat(0).take(range.end - range.start), dng)?;
+        tiff.seek(SeekFrom::Start(range.start))?;
+        io::copy(&mut io::repeat(0).take(range.end - range.start), tiff)?;
     }
-    dng.sync()
+    tiff.sync()
 }
 
 #[cfg(test)]
-#[path = "dng_rewrite_tests.rs"]
+#[path = "tiff_rewrite_tests.rs"]
 mod tests;

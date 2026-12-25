@@ -3,9 +3,9 @@ use std::io::Cursor;
 
 use super::*;
 use crate::capture_time::Endian;
-use crate::dng::tests::{dng_beside, iim_block, long, packet, short, tiff_holding};
-use crate::dng::{IPTC_TAG, XMP_TAG};
-use crate::dng_rewrite::{NewBlocks, rewrite_dng_file};
+use crate::tiff::tests::{dng_beside, iim_block, long, packet, short, tiff_holding};
+use crate::tiff::{IPTC_TAG, XMP_TAG};
+use crate::tiff_rewrite::{NewBlocks, rewrite_tiff_file};
 
 const ORDER: Endian = Endian::Little;
 const FIRST: usize = 8;
@@ -86,7 +86,7 @@ fn both_blocks_anew() -> NewBlocks {
 
 fn written_into(file: &[u8]) -> (Result<bool>, Vec<u8>) {
     let (_folder, path) = dng_beside(file, None);
-    let written = rewrite_dng_file(&path, |_, _| Ok(both_blocks_anew()));
+    let written = rewrite_tiff_file(&path, |_, _| Ok(both_blocks_anew()));
     (written.map(|_| true), fs::read(&path).unwrap())
 }
 
@@ -121,7 +121,7 @@ fn a_dng_that_ends_before_its_own_data_is_refused_and_left_as_it_is() {
         let (written, after) = written_into(&file);
 
         assert!(
-            matches!(written, Err(MetaError::DngIncomplete)),
+            matches!(written, Err(MetaError::FileIncomplete)),
             "{name}: {written:?}"
         );
         assert_eq!(after, file, "{name}");
@@ -138,7 +138,7 @@ fn bounds_what_a_hostile_dng_makes_the_check_follow() {
     let mut hostile = patched(tile_count, MOST_NUMBERS as u32 + 1);
     hostile.resize(5 << 20, 0);
     let (refused, after) = written_into(&hostile);
-    assert!(matches!(refused, Err(MetaError::DngDirectoryDamaged)));
+    assert!(matches!(refused, Err(MetaError::TiffDirectoryDamaged)));
     assert_eq!(after, hostile);
 
     let mut read = Cursor::new(&looping);
@@ -165,7 +165,7 @@ fn a_save_that_would_overwrite_image_data_is_refused_and_leaves_the_file_as_it_i
         let (written, after) = written_into(&file);
 
         assert!(
-            matches!(written, Err(MetaError::DngDirectoryDamaged)),
+            matches!(written, Err(MetaError::TiffDirectoryDamaged)),
             "{name}: {written:?}"
         );
         assert_eq!(after, file, "{name}");
@@ -255,7 +255,7 @@ fn a_thumbnail_declaring_more_than_its_subsampling_needs_is_cut_only_when_short_
             true => assert!(written.is_ok(), "{name}: {written:?}"),
             false => {
                 assert!(
-                    matches!(written, Err(MetaError::DngIncomplete)),
+                    matches!(written, Err(MetaError::FileIncomplete)),
                     "{name}: {written:?}"
                 );
                 assert_eq!(after, file, "{name}");
@@ -310,7 +310,7 @@ fn a_next_directory_that_is_none_is_ignored_but_a_cut_one_is_refused() {
             true => assert!(written.is_ok(), "{name}: {written:?}"),
             false => {
                 assert!(
-                    matches!(written, Err(MetaError::DngIncomplete)),
+                    matches!(written, Err(MetaError::FileIncomplete)),
                     "{name}: {written:?}"
                 );
                 assert_eq!(after, file, "{name}");
@@ -363,7 +363,7 @@ fn the_exif_and_gps_directories_must_end_before_the_file_does_too() {
             let (written, after) = written_into(file);
 
             assert!(
-                matches!(written, Err(MetaError::DngIncomplete)),
+                matches!(written, Err(MetaError::FileIncomplete)),
                 "{name} cut {cut}: {written:?}"
             );
             assert_eq!(after, file, "{name} cut {cut}");

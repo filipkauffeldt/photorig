@@ -7,9 +7,9 @@ use photorig_core::Rating;
 use super::*;
 use crate::capture_time::xmp_capture_time;
 use crate::dng_crop::tests::dng_showing;
-use crate::dng_rewrite::{NewBlocks, rewritten_dng};
 use crate::iim::encode_iim;
 use crate::photo::read_photo_metadata;
+use crate::tiff_rewrite::{NewBlocks, rewritten_tiff};
 use crate::xmp::PhotoMetadata;
 
 pub(crate) fn packet(properties: &str) -> String {
@@ -195,7 +195,7 @@ fn a_dng_shows_the_crop_and_capture_time_inside_it_until_the_sidecar_states_othe
 }
 
 fn rewrite_ignoring_damage(file: &[u8]) {
-    let _ = rewritten_dng(file, |_, existing| {
+    let _ = rewritten_tiff(file, |_, existing| {
         existing.whole_xmp_document()?;
         Ok(NewBlocks {
             xmp_packet: Some(packet("").into_bytes()),

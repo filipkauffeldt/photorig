@@ -3,12 +3,12 @@ use std::io::{Read, Seek};
 use std::ops::Range;
 
 use crate::capture_time::{Endian, read_u16, read_u32};
-use crate::dng::{
+use crate::error::{MetaError, Result};
+use crate::tiff::{
     ENTRY_BYTES, ENTRY_COUNT_BYTES, ENTRY_TYPE_POSITION, ENTRY_VALUE_COUNT_POSITION,
     ENTRY_VALUE_POSITION, Entry, FirstDirectory, HEADER_BYTES, INLINE_VALUE_BYTES, SHORT_TYPE,
     read_directory, read_exactly_at, type_bytes, value_range,
 };
-use crate::error::{MetaError, Result};
 
 // TIFF 6.0 "StripOffsets", "TileOffsets" and "JPEGInterchangeFormat", each with its byte counts.
 const IMAGE_DATA_TAGS: [(u16, u16); 3] = [
@@ -74,7 +74,7 @@ pub(crate) struct PointedAt {
 
 // Refuses a file cut off before the end of its values or image data, reading none of the latter.
 pub(crate) fn what_a_whole_file_points_at(
-    dng: &mut (impl Read + Seek),
+    tiff: &mut (impl Read + Seek),
     first_directory: &FirstDirectory,
     length: u64,
 ) -> Result<PointedAt> {
@@ -92,17 +92,17 @@ pub(crate) fn what_a_whole_file_points_at(
         if !is_of_the_image {
             continue;
         }
-        let image_data = image_data_of(dng, &directory, &mut numbers_left)?;
+        let image_data = image_data_of(tiff, &directory, &mut numbers_left)?;
         if image_data.iter().any(|range| range.end > length) {
-            return Err(MetaError::DngIncomplete);
+            return Err(MetaError::FileIncomplete);
         }
         pointed_at.image_data.extend(image_data);
-        for named in directories_named_by(dng, &directory, &mut numbers_left)? {
+        for named in directories_named_by(tiff, &directory, &mut numbers_left)? {
             let (offset, is_of_the_image) = match named {
                 Named::SubDirectory(offset) => (offset, true),
                 Named::NextDirectory(offset) | Named::ExifOrGps(offset) => {
                     // why: phone apps leave junk there, which ExifTool and LibRaw ignore
-                    if !starts_a_directory(dng, directory.byte_order, offset)? {
+                    if !starts_a_directory(tiff, directory.byte_order, offset)? {
                         continue;
                     }
                     (offset, matches!(named, Named::NextDirectory(_)))
@@ -112,10 +112,10 @@ pub(crate) fn what_a_whole_file_points_at(
                 continue;
             }
             if found.len() > MOST_DIRECTORIES {
-                return Err(MetaError::DngDirectoryDamaged);
+                return Err(MetaError::TiffDirectoryDamaged);
             }
-            let named = read_directory(dng, directory.byte_order, offset)?;
-            pending.push_back((named.ok_or(MetaError::DngIncomplete)?, is_of_the_image));
+            let named = read_directory(tiff, directory.byte_order, offset)?;
+            pending.push_back((named.ok_or(MetaError::FileIncomplete)?, is_of_the_image));
         }
     }
     Ok(pointed_at)
@@ -132,22 +132,22 @@ fn values_of(directory: &FirstDirectory) -> impl Iterator<Item = Range<u64>> + '
 fn refuse_values_past_the_end(directory: &FirstDirectory, length: u64) -> Result<()> {
     let reaches_past_the_end = values_of(directory).any(|range| range.end > length);
     match reaches_past_the_end {
-        true => Err(MetaError::DngIncomplete),
+        true => Err(MetaError::FileIncomplete),
         false => Ok(()),
     }
 }
 
 fn image_data_of(
-    dng: &mut (impl Read + Seek),
+    tiff: &mut (impl Read + Seek),
     directory: &FirstDirectory,
     numbers_left: &mut u64,
 ) -> Result<Vec<Range<u64>>> {
     let mut image_data = Vec::new();
     for (offsets_tag, byte_counts_tag) in IMAGE_DATA_TAGS {
-        let offsets = numbers_of(dng, directory, offsets_tag, numbers_left)?;
-        let mut byte_counts = numbers_of(dng, directory, byte_counts_tag, numbers_left)?;
+        let offsets = numbers_of(tiff, directory, offsets_tag, numbers_left)?;
+        let mut byte_counts = numbers_of(tiff, directory, byte_counts_tag, numbers_left)?;
         if offsets_tag == STRIP_OFFSETS_TAG {
-            cap_at_what_subsampling_needs(dng, directory, &mut byte_counts, numbers_left)?;
+            cap_at_what_subsampling_needs(tiff, directory, &mut byte_counts, numbers_left)?;
         }
         image_data.extend(
             offsets
@@ -192,12 +192,12 @@ impl YcbcrStrips {
 
 // why: Samsung phones declare a thumbnail's unsubsampled size and write only the subsampled one
 fn cap_at_what_subsampling_needs(
-    dng: &mut (impl Read + Seek),
+    tiff: &mut (impl Read + Seek),
     directory: &FirstDirectory,
     byte_counts: &mut [u64],
     numbers_left: &mut u64,
 ) -> Result<()> {
-    let Some(strips) = uncompressed_ycbcr_strips(dng, directory, numbers_left)? else {
+    let Some(strips) = uncompressed_ycbcr_strips(tiff, directory, numbers_left)? else {
         return Ok(());
     };
     for (strip, byte_count) in (0..).zip(byte_counts) {
@@ -207,11 +207,11 @@ fn cap_at_what_subsampling_needs(
 }
 
 fn uncompressed_ycbcr_strips(
-    dng: &mut (impl Read + Seek),
+    tiff: &mut (impl Read + Seek),
     directory: &FirstDirectory,
     numbers_left: &mut u64,
 ) -> Result<Option<YcbcrStrips>> {
-    let mut numbers = |tag| numbers_of(dng, directory, tag, numbers_left);
+    let mut numbers = |tag| numbers_of(tiff, directory, tag, numbers_left);
     let is_uncompressed_ycbcr = numbers(PHOTOMETRIC_TAG)?.first() == Some(&YCBCR)
         && numbers(COMPRESSION_TAG)?
             .first()
@@ -247,11 +247,11 @@ fn uncompressed_ycbcr_strips(
 
 // The SubIFDs, the next directory of the chain, EXIF and GPS; zero names none.
 fn directories_named_by(
-    dng: &mut (impl Read + Seek),
+    tiff: &mut (impl Read + Seek),
     directory: &FirstDirectory,
     numbers_left: &mut u64,
 ) -> Result<Vec<Named>> {
-    let sub_directories = numbers_of(dng, directory, SUB_IFDS_TAG, numbers_left)?;
+    let sub_directories = numbers_of(tiff, directory, SUB_IFDS_TAG, numbers_left)?;
     let next = read_u32(&directory.next_offset, directory.byte_order, 0).map(u64::from);
     let mut named: Vec<Named> = sub_directories
         .into_iter()
@@ -259,7 +259,7 @@ fn directories_named_by(
         .chain(next.map(Named::NextDirectory))
         .collect();
     for tag in EXIF_AND_GPS_POINTER_TAGS {
-        let pointed_to = numbers_of(dng, directory, tag, numbers_left)?;
+        let pointed_to = numbers_of(tiff, directory, tag, numbers_left)?;
         named.extend(pointed_to.into_iter().map(Named::ExifOrGps));
     }
     named.retain(|named| named.offset() >= HEADER_BYTES);
@@ -268,12 +268,12 @@ fn directories_named_by(
 
 // Judged by the entry count and first entry alone, so a directory cut off further on still is one.
 fn starts_a_directory(
-    dng: &mut (impl Read + Seek),
+    tiff: &mut (impl Read + Seek),
     byte_order: Endian,
     offset: u64,
 ) -> Result<bool> {
     let start_bytes = ENTRY_COUNT_BYTES + ENTRY_BYTES as u64;
-    let start = read_exactly_at(dng, offset, start_bytes)?.ok_or(MetaError::DngIncomplete)?;
+    let start = read_exactly_at(tiff, offset, start_bytes)?.ok_or(MetaError::FileIncomplete)?;
     let count = read_u16(&start, byte_order, 0).unwrap_or_default();
     let first_type = read_u16(
         &start,
@@ -285,7 +285,7 @@ fn starts_a_directory(
 }
 
 fn numbers_of(
-    dng: &mut (impl Read + Seek),
+    tiff: &mut (impl Read + Seek),
     directory: &FirstDirectory,
     tag: u16,
     numbers_left: &mut u64,
@@ -296,15 +296,15 @@ fn numbers_of(
     let byte_order = directory.byte_order;
     let type_code = read_u16(entry, byte_order, ENTRY_TYPE_POSITION)
         .filter(|&type_code| matches!(type_code, SHORT_TYPE | LONG_TYPE | IFD_TYPE))
-        .ok_or(MetaError::DngDirectoryDamaged)?;
+        .ok_or(MetaError::TiffDirectoryDamaged)?;
     let count = read_u32(entry, byte_order, ENTRY_VALUE_COUNT_POSITION)
         .map(u64::from)
-        .ok_or(MetaError::DngDirectoryDamaged)?;
+        .ok_or(MetaError::TiffDirectoryDamaged)?;
     *numbers_left = numbers_left
         .checked_sub(count)
-        .ok_or(MetaError::DngDirectoryDamaged)?;
-    let bytes_each = type_bytes(type_code).ok_or(MetaError::DngDirectoryDamaged)?;
-    let bytes = value_bytes(dng, directory, entry, count * bytes_each)?;
+        .ok_or(MetaError::TiffDirectoryDamaged)?;
+    let bytes_each = type_bytes(type_code).ok_or(MetaError::TiffDirectoryDamaged)?;
+    let bytes = value_bytes(tiff, directory, entry, count * bytes_each)?;
     Ok(bytes
         .chunks_exact(bytes_each as usize)
         .filter_map(|number| match type_code {
@@ -315,7 +315,7 @@ fn numbers_of(
 }
 
 fn value_bytes(
-    dng: &mut (impl Read + Seek),
+    tiff: &mut (impl Read + Seek),
     directory: &FirstDirectory,
     entry: &Entry,
     length: u64,
@@ -325,13 +325,13 @@ fn value_bytes(
             .get(ENTRY_VALUE_POSITION..ENTRY_VALUE_POSITION + length as usize)
             .map(<[u8]>::to_vec),
         false => match read_u32(entry, directory.byte_order, ENTRY_VALUE_POSITION) {
-            Some(offset) => read_exactly_at(dng, u64::from(offset), length)?,
+            Some(offset) => read_exactly_at(tiff, u64::from(offset), length)?,
             None => None,
         },
     };
-    bytes.ok_or(MetaError::DngIncomplete)
+    bytes.ok_or(MetaError::FileIncomplete)
 }
 
 #[cfg(test)]
-#[path = "dng_complete_tests.rs"]
+#[path = "tiff_complete_tests.rs"]
 mod tests;

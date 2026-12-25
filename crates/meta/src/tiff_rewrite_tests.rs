@@ -2,8 +2,8 @@ use std::fs;
 use std::io::{Cursor, Read, Seek, SeekFrom, Write};
 
 use super::*;
-use crate::dng::blocks_of;
-use crate::dng::tests::{dng, dng_beside, iim_block, long, packet, short, tiff_holding};
+use crate::tiff::blocks_of;
+use crate::tiff::tests::{dng, dng_beside, iim_block, long, packet, short, tiff_holding};
 
 const MAKER_NOTE: &[u8] = b"a maker note that nothing may move or touch";
 
@@ -64,7 +64,7 @@ impl Write for FailingStorage {
     }
 }
 
-impl DngStorage for FailingStorage {
+impl TiffStorage for FailingStorage {
     fn sync(&mut self) -> io::Result<()> {
         self.spend(1, 1).map(drop)
     }
@@ -162,7 +162,7 @@ fn a_rewrite_moves_nothing_and_blanks_only_what_it_replaced() {
     for byte_order in [Endian::Little, Endian::Big] {
         let original = a_dng(byte_order);
 
-        let rewritten = rewritten_dng(&original, |_, _| Ok(turned_and_relabelled()))
+        let rewritten = rewritten_tiff(&original, |_, _| Ok(turned_and_relabelled()))
             .unwrap()
             .unwrap();
 
@@ -199,7 +199,7 @@ fn a_dng_without_a_packet_is_given_one_in_tag_order() {
         ],
     );
 
-    let rewritten = rewritten_dng(&original, |_, _| Ok(turned_and_relabelled()))
+    let rewritten = rewritten_tiff(&original, |_, _| Ok(turned_and_relabelled()))
         .unwrap()
         .unwrap();
 
@@ -229,7 +229,7 @@ fn leaves_an_old_packet_whose_bytes_another_tag_also_holds() {
     let second_value_offset = 8 + 2 + 12 + 8;
     original.copy_within(8 + 2 + 8..8 + 2 + 12, second_value_offset);
 
-    let rewritten = rewritten_dng(&original, |_, _| Ok(turned_and_relabelled()))
+    let rewritten = rewritten_tiff(&original, |_, _| Ok(turned_and_relabelled()))
         .unwrap()
         .unwrap();
 
@@ -278,7 +278,7 @@ fn refuses_what_it_cannot_change_safely_and_leaves_the_file_alone() {
     for (name, file) in cases {
         let (_folder, path) = dng_beside(&file, None);
 
-        let refused = rewrite_dng_file(&path, |_, existing| {
+        let refused = rewrite_tiff_file(&path, |_, existing| {
             existing.whole_xmp_document()?;
             Ok(turned_and_relabelled())
         });
@@ -311,7 +311,7 @@ impl<F: FnMut(u64, &mut Vec<u8>)> Seek for ChangedWhileRead<F> {
 #[test]
 fn a_reader_overtaken_by_a_save_reads_again_and_gives_up_if_it_keeps_happening() {
     let original = a_dng(Endian::Little);
-    let saved = rewritten_dng(&original, |_, _| Ok(turned_and_relabelled()))
+    let saved = rewritten_tiff(&original, |_, _| Ok(turned_and_relabelled()))
         .unwrap()
         .unwrap();
     let old_packet = blocks_of(&mut Cursor::new(&original))
@@ -356,7 +356,7 @@ fn a_reader_overtaken_by_a_save_reads_again_and_gives_up_if_it_keeps_happening()
 
     assert!(matches!(
         overtaken_every_time,
-        Err(MetaError::DngKeptChanging)
+        Err(MetaError::FileKeptChanging)
     ));
 }
 
@@ -368,9 +368,9 @@ fn refuses_a_packet_whose_length_its_entry_type_cannot_count() {
     original[entry + 2..entry + 4].copy_from_slice(&short(Endian::Little, eight_byte_values));
     original[entry + 4..entry + 8].copy_from_slice(&long(Endian::Little, 1));
 
-    let refused = rewritten_dng(&original, |_, _| Ok(turned_and_relabelled()));
+    let refused = rewritten_tiff(&original, |_, _| Ok(turned_and_relabelled()));
 
-    assert!(matches!(refused, Err(MetaError::DngDirectoryDamaged)));
+    assert!(matches!(refused, Err(MetaError::TiffDirectoryDamaged)));
 }
 
 #[test]
@@ -381,9 +381,9 @@ fn refuses_a_read_only_file() {
     permissions.set_readonly(true);
     fs::set_permissions(&path, permissions).unwrap();
 
-    let refused = rewrite_dng_file(&path, |_, _| Ok(turned_and_relabelled()));
+    let refused = rewrite_tiff_file(&path, |_, _| Ok(turned_and_relabelled()));
 
-    assert!(matches!(refused, Err(MetaError::DngReadOnly)));
+    assert!(matches!(refused, Err(MetaError::ReadOnly)));
     assert_eq!(fs::read(&path).unwrap(), original);
 }
 
@@ -392,12 +392,12 @@ fn refuses_a_file_that_changed_since_it_was_read() {
     let original = a_dng(Endian::Little);
     let (_folder, path) = dng_beside(&original, None);
 
-    let refused = rewrite_dng_file(&path, |_, _| {
+    let refused = rewrite_tiff_file(&path, |_, _| {
         let mut other = OpenOptions::new().append(true).open(&path)?;
         other.write_all(b"written by someone else")?;
         Ok(turned_and_relabelled())
     });
 
-    assert!(matches!(refused, Err(MetaError::DngChanged)));
+    assert!(matches!(refused, Err(MetaError::FileChanged)));
     assert_eq!(fs::read(&path).unwrap()[..original.len()], original);
 }

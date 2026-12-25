@@ -6,11 +6,11 @@ use photorig_core::{ImageRecord, Rating};
 use photorig_ingest::{FileForMetadata, MetadataOutput};
 use photorig_meta::fields::{self, FieldName};
 use photorig_meta::{
-    CodeReplacementSet, DngCopy, ExpansionContext, JpegMetadataEmbed, JpegSegments, MetaError,
-    MetadataTemplate, PhotoMetadata, TemplateApplication, XmlElement, apply_template, decode_iim,
-    dng_copy_with_metadata, embed_metadata, encode_iim_merged, iptc_resources, is_dng_path,
-    is_jpeg_path, merge_metadata, new_document, parse_xmp, read_jpeg_segments, read_metadata,
-    serialize_packet,
+    CodeReplacementSet, ExpansionContext, JpegMetadataEmbed, JpegSegments, MetaError,
+    MetadataTemplate, PhotoMetadata, TemplateApplication, TiffCopy, XmlElement, apply_template,
+    decode_iim, embed_metadata, encode_iim_merged, iptc_resources, is_dng_path, is_jpeg_path,
+    merge_metadata, new_document, parse_xmp, read_jpeg_segments, read_metadata, serialize_packet,
+    tiff_copy_with_metadata,
 };
 
 pub(crate) fn apply_template_to_file(
@@ -43,7 +43,7 @@ pub(crate) fn write_in_camera_rating_to_file(
         return Ok(MetadataOutput::Unchanged);
     }
     if is_dng_path(file.destination) {
-        let copy = dng_copy_with_metadata(file.bytes, file.card_sidecar, |mut shown| {
+        let copy = tiff_copy_with_metadata(file.bytes, file.card_sidecar, |mut shown| {
             if let Some(rating) = rating_after_precedence(&shown, None, in_camera_rating) {
                 shown.set_rating(rating);
             }
@@ -63,7 +63,7 @@ pub(crate) fn write_in_camera_rating_to_file(
     ))
 }
 
-fn output_of(copy: DngCopy) -> MetadataOutput {
+fn output_of(copy: TiffCopy) -> MetadataOutput {
     match (copy.file, copy.card_sidecar) {
         (Some(file), Some(card_sidecar)) => {
             MetadataOutput::RewrittenFileAndCardSidecar { file, card_sidecar }
@@ -96,7 +96,7 @@ impl Application<'_> {
     }
 
     fn rewrite_dng(&self) -> Result<MetadataOutput, MetaError> {
-        let copy = dng_copy_with_metadata(self.file.bytes, self.file.card_sidecar, |shown| {
+        let copy = tiff_copy_with_metadata(self.file.bytes, self.file.card_sidecar, |shown| {
             self.with_template_applied(shown)
         })?;
         Ok(output_of(copy))
