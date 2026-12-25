@@ -2,6 +2,7 @@ use photorig_ingest::WatchPace;
 
 use super::*;
 use crate::headless_tests::code_viewer::load_code_files;
+use crate::headless_tests::unplugged_folders::rename_once_released;
 
 const UNHURRIED_ENOUGH_FOR_A_TEST: WatchPace = WatchPace {
     poll_every: Duration::from_millis(5),
@@ -103,7 +104,7 @@ fn photos_stay_in_the_grid_when_a_watched_folder_comes_back() {
     wait_for_the_row(&mut app, "1 ingested", None);
 
     let unplugged = card.with_file_name("unplugged");
-    std::fs::rename(&card, &unplugged).unwrap();
+    rename_once_released(&card, &unplugged);
     wait_for_the_row(&mut app, "waiting · 1 ingested", None);
     arrive(&unplugged, "a2.NEF", 2);
     std::fs::rename(&unplugged, &card).unwrap();
@@ -179,7 +180,7 @@ fn every_photo_arrives_once_when_the_watched_folder_goes_in_the_middle_of_a_copy
     });
 
     let unplugged = card.with_file_name("unplugged");
-    std::fs::rename(&card, &unplugged).unwrap();
+    rename_once_released(&card, &unplugged);
     gate.release_everything();
     app.wait_until("the folder to be missed", |state| {
         let watched = &state.ingest.watched[0].progress;
