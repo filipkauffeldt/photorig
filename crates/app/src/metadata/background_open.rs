@@ -101,7 +101,7 @@ fn read_photo_for_opening(generation: u64, wanted: OpenWanted, read: &ReadMetada
     let metadata = read(&wanted.path);
     let companion = (metadata.as_ref().ok())
         .zip(wanted.companion)
-        .map(|(raw, jpeg)| Companion::read(jpeg, &wanted.path, raw, read));
+        .map(|(raw, jpeg)| Companion::read(jpeg, raw, read));
     OpenRead {
         generation,
         photo: wanted.photo,

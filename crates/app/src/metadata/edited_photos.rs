@@ -17,7 +17,6 @@ use super::history::{
 };
 use super::store::{MemoryStore, MetadataStore, SaveFence, SaveWave, TurnedFile};
 use super::unsaved::{SaveCheck, UnsavedChanges};
-use crate::crop_picture::framing_cut_into;
 use crate::inbox::Inbox;
 use crate::latest_request_worker::LatestRequestWorker;
 use crate::work_gate::WorkGate;
@@ -81,30 +80,19 @@ impl MarkEdit {
 pub(super) struct Companion {
     pub(super) path: PathBuf,
     pub(super) metadata: PhotoMetadata,
-    pub(super) is_cut_by_the_camera: bool,
 }
 
 impl Companion {
     // An unreadable JPEG is taken to hold what its raw holds, so an edit still tries to reach it.
     pub(super) fn read(
         jpeg: PathBuf,
-        raw_path: &Path,
         raw: &PhotoMetadata,
         read: impl FnOnce(&Path) -> photorig_meta::Result<PhotoMetadata>,
     ) -> Self {
         let metadata = read(&jpeg).unwrap_or_else(|_| raw.clone());
         Self {
-            is_cut_by_the_camera: framing_cut_into(&jpeg, raw_path).is_some(),
             path: jpeg,
             metadata,
-        }
-    }
-
-    // why: a crop is a part of the raw's frame, which a JPEG the camera cut does not show
-    fn part_it_takes(&self, change: MetadataChange) -> MetadataChange {
-        match self.is_cut_by_the_camera {
-            true => change.without(MetadataPart::Crop),
-            false => change,
         }
     }
 }
@@ -259,11 +247,8 @@ impl EditedPhotos {
                 path: path.to_owned(),
                 source,
             })?;
-        let companion = companion.map(|jpeg| {
-            Companion::read(jpeg.to_owned(), path, &metadata, |jpeg| {
-                self.store.load(jpeg)
-            })
-        });
+        let companion = companion
+            .map(|jpeg| Companion::read(jpeg.to_owned(), &metadata, |jpeg| self.store.load(jpeg)));
         self.adopt(photo, path.to_owned(), companion, metadata);
         Ok(())
     }
@@ -432,7 +417,10 @@ impl EditedPhotos {
         }
         let mut written = found;
         carried.apply_to(&mut written);
-        save_if_changed(self.store.as_mut(), newcomer, carried);
+        match was_the_raw_alone {
+            true => save_to_jpeg_if_changed(self.store.as_mut(), newcomer, partner, carried),
+            false => save_if_changed(self.store.as_mut(), newcomer, carried),
+        }
         let of_the_pair = match was_the_raw_alone {
             true => held,
             false => written.clone(),
@@ -442,8 +430,7 @@ impl EditedPhotos {
         };
         self.history.give_to_both_halves(photo, was_the_raw_alone);
         if self.open.contains_key(&photo) {
-            let is_cut = read.jpeg_is_cut_by_the_camera;
-            self.show_as_a_pair(photo, pair, partner, written, is_cut);
+            self.show_as_a_pair(photo, pair, partner, written);
             return Ok(None);
         }
         self.follow_the_join_of_a_closed_photo(photo, pair);
@@ -464,7 +451,6 @@ impl EditedPhotos {
         pair: &ImageRecord,
         partner: &Path,
         of_the_newcomer: PhotoMetadata,
-        is_cut_by_the_camera: bool,
     ) {
         let Some(open) = self.open.get_mut(&photo) else {
             return;
@@ -478,14 +464,12 @@ impl EditedPhotos {
             open.companion = Some(Companion {
                 path: companion.to_owned(),
                 metadata: of_the_newcomer,
-                is_cut_by_the_camera,
             });
             return;
         }
         open.companion = Some(Companion {
             path: partner.to_owned(),
             metadata: open.committed(),
-            is_cut_by_the_camera,
         });
         open.path.clone_from(&pair.path);
         open.show_over(of_the_newcomer);
@@ -982,7 +966,8 @@ impl EditedPhotos {
             if let (Some(file), Some(companion)) = (&change.companion, &mut open.companion) {
                 let restored = file.replay(direction, &companion.metadata);
                 restored.apply_to(&mut companion.metadata);
-                save_if_changed(self.store.as_mut(), &companion.path, restored);
+                let store = self.store.as_mut();
+                save_to_jpeg_if_changed(store, &companion.path, &open.path, restored);
             }
         }
     }
@@ -1015,9 +1000,9 @@ impl EditedPhotos {
         let for_companion = change.clone().without(MetadataPart::Orientation);
         save_if_changed(self.store.as_mut(), &open.path, change);
         let companion = open.companion.as_mut().map(|companion| {
-            let for_companion = companion.part_it_takes(for_companion);
             let file = FileChange::applying(&for_companion, &mut companion.metadata);
-            save_if_changed(self.store.as_mut(), &companion.path, for_companion);
+            let store = self.store.as_mut();
+            save_to_jpeg_if_changed(store, &companion.path, &open.path, for_companion);
             file
         });
         Some(PhotoChange {
@@ -1057,6 +1042,17 @@ fn is_the_caption(part: MetadataPart) -> bool {
 fn save_if_changed(store: &mut dyn MetadataStore, path: &Path, change: MetadataChange) {
     if !change.is_empty() {
         store.save(path, change);
+    }
+}
+
+fn save_to_jpeg_if_changed(
+    store: &mut dyn MetadataStore,
+    jpeg: &Path,
+    raw: &Path,
+    change: MetadataChange,
+) {
+    if !change.is_empty() {
+        store.save_to_the_jpeg_of_a_pair(jpeg, raw, change);
     }
 }
 

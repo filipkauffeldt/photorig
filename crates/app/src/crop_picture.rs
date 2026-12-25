@@ -3,7 +3,9 @@ use std::io::BufReader;
 use std::path::Path;
 
 use photorig_core::{ImageId, ImageRecord};
-use photorig_meta::{Crop, DngCropRefusal, camera_crop, dng_crop_refusal};
+use photorig_meta::{
+    Crop, DngCropRefusal, MetadataChange, MetadataPart, camera_crop, dng_crop_refusal,
+};
 use photorig_preview::{RawFile, RawInfo, jpeg_frame_size};
 
 use crate::facts::{is_jpeg, read_camera_crop, read_jpeg_header};
@@ -108,6 +110,19 @@ pub(crate) fn framing_cut_into(jpeg: &Path, raw: &Path) -> Option<Crop> {
     let full_jpeg = info.full_jpeg().map(|full| (full.width, full.height));
     let frame = info.pixel_size.or(full_jpeg)?;
     is_cut_to(framing, frame, jpeg_size(jpeg).ok()?).then_some(framing)
+}
+
+// why: a crop is a part of the raw's frame, which a JPEG the camera cut does not show
+pub(crate) fn without_a_crop_of_the_raw(
+    change: MetadataChange,
+    jpeg: &Path,
+    raw: &Path,
+) -> MetadataChange {
+    let is_cut = change.changes(MetadataPart::Crop) && framing_cut_into(jpeg, raw).is_some();
+    match is_cut {
+        true => change.without(MetadataPart::Crop),
+        false => change,
+    }
 }
 
 fn is_cut_to(framing: Crop, frame: (u32, u32), jpeg: (u32, u32)) -> bool {
