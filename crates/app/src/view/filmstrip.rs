@@ -7,7 +7,8 @@ use rune_kit::ScrollBar;
 use super::crop::crop_window;
 use super::grid::selection_outline;
 use super::marks::{
-    cover, crop_mark, picture_opacity, rejected_mark, speaker_mark, upload_mark_of,
+    cover, crop_mark, picture_opacity, rejected_mark, speaker_mark, tag_flag_beside_the_rating,
+    upload_mark_of,
 };
 use super::no_picture;
 use super::photo_name::photo_accessible_name;
@@ -271,12 +272,13 @@ fn filmstrip_marks(
         .children(memo)
         .children(crop)
         .children(stars);
+    let tag = tag_flag_beside_the_rating(record, metrics.tag);
     let trailing = row()
         .gap(mark_spacing)
         .center_y()
         .children(dot)
         .children(upload)
-        .child(tag_square(index, record, metrics));
+        .children(tag.map(|tag| tag.key(format!("tag{index}"))));
     let separation = match leads_with_marks {
         true => spacer().min_w(mark_spacing),
         false => spacer(),
@@ -303,15 +305,4 @@ fn label_dot(index: usize, label: photorig_core::ColorLabel, metrics: &StripMetr
         .size(metrics.dot, metrics.dot)
         .radius(metrics.dot / 2.0)
         .fill(theme::label_color(label))
-}
-
-fn tag_square(index: usize, record: &ImageRecord, metrics: &StripMetrics) -> El {
-    let tag = el()
-        .key(format!("tag{index}"))
-        .size(metrics.tag, metrics.tag)
-        .radius(size::IMAGE_RADIUS);
-    match record.tagged {
-        true => tag.fill(colors().text),
-        false => tag.border(size::HAIRLINE, colors().line_dim),
-    }
 }

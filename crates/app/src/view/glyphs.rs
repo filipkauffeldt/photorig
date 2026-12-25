@@ -6,6 +6,24 @@ pub(super) static TAG: Icon = Icon {
     body: r#"<path d="M2.5 3.5V7.3L8.7 13.5L13.5 8.7L7.3 2.5H3.5C2.95 2.5 2.5 2.95 2.5 3.5Z" stroke-linejoin="round" stroke="currentColor"/><circle cx="5.4" cy="5.4" r="0.9" fill="currentColor"/>"#,
 };
 
+pub(super) static TAGGED_FLAG: Icon = Icon {
+    name: "tagged-flag",
+    view: 12.0,
+    body: r#"<path d="M1.5 11.25V1.25" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor"/><path d="M1.5 1.25H11L9.2 4.4L11 7.5H1.5Z" stroke-linejoin="round" stroke="currentColor" fill="currentColor"/>"#,
+};
+
+pub(super) static UNTAGGED_FLAG: Icon = Icon {
+    name: "untagged-flag",
+    view: 12.0,
+    body: r#"<path d="M1.5 11.25V1.25H11L9.2 4.4L11 7.5H1.5" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor"/>"#,
+};
+
+pub(super) static REJECTED_FLAG: Icon = Icon {
+    name: "rejected-flag",
+    view: 12.0,
+    body: r#"<path d="M1.5 11.25V1H11V8H1.5M4.75 3L7.75 6M7.75 3L4.75 6" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor"/>"#,
+};
+
 pub(super) static STAR: Icon = Icon {
     name: "star",
     view: 16.0,

@@ -11,8 +11,8 @@ use super::crop::crop_window;
 use super::files_not_shown::empty_grid_details;
 use super::marks::grouped_thousands;
 use super::marks::{
-    cover, crop_mark, earned_stars, label_dot, picture_opacity, speaker_mark, tag_square,
-    upload_mark_of,
+    cover, crop_mark, earned_stars, label_dot, picture_opacity, speaker_mark,
+    tag_flag_beside_the_rating, upload_mark_of,
 };
 use super::name_cut::cut_to;
 use super::no_picture;
@@ -523,14 +523,6 @@ fn culling_marks(
         .map(|stars| stars.key(format!("cell-rating{index}")));
     let dot = record.label.map(label_dot);
     let upload = upload_mark_of(upload_marks, &record.path, size::UPLOAD_MARK, "", index);
-    [
-        memo,
-        crop,
-        stars,
-        dot,
-        upload,
-        Some(tag_square(record.tagged)),
-    ]
-    .into_iter()
-    .flatten()
+    let flag = tag_flag_beside_the_rating(record, size::FLAG);
+    [memo, crop, stars, dot, upload, flag].into_iter().flatten()
 }

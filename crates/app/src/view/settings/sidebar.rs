@@ -16,7 +16,7 @@ use crate::view::glyphs;
 use crate::view::mark_filters::{
     label_key_and_name, label_mark, rating_key_and_name, rating_option_mark,
 };
-use crate::view::marks::{grouped_thousands, tag_square};
+use crate::view::marks::{grouped_thousands, tag_flag};
 use crate::view::stops::{ringed, segment_stops, switch_stop, typing_stop};
 
 const PREVIEW_ROWS_SHOWN: usize = 3;
@@ -379,7 +379,7 @@ fn draft_tag_options(window: &SettingsWindow) -> El {
     ]
     .map(|(option, name)| {
         let key = format!("saved-filter-{}", name.to_lowercase());
-        let content = tag_square(option == TagOption::Tagged);
+        let content = tag_flag(option == TagOption::Tagged, size::FLAG);
         draft_option_cell(&key, content, marks.is_tag_checked(option), name).on_press(
             move |state: &mut State, transaction: &mut Tx| {
                 transaction.instant();

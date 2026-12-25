@@ -3,7 +3,7 @@ use rune::{Color, El, Icon, Tx, el, icon, row, text};
 
 use super::detail_filters::detail_filter_button;
 use super::glyphs;
-use super::marks::{label_dot, rejected_mark, tag_square};
+use super::marks::{label_dot, rejected_mark, tag_flag};
 use crate::state::{
     Filter, LabelOption, MarkFilter, Overlay, Photos, State, TagOption, filterable_ratings,
     rating_position,
@@ -57,7 +57,7 @@ pub(super) fn tag_options(photos: &Photos, filter: &Filter) -> El {
     ]
     .map(|(option, name, count)| {
         let key = format!("filter-{}", name.to_lowercase());
-        let content = tag_square(option == TagOption::Tagged);
+        let content = tag_flag(option == TagOption::Tagged, size::FLAG);
         option_cell(&key, content, marks.is_tag_checked(option), name, count).on_press(
             move |state: &mut State, transaction: &mut Tx| {
                 transaction.instant();

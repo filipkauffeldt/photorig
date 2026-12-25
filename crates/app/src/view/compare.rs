@@ -2,7 +2,7 @@ use photorig_core::ImageRecord;
 use rune::{Color, El, Tx, col, el, row, spacer, text};
 
 use super::crop::crop_window;
-use super::marks::{label_dot, rating_stars, tag_square};
+use super::marks::{label_dot, rating_stars, tag_flag_beside_the_rating};
 use super::name_cut::cut_to;
 use super::no_picture;
 use super::peaking::peaking_overlay;
@@ -231,5 +231,5 @@ fn pane_caption(
         .child(spacer())
         .children(rating_stars(record.rating))
         .children(record.label.map(label_dot))
-        .child(tag_square(record.tagged))
+        .children(tag_flag_beside_the_rating(record, size::FLAG))
 }
