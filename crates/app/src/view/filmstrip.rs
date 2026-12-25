@@ -6,7 +6,9 @@ use rune_kit::ScrollBar;
 
 use super::crop::crop_window;
 use super::grid::selection_outline;
-use super::marks::{cover, picture_opacity, rejected_mark, speaker_mark, upload_mark_of};
+use super::marks::{
+    cover, crop_mark, picture_opacity, rejected_mark, speaker_mark, upload_mark_of,
+};
 use super::no_picture;
 use super::photo_name::photo_accessible_name;
 use super::picture::{ASSUMED_ASPECT, framed_aspect, turned_picture};
@@ -137,6 +139,7 @@ fn marks_under_frame(parts: &StripParts, index: usize, record: &ImageRecord) -> 
         label: record.label.is_some(),
         upload: parts.upload_marks.mark_of(&record.path).is_some(),
         memo: record.voice_memo.is_some(),
+        crop: parts.pictures.shown_crop_of(index).is_some(),
     };
     marks_that_fit(
         &parts.metrics,
@@ -183,6 +186,7 @@ fn filmstrip_frame(parts: &StripParts, index: usize, record: &ImageRecord) -> El
             parts.upload_marks,
             (parts.pictures.has_no_thumbnail_of(index) || parts.pictures.photos.is_video(index))
                 .then(|| no_picture::spoken_state(parts.pictures, index)),
+            parts.pictures.shown_crop_of(index).is_some(),
         ))
         .a11y_selected(parts.browsing.selection().contains(index))
 }
@@ -257,11 +261,15 @@ fn filmstrip_marks(
     let memo = shown
         .memo
         .then(|| speaker_mark(metrics.memo).key(format!("strip-memo{index}")));
-    let leads_with_marks = memo.is_some() || stars.is_some();
+    let crop = shown
+        .crop
+        .then(|| crop_mark(metrics.memo).key(format!("strip-crop-mark{index}")));
+    let leads_with_marks = memo.is_some() || crop.is_some() || stars.is_some();
     let leading = row()
         .gap(mark_spacing)
         .center_y()
         .children(memo)
+        .children(crop)
         .children(stars);
     let trailing = row()
         .gap(mark_spacing)

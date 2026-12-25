@@ -7,6 +7,7 @@ pub(super) fn photo_accessible_name(
     record: &ImageRecord,
     upload_marks: &UploadMarks,
     state: Option<&str>,
+    is_cropped: bool,
 ) -> String {
     let mut parts = vec![file_name(&record.path)];
     if let Some(state) = state {
@@ -36,6 +37,9 @@ pub(super) fn photo_accessible_name(
     }
     if record.voice_memo.is_some() {
         parts.push("voice memo".to_owned());
+    }
+    if is_cropped {
+        parts.push("cropped".to_owned());
     }
     parts.join(", ")
 }

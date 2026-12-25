@@ -40,7 +40,7 @@ fn cropping(state: &State, tool: &CropTool) -> Vec<El> {
     let label = state
         .photos
         .record(index)
-        .map(|record| photo_accessible_name(record, &state.uploads.marks, None));
+        .map(|record| photo_accessible_name(record, &state.uploads.marks, None, false));
     vec![
         crop_stage(tool, state.picture_sources(), index, stage_size, label),
         crop_bar(
@@ -91,6 +91,7 @@ fn stage(state: &State, zoomed: bool, display_scale: f32) -> El {
             record,
             &state.uploads.marks,
             without_picture,
+            false,
         )),
         None => stage,
     };

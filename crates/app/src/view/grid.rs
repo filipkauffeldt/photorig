@@ -11,7 +11,8 @@ use super::crop::crop_window;
 use super::files_not_shown::empty_grid_details;
 use super::marks::grouped_thousands;
 use super::marks::{
-    cover, earned_stars, label_dot, picture_opacity, speaker_mark, tag_square, upload_mark_of,
+    cover, crop_mark, earned_stars, label_dot, picture_opacity, speaker_mark, tag_square,
+    upload_mark_of,
 };
 use super::name_cut::cut_to;
 use super::no_picture;
@@ -323,13 +324,19 @@ fn cell(parts: &CellParts, index: usize, record: &ImageRecord) -> El {
             (parts.pictures().has_no_thumbnail_of(index) || parts.photos.is_video(index))
                 .then(|| no_picture::spoken_state(parts.pictures(), index))
         });
+    let is_cropped = parts.pictures().shown_crop_of(index).is_some();
     let cell = col()
         .w(parts.layout.cell_width)
         .h(parts.layout.row_height)
         .gap(size::CAPTION_GAP)
         .child(picture_frame(parts, index))
-        .child(caption(parts, index, record))
-        .label(photo_accessible_name(record, parts.upload_marks, state));
+        .child(caption(parts, index, record, is_cropped))
+        .label(photo_accessible_name(
+            record,
+            parts.upload_marks,
+            state,
+            is_cropped,
+        ));
     if parts.photos.placeholders().contains(index) {
         return cell;
     }
@@ -454,7 +461,7 @@ fn placeholder() -> El {
     )
 }
 
-fn caption(parts: &CellParts, index: usize, record: &ImageRecord) -> El {
+fn caption(parts: &CellParts, index: usize, record: &ImageRecord, is_cropped: bool) -> El {
     let placeholders = parts.photos.placeholders();
     let ink = if index == parts.cursor && !placeholders.contains(index) {
         colors().text
@@ -488,7 +495,7 @@ fn caption(parts: &CellParts, index: usize, record: &ImageRecord) -> El {
                 .key(format!("marks{index}"))
                 .gap(size::MARKS_GAP)
                 .center_y()
-                .children(culling_marks(parts.upload_marks, index, record)),
+                .children(culling_marks(parts.upload_marks, index, record, is_cropped)),
         ),
     }
 }
@@ -505,16 +512,25 @@ fn culling_marks(
     upload_marks: &UploadMarks,
     index: usize,
     record: &ImageRecord,
+    is_cropped: bool,
 ) -> impl Iterator<Item = El> {
     let memo = record
         .voice_memo
         .is_some()
         .then(|| speaker_mark(size::MEMO_MARK).key(format!("memo{index}")));
+    let crop = is_cropped.then(|| crop_mark(size::MEMO_MARK).key(format!("crop-mark{index}")));
     let stars = earned_stars(record.rating, type_::CELL_STARS)
         .map(|stars| stars.key(format!("cell-rating{index}")));
     let dot = record.label.map(label_dot);
     let upload = upload_mark_of(upload_marks, &record.path, size::UPLOAD_MARK, "", index);
-    [memo, stars, dot, upload, Some(tag_square(record.tagged))]
-        .into_iter()
-        .flatten()
+    [
+        memo,
+        crop,
+        stars,
+        dot,
+        upload,
+        Some(tag_square(record.tagged)),
+    ]
+    .into_iter()
+    .flatten()
 }

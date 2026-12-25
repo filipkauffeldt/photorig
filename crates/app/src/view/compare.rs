@@ -124,7 +124,12 @@ fn pane(
             transaction.instant();
             state.open_single_view();
         })
-        .label(photo_accessible_name(record, parts.upload_marks, state))
+        .label(photo_accessible_name(
+            record,
+            parts.upload_marks,
+            state,
+            false,
+        ))
         .a11y_selected(parts.selection.contains(index));
     match is_zoomed {
         true => pane

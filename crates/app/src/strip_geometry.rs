@@ -33,6 +33,7 @@ pub(crate) struct MarksWanted {
     pub(crate) label: bool,
     pub(crate) upload: bool,
     pub(crate) memo: bool,
+    pub(crate) crop: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -48,6 +49,7 @@ pub(crate) struct MarksShown {
     pub(crate) dot: bool,
     pub(crate) upload: bool,
     pub(crate) memo: bool,
+    pub(crate) crop: bool,
 }
 
 impl StripMetrics {
@@ -91,14 +93,19 @@ pub(crate) fn marks_that_fit(
         dot: wanted.label,
         upload: wanted.upload,
         memo: wanted.memo,
+        crop: wanted.crop,
     };
     let compact = MarksShown {
         stars: compacted(spelled.stars),
         ..spelled
     };
+    let without_crop = MarksShown {
+        crop: false,
+        ..compact
+    };
     let without_memo = MarksShown {
         memo: false,
-        ..compact
+        ..without_crop
     };
     let without_upload = MarksShown {
         upload: false,
@@ -108,6 +115,7 @@ pub(crate) fn marks_that_fit(
         (spelled, roomy_spacing),
         (compact, roomy_spacing),
         (compact, tightest_spacing),
+        (without_crop, tightest_spacing),
         (without_memo, tightest_spacing),
     ]
     .into_iter()
@@ -146,6 +154,7 @@ fn width_of(metrics: &StripMetrics, shown: &MarksShown, mark_spacing: f32) -> f3
         shown.dot.then_some(metrics.dot),
         shown.upload.then_some(metrics.upload),
         shown.memo.then_some(metrics.memo),
+        shown.crop.then_some(metrics.memo),
         stars_width(metrics, shown.stars),
     ];
     let present: Vec<f32> = widths.into_iter().flatten().collect();
@@ -253,6 +262,7 @@ mod tests {
             label: false,
             upload: false,
             memo: false,
+            crop: false,
         };
         let roomy = 200.0;
         let shown = |frame_height: f32| {
@@ -273,6 +283,7 @@ mod tests {
             label: false,
             upload: false,
             memo: false,
+            crop: false,
         };
 
         let fitted = marks_that_fit(&StripMetrics::for_length(70.0), 100.0, wanted);
@@ -287,6 +298,7 @@ mod tests {
             label: true,
             upload: false,
             memo: false,
+            crop: false,
         };
 
         let fitted = marks_that_fit(&StripMetrics::for_length(size::STRIP), 60.0, wanted);
@@ -295,22 +307,30 @@ mod tests {
     }
 
     #[test]
-    fn crowded_marks_give_up_the_memo_then_the_upload_but_never_the_stars_dot_or_tag() {
+    fn crowded_marks_give_up_the_crop_the_memo_then_the_upload_but_never_the_stars_dot_or_tag() {
         let wanted = MarksWanted {
             rating: stars(5),
             label: true,
             upload: true,
             memo: true,
+            crop: true,
         };
         let metrics = StripMetrics::for_length(*size::STRIP_LENGTHS.start());
         let narrowest = metrics.frame_width(0.0);
+        let all_of_them = marks_that_fit(&metrics, 200.0, wanted).shown;
 
         let shown = marks_that_fit(&metrics, narrowest, wanted).shown;
+        let one_short = width_of(&metrics, &all_of_them, size::STRIP_MARK_SPACING.0) - 1.0;
+        let first_given_up = marks_that_fit(&metrics, one_short, wanted).shown;
 
         assert_eq!(shown.stars, StarsShown::Compact(5));
         assert!(shown.dot);
+        assert!(!shown.crop);
         assert!(!shown.memo);
         assert!(!shown.upload);
+        assert!(!first_given_up.crop);
+        assert!(first_given_up.memo);
+        assert!(first_given_up.upload);
     }
 
     #[test]
@@ -325,6 +345,7 @@ mod tests {
                     label: true,
                     upload: true,
                     memo: true,
+                    crop: true,
                 };
 
                 let fitted = marks_that_fit(&metrics, narrowest, wanted);
@@ -335,6 +356,7 @@ mod tests {
                 );
                 let essentials = MarksShown {
                     memo: false,
+                    crop: false,
                     upload: false,
                     ..fitted.shown
                 };
@@ -355,6 +377,7 @@ mod tests {
             label: true,
             upload: false,
             memo: false,
+            crop: false,
         };
         let metrics = StripMetrics::for_length(60.0);
 
@@ -371,6 +394,7 @@ mod tests {
             label: true,
             upload: false,
             memo: false,
+            crop: false,
         };
         let lengths_with_36_point_frames = (*size::STRIP_LENGTHS.start() as u32
             ..=*size::STRIP_LENGTHS.end() as u32)
@@ -397,6 +421,7 @@ mod tests {
             label: true,
             upload: true,
             memo: true,
+            crop: true,
         };
         for length in *size::STRIP_LENGTHS.start() as u32..=*size::STRIP_LENGTHS.end() as u32 {
             let metrics = StripMetrics::for_length(length as f32);
@@ -420,6 +445,7 @@ mod tests {
             label: true,
             upload: true,
             memo: true,
+            crop: true,
         };
 
         let fitted = marks_that_fit(&StripMetrics::for_length(200.0), 150.0, wanted);
@@ -431,6 +457,7 @@ mod tests {
                 dot: true,
                 upload: true,
                 memo: true,
+                crop: true,
             }
         );
         assert_eq!(fitted.slot_width, 150.0);

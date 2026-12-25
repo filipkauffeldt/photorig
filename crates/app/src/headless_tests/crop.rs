@@ -347,6 +347,7 @@ fn showing_the_crop_is_a_setting_that_starts_on_and_is_remembered() {
     app.settle();
 
     assert!(!app.shows("crop0") && !app.shows("crop0-picture"));
+    assert!(!app.shows("crop-mark0"));
     assert!(app.saved_settings().contains("show_crop = false"));
 }
 
