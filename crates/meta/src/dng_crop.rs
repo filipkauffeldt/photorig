@@ -5,7 +5,7 @@ use photorig_preview::RawInfo;
 
 use crate::crop::Crop;
 use crate::photomechanic::PHOTORIG_NAMESPACE;
-use crate::tiff::TiffBlocks;
+use crate::tiff::HeldBlocks;
 use crate::xml::XmlElement;
 use crate::xmp::{PropertySpec, described_text, set_described_text, simple};
 
@@ -39,7 +39,7 @@ struct PreviewFacts<'a> {
 /// `stated` is the crop the DNG shows, its sidecar standing over it.
 pub(crate) fn check_that_the_preview_takes_a_crop(
     raw: &RawInfo,
-    blocks: &TiffBlocks,
+    blocks: &HeldBlocks,
     stated: Option<Crop>,
 ) -> Result<(), DngCropRefusal> {
     let shown = raw.preview_for(u32::MAX);
@@ -63,7 +63,7 @@ pub(crate) fn check_that_the_preview_takes_a_crop(
     )
 }
 
-pub(crate) fn state_that_the_preview_is_whole(document: &mut XmlElement, blocks: &TiffBlocks) {
+pub(crate) fn state_that_the_preview_is_whole(document: &mut XmlElement, blocks: &HeldBlocks) {
     if blocks.previews_are_adobes()
         && let Some(rendering) = blocks.preview_rendering()
     {

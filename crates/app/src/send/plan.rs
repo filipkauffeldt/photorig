@@ -5,7 +5,7 @@ use photorig_core::{ImageRecord, MetadataFields, Orientation, is_heif_path, is_v
 use photorig_meta::{
     CodeReplacementSet, Crop, ExpansionContext, crop_kept_off_the_dng_preview, existing_sidecar_of,
     expand_hot_codes_then_variables, is_dng_path, is_tiff_path, sidecar_path_for,
-    tiff_takes_metadata,
+    takes_metadata_inside,
 };
 
 use super::metadata::TemplateUse;
@@ -228,7 +228,7 @@ fn original_with_its_sidecar(request: &SendRequest, source: PathBuf) -> Vec<Plan
 
 // why: Lightroom ignores a sidecar beside a DNG or TIFF, so a template goes inside its copy
 fn takes_a_template_inside(source: &Path) -> bool {
-    is_dng_path(source) || (is_tiff_path(source) && tiff_takes_metadata(source))
+    is_dng_path(source) || (is_tiff_path(source) && takes_metadata_inside(source))
 }
 
 fn planned_sidecar(request: &SendRequest, described: &Path) -> Option<PlannedFile> {

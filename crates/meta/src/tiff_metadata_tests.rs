@@ -11,7 +11,7 @@ use crate::capture_time::{
 use crate::photo::{read_photo_metadata, write_metadata_change, write_photo_metadata};
 use crate::tiff::tests::{dng, dng_beside, iim_block, packet, short, tiff_holding};
 use crate::tiff::{
-    IPTC_TAG, ORIENTATION_TAG, TiffKind, XMP_TAG, read_tiff_blocks, writable_first_directory,
+    FileKind, IPTC_TAG, ORIENTATION_TAG, XMP_TAG, read_held_blocks, writable_first_directory,
 };
 use crate::xmp::RDF_NAMESPACE;
 
@@ -63,7 +63,7 @@ fn a_save_goes_into_the_dng_and_the_sidecar_gives_up_only_what_was_written() {
             Rating::new(5).unwrap(),
             "{name}"
         );
-        let inside_now = read_tiff_blocks(&path).unwrap().xmp_document().unwrap();
+        let inside_now = read_held_blocks(&path).unwrap().xmp_document().unwrap();
         assert_eq!(
             read_metadata(&inside_now).rating,
             Rating::new(5).unwrap(),
@@ -100,7 +100,7 @@ fn contact_details_inside_and_beside_a_dng_are_read_and_saved_member_by_member()
     let read = || read_photo_metadata(&path).unwrap();
     let sidecar = || fs::read_to_string(sidecar_of_the_dng(folder.path())).unwrap();
     let inside_now = || {
-        let document = read_tiff_blocks(&path).unwrap().xmp_document().unwrap();
+        let document = read_held_blocks(&path).unwrap().xmp_document().unwrap();
         read_metadata(&document)
     };
     assert_eq!(read().fields.creator_city.as_deref(), Some("Beside"));
@@ -141,7 +141,7 @@ fn contact_details_inside_and_beside_a_dng_are_read_and_saved_member_by_member()
 fn keeps_what_it_does_not_know_in_the_packet() {
     let unknown = r#"<crs:ToneCurve><rdf:Seq><rdf:li>0, 0</rdf:li><rdf:li>255, 255</rdf:li></rdf:Seq></crs:ToneCurve><own:Note xmlns:own="urn:own" own:lines="one&#xA;two" own:quoted="&quot;x&quot;">  spaced &amp; kept  </own:Note>"#;
     let (_folder, path) = dng_beside(&without_iim(&packet(unknown)), None);
-    let held = read_tiff_blocks(&path).unwrap().xmp_document().unwrap();
+    let held = read_held_blocks(&path).unwrap().xmp_document().unwrap();
 
     edit(&path, |metadata| metadata.tagged = true).unwrap();
     edit(&path, |metadata| metadata.tagged = false).unwrap();
@@ -151,9 +151,9 @@ fn keeps_what_it_does_not_know_in_the_packet() {
         let description = rdf.find(RDF_NAMESPACE, "Description").unwrap();
         description.content.clone()
     };
-    let kept = read_tiff_blocks(&path).unwrap().xmp_document().unwrap();
+    let kept = read_held_blocks(&path).unwrap().xmp_document().unwrap();
     assert_eq!(properties(&kept), properties(&held));
-    let packet = read_tiff_blocks(&path).unwrap().xmp_packet.unwrap();
+    let packet = read_held_blocks(&path).unwrap().xmp_packet.unwrap();
     assert!(String::from_utf8(packet).unwrap().contains("one&#xA;two"));
 }
 
@@ -176,8 +176,8 @@ fn writes_the_iptc_block_too_but_only_where_there_is_one() {
         .unwrap();
         edit(&path, |metadata| metadata.fields.city = None).unwrap();
 
-        let blocks = read_tiff_blocks(&path).unwrap();
-        let iim = blocks.iim_fields(TiffKind::Dng).unwrap_or_default();
+        let blocks = read_held_blocks(&path).unwrap();
+        let iim = blocks.iim_fields(FileKind::Dng).unwrap_or_default();
         assert_eq!(blocks.iim_block.is_some(), has_iim, "{name}");
         assert_eq!(
             iim.headline.as_deref(),
@@ -210,7 +210,7 @@ fn latin1_iim_block() -> Vec<u8> {
 fn a_dng_whose_iptc_declares_no_charset_is_saved_the_way_a_jpeg_is() {
     let file = dng(Endian::Little, &packet(""), &latin1_iim_block());
     let (_folder, path) = dng_beside(&file, None);
-    let held = read_tiff_blocks(&path).unwrap().iim_block;
+    let held = read_held_blocks(&path).unwrap().iim_block;
 
     edit(&path, |metadata| {
         metadata.set_rating(Rating::new(4).unwrap());
@@ -218,16 +218,16 @@ fn a_dng_whose_iptc_declares_no_charset_is_saved_the_way_a_jpeg_is() {
     })
     .unwrap();
 
-    assert_eq!(read_tiff_blocks(&path).unwrap().iim_block, held);
+    assert_eq!(read_held_blocks(&path).unwrap().iim_block, held);
 
     edit(&path, |metadata| {
         metadata.fields.headline = Some("Nytt mål".into())
     })
     .unwrap();
 
-    let iim = read_tiff_blocks(&path)
+    let iim = read_held_blocks(&path)
         .unwrap()
-        .iim_fields(TiffKind::Dng)
+        .iim_fields(FileKind::Dng)
         .unwrap();
     assert_eq!(iim.city.as_deref(), Some("Malm\u{f6}"));
     assert_eq!(iim.headline.as_deref(), Some("Nytt mål"));
@@ -268,7 +268,7 @@ fn turning_a_dng_sets_its_orientation_tag_and_turning_it_back_restores_it() {
     for (before, after, tag) in [(&shot, &turned, 3), (&turned, &shot, 6)] {
         write_metadata_change(&path, &MetadataChange::between(before, after)).unwrap();
 
-        assert_eq!(read_tiff_blocks(&path).unwrap().orientation, Some(tag));
+        assert_eq!(read_held_blocks(&path).unwrap().orientation, Some(tag));
         assert_eq!(
             read_photo_metadata(&path).unwrap().orientation,
             after.orientation
@@ -285,7 +285,7 @@ fn turning_a_dng_whose_camera_stated_no_orientation_adds_no_tag() {
     })
     .unwrap();
 
-    assert_eq!(read_tiff_blocks(&path).unwrap().orientation, None);
+    assert_eq!(read_held_blocks(&path).unwrap().orientation, None);
 }
 
 #[test]
@@ -396,7 +396,7 @@ fn a_copy_of_a_card_dng_holds_the_metadata_and_its_sidecar_gives_it_up() {
     let card = without_iim(&packet("<photoshop:Headline>Shot</photoshop:Headline>"));
     let card_sidecar = packet("<xmp:Rating>2</xmp:Rating><xmp:Label>Red</xmp:Label>");
 
-    let copy = tiff_copy_with_metadata(
+    let copy = copy_with_metadata_inside(
         Path::new("L1000093.DNG"),
         &card,
         Some(card_sidecar.as_bytes()),
@@ -419,8 +419,9 @@ fn a_copy_of_a_card_dng_holds_the_metadata_and_its_sidecar_gives_it_up() {
     let stripped = String::from_utf8(stripped).unwrap();
     assert!(stripped.contains("Red") && !stripped.contains("Rating"));
     assert_eq!(
-        tiff_copy_with_metadata(Path::new("shot.dng"), b"not a raw", None, |shown| shown).unwrap(),
-        TiffCopy::default()
+        copy_with_metadata_inside(Path::new("shot.dng"), b"not a raw", None, |shown| shown)
+            .unwrap(),
+        CopyWithMetadata::default()
     );
 }
 
@@ -450,7 +451,7 @@ fn a_capture_time_shift_moves_the_dates_into_the_dng_and_undoes_from_both() {
         undo_capture_time_shift(&path, &shift).unwrap();
 
         assert_eq!(xmp_capture_time(&path).unwrap(), shown_before);
-        let inside_now = read_tiff_blocks(&path).unwrap().xmp_document().unwrap();
+        let inside_now = read_held_blocks(&path).unwrap().xmp_document().unwrap();
         assert_eq!(
             read_metadata(&inside_now).fields.date_created.as_deref(),
             Some("2021-05-01T10:00:00")

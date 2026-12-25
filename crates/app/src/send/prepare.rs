@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use photorig_meta::{is_dng_path, is_tiff_path, write_metadata_into_tiff, write_photo_metadata};
+use photorig_meta::{is_dng_path, is_tiff_path, write_metadata_inside, write_photo_metadata};
 
 use super::error::SendError;
 use super::metadata::{TemplateUse, metadata_to_transmit, with_orientation_of_file};
@@ -56,7 +56,7 @@ fn templated_copy(
         // why: a DNG's or TIFF's own turn may be in its sidecar, which does not travel with the
         // copy; a JPEG keeps its own beside the metadata of its raw
         let written = match is_dng_path(source) || is_tiff_path(source) {
-            true => write_metadata_into_tiff(copy, &shown),
+            true => write_metadata_inside(copy, &shown),
             false => write_photo_metadata(copy, &with_orientation_of_file(shown, copy)?),
         };
         written.map_err(|failure| SendError::MetadataUnusable {

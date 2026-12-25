@@ -12,7 +12,7 @@ use crate::iim::{decode_iim, encode_iim};
 use crate::photo::{read_photo_metadata, write_metadata_change, write_photo_metadata};
 use crate::psir::{IIM_RESOURCE, IPTC_DIGEST_RESOURCE, XMP_RESOURCE, resource_spans};
 use crate::tiff::tests::{long, packet, short, tiff_holding, xorshift_below};
-use crate::tiff::{IPTC_TAG, XMP_TAG, read_tiff_blocks, writable_first_directory};
+use crate::tiff::{IPTC_TAG, XMP_TAG, read_held_blocks, writable_first_directory};
 
 const BYTE: u16 = 1;
 const ASCII: u16 = 2;
@@ -179,7 +179,7 @@ fn a_save_goes_into_a_tiff_and_leaves_every_other_byte_of_it() {
         assert_eq!(read.orientation, Some(Orientation::Rotate90));
         assert!(!sidecar_beside(&path).exists());
 
-        let blocks = read_tiff_blocks(&path).unwrap();
+        let blocks = read_held_blocks(&path).unwrap();
         let iim = decode_iim(blocks.iim_block.as_deref().unwrap()).unwrap();
         assert_eq!(iim.description.as_deref(), Some("Curtain call"));
         assert_eq!(blocks.repeats[&0x010E], Some(text("Curtain call")));
@@ -212,7 +212,7 @@ fn a_cleared_caption_is_gone_from_every_place_the_tiff_said_it() {
     for gone in [OLD_CAPTION, "Old Photographer", "Old Agency"] {
         assert!(!holds(&saved, gone), "{gone} is still in the file");
     }
-    let blocks = read_tiff_blocks(&path).unwrap();
+    let blocks = read_held_blocks(&path).unwrap();
     assert_eq!(blocks.repeats.keys().copied().collect::<Vec<_>>(), [0x8649]);
     assert_eq!(read_photo_metadata(&path).unwrap().fields.description, None);
 }
@@ -238,7 +238,7 @@ fn a_bare_tiff_is_given_xmp_and_iptc_but_no_exif_text() {
         shown.crop = CropStatement::Cropped(crop);
     });
 
-    let blocks = read_tiff_blocks(&path).unwrap();
+    let blocks = read_held_blocks(&path).unwrap();
     assert!(blocks.repeats.is_empty());
     let iim = decode_iim(blocks.iim_block.as_deref().unwrap()).unwrap();
     assert_eq!(iim.city.as_deref(), Some("Malmö"));
@@ -304,7 +304,7 @@ fn a_program_s_record_in_image_description_is_not_replaced() {
         shown.fields.description = Some("Cell division".to_owned());
     });
 
-    let blocks = read_tiff_blocks(&path).unwrap();
+    let blocks = read_held_blocks(&path).unwrap();
     assert_eq!(blocks.repeats[&0x010E], Some(record));
     assert_eq!(
         read_photo_metadata(&path)
@@ -422,7 +422,7 @@ fn undoing_a_capture_time_shift_leaves_a_tiff_and_its_folder_as_they_were_stated
 
 #[test]
 fn a_copy_of_a_tiff_that_cannot_be_rewritten_gets_its_metadata_beside_it() {
-    let copy = tiff_copy_with_metadata(Path::new("shot.TIF"), &big_tiff(), None, |mut shown| {
+    let copy = copy_with_metadata_inside(Path::new("shot.TIF"), &big_tiff(), None, |mut shown| {
         shown.fields.description = Some("Curtain call".to_owned());
         shown
     })
@@ -436,7 +436,7 @@ fn a_copy_of_a_tiff_that_cannot_be_rewritten_gets_its_metadata_beside_it() {
 fn never_panics_on_a_truncated_or_corrupted_tiff() {
     let mut random_state = 0x9E37_79B9_7F4A_7C15u64;
     let save = |file: &[u8]| {
-        let _ = tiff_copy_with_metadata(Path::new("shot.tif"), file, None, |mut shown| {
+        let _ = copy_with_metadata_inside(Path::new("shot.tif"), file, None, |mut shown| {
             shown.fields.description = Some("Curtain call".to_owned());
             shown.fields.creator = None;
             shown.orientation = Some(Orientation::Rotate180);

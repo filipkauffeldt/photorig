@@ -65,12 +65,12 @@ pub(crate) type Repeats = BTreeMap<u16, Option<Vec<u8>>>;
 
 /// The TIFF files that take their metadata inside.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TiffKind {
+pub(crate) enum FileKind {
     Dng,
     Tiff,
 }
 
-impl TiffKind {
+impl FileKind {
     pub(crate) fn of(path: &Path) -> Option<Self> {
         if is_dng_path(path) {
             Some(Self::Dng)
@@ -104,7 +104,7 @@ impl FirstDirectory {
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
-pub(crate) struct TiffBlocks {
+pub(crate) struct HeldBlocks {
     pub(crate) xmp_packet: Option<Vec<u8>>,
     pub(crate) iim_block: Option<Vec<u8>>,
     pub(crate) orientation: Option<u16>,
@@ -114,7 +114,7 @@ pub(crate) struct TiffBlocks {
     preview_date_time: Option<Vec<u8>>,
 }
 
-impl TiffBlocks {
+impl HeldBlocks {
     pub(crate) fn previews_are_adobes(&self) -> bool {
         self.preview_application
             .as_deref()
@@ -139,10 +139,10 @@ impl TiffBlocks {
 
     /// The IPTC block in force. A TIFF without its own tag may still have one among Photoshop's
     /// resources, which DNG readers do not look at.
-    pub(crate) fn iim(&self, kind: TiffKind) -> Option<&[u8]> {
+    pub(crate) fn iim(&self, kind: FileKind) -> Option<&[u8]> {
         match kind {
-            TiffKind::Dng => self.iim_block.as_deref(),
-            TiffKind::Tiff => self
+            FileKind::Dng => self.iim_block.as_deref(),
+            FileKind::Tiff => self
                 .iim_block
                 .as_deref()
                 .or_else(|| self.iim_among_photoshop_resources()),
@@ -156,7 +156,7 @@ impl TiffBlocks {
         resources.get(held.data.clone())
     }
 
-    pub(crate) fn iim_fields(&self, kind: TiffKind) -> Option<MetadataFields> {
+    pub(crate) fn iim_fields(&self, kind: FileKind) -> Option<MetadataFields> {
         decode_iim(self.iim(kind)?).ok()
     }
 
@@ -180,19 +180,19 @@ impl TiffBlocks {
     }
 }
 
-pub(crate) fn read_tiff_blocks(path: &Path) -> Result<TiffBlocks> {
-    if TiffKind::of(path).is_none() {
-        return Ok(TiffBlocks::default());
+pub(crate) fn read_held_blocks(path: &Path) -> Result<HeldBlocks> {
+    if FileKind::of(path).is_none() {
+        return Ok(HeldBlocks::default());
     }
     match File::open(path) {
         Ok(mut file) => blocks_of(&mut file),
-        Err(failure) if failure.kind() == io::ErrorKind::NotFound => Ok(TiffBlocks::default()),
+        Err(failure) if failure.kind() == io::ErrorKind::NotFound => Ok(HeldBlocks::default()),
         Err(failure) => Err(failure.into()),
     }
 }
 
 // why: a save can repoint the header and zero the old blocks mid-read, and reading takes no lock
-pub(crate) fn blocks_of(tiff: &mut (impl Read + Seek)) -> Result<TiffBlocks> {
+pub(crate) fn blocks_of(tiff: &mut (impl Read + Seek)) -> Result<HeldBlocks> {
     for _ in 0..READ_ATTEMPTS {
         let header = read_header(tiff)?;
         let blocks = blocks_under(tiff, header.as_ref())?;
@@ -208,16 +208,16 @@ fn first_ifd_offset_of(header: Option<Header>) -> Option<u64> {
     header.map(|header| header.first_ifd_offset)
 }
 
-fn blocks_under(tiff: &mut (impl Read + Seek), header: Option<&Header>) -> io::Result<TiffBlocks> {
+fn blocks_under(tiff: &mut (impl Read + Seek), header: Option<&Header>) -> io::Result<HeldBlocks> {
     let Some(header) = header else {
-        return Ok(TiffBlocks::default());
+        return Ok(HeldBlocks::default());
     };
     if header.magic != TIFF_MAGIC {
-        return Ok(TiffBlocks::default());
+        return Ok(HeldBlocks::default());
     }
     match read_directory(tiff, header.byte_order, header.first_ifd_offset)? {
         Some(directory) => blocks_in(tiff, &directory),
-        None => Ok(TiffBlocks::default()),
+        None => Ok(HeldBlocks::default()),
     }
 }
 
@@ -297,8 +297,8 @@ pub(crate) fn read_directory(
 pub(crate) fn blocks_in(
     tiff: &mut (impl Read + Seek),
     directory: &FirstDirectory,
-) -> io::Result<TiffBlocks> {
-    Ok(TiffBlocks {
+) -> io::Result<HeldBlocks> {
+    Ok(HeldBlocks {
         xmp_packet: read_value_of_tag(tiff, directory, XMP_TAG)?,
         iim_block: read_value_of_tag(tiff, directory, IPTC_TAG)?,
         preview_application: read_value_of_tag(tiff, directory, PREVIEW_APPLICATION_NAME_TAG)?,

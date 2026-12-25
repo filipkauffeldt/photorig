@@ -14,8 +14,8 @@ use crate::error::{MetaError, Result};
 use crate::tiff::{
     ASCII_TYPE, BYTE_TYPE, ENTRY_BYTES, ENTRY_TYPE_POSITION, ENTRY_VALUE_COUNT_POSITION,
     ENTRY_VALUE_POSITION, Entry, FIRST_IFD_OFFSET_POSITION, FirstDirectory, HEADER_BYTES,
-    INLINE_VALUE_BYTES, IPTC_TAG, LARGEST_BLOCK_BYTES, ORIENTATION_TAG, PHOTOSHOP_TAG, Repeats,
-    SHORT_TYPE, TiffBlocks, UNDEFINED_TYPE, XMP_TAG, blocks_in, read_directory, read_exactly_at,
+    HeldBlocks, INLINE_VALUE_BYTES, IPTC_TAG, LARGEST_BLOCK_BYTES, ORIENTATION_TAG, PHOTOSHOP_TAG,
+    Repeats, SHORT_TYPE, UNDEFINED_TYPE, XMP_TAG, blocks_in, read_directory, read_exactly_at,
     read_header, tag_of, type_bytes, value_range, writable_first_directory,
 };
 use crate::tiff_complete::{PointedAt, what_a_whole_file_points_at};
@@ -62,13 +62,13 @@ pub(crate) struct Rewrite {
     old_directory_offset: u64,
     appended: Vec<u8>,
     new_directory_offset: u32,
-    expected: TiffBlocks,
+    expected: HeldBlocks,
     replaced: Vec<Range<u64>>,
 }
 
 pub(crate) fn rewrite_tiff_file(
     path: &Path,
-    compose: impl FnOnce(&mut File, &TiffBlocks) -> Result<NewBlocks>,
+    compose: impl FnOnce(&mut File, &HeldBlocks) -> Result<NewBlocks>,
 ) -> Result<()> {
     // Two writers appending at once would overwrite each other's blocks.
     static ONE_REWRITE_AT_A_TIME: Mutex<()> = Mutex::new(());
@@ -90,7 +90,7 @@ pub(crate) fn rewrite_tiff_file(
 /// A rewritten copy of a TIFF held in memory, or `None` when the edit changes nothing in it.
 pub(crate) fn rewritten_tiff(
     tiff: &[u8],
-    compose: impl FnOnce(&mut Cursor<Vec<u8>>, &TiffBlocks) -> Result<NewBlocks>,
+    compose: impl FnOnce(&mut Cursor<Vec<u8>>, &HeldBlocks) -> Result<NewBlocks>,
 ) -> Result<Option<Vec<u8>>> {
     let mut copy = Cursor::new(tiff.to_vec());
     let Some(rewrite) = plan_rewrite(&mut copy, compose)? else {
@@ -114,7 +114,7 @@ fn open_for_rewriting(path: &Path) -> Result<File> {
 
 pub(crate) fn plan_rewrite<Tiff: Read + Seek>(
     tiff: &mut Tiff,
-    compose: impl FnOnce(&mut Tiff, &TiffBlocks) -> Result<NewBlocks>,
+    compose: impl FnOnce(&mut Tiff, &HeldBlocks) -> Result<NewBlocks>,
 ) -> Result<Option<Rewrite>> {
     let old_length = tiff.seek(SeekFrom::End(0))?;
     let directory = writable_first_directory(tiff)?;
@@ -171,7 +171,7 @@ fn refuse_a_tag_listed_twice(
     }
 }
 
-fn refuse_blocks_out_of_reach(directory: &FirstDirectory, existing: &TiffBlocks) -> Result<()> {
+fn refuse_blocks_out_of_reach(directory: &FirstDirectory, existing: &HeldBlocks) -> Result<()> {
     if directory.entry(XMP_TAG).is_some() && existing.xmp_packet.is_none() {
         return Err(MetaError::BlockUnreadable { block: "XMP" });
     }
@@ -193,7 +193,7 @@ fn refuse_blocks_too_large_to_read_back(new: &NewBlocks) -> Result<()> {
     }
 }
 
-fn blocks_after(mut blocks: TiffBlocks, new: NewBlocks) -> TiffBlocks {
+fn blocks_after(mut blocks: HeldBlocks, new: NewBlocks) -> HeldBlocks {
     blocks.xmp_packet = new.xmp_packet.or(blocks.xmp_packet);
     blocks.iim_block = new.iim_block.map(padded_to_longs).or(blocks.iim_block);
     blocks.orientation = new.orientation.or(blocks.orientation);

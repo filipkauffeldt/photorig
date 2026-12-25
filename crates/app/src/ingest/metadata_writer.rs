@@ -6,11 +6,11 @@ use photorig_core::{ImageRecord, Rating};
 use photorig_ingest::{FileForMetadata, MetadataOutput};
 use photorig_meta::fields::{self, FieldName};
 use photorig_meta::{
-    CodeReplacementSet, ExpansionContext, JpegMetadataEmbed, JpegSegments, MetaError,
-    MetadataTemplate, PhotoMetadata, TemplateApplication, TiffCopy, XmlElement, apply_template,
-    decode_iim, embed_metadata, encode_iim_merged, iptc_resources, is_dng_path, is_jpeg_path,
-    is_tiff_path, merge_metadata, new_document, parse_xmp, read_jpeg_segments, read_metadata,
-    serialize_packet, sidecar_beside_large_tiff, tiff_copy_with_metadata,
+    CodeReplacementSet, CopyWithMetadata, ExpansionContext, JpegMetadataEmbed, JpegSegments,
+    MetaError, MetadataTemplate, PhotoMetadata, TemplateApplication, XmlElement, apply_template,
+    copy_with_metadata_inside, decode_iim, embed_metadata, encode_iim_merged, iptc_resources,
+    is_dng_path, is_jpeg_path, is_tiff_path, merge_metadata, new_document, parse_xmp,
+    read_jpeg_segments, read_metadata, serialize_packet, sidecar_beside_large_file,
 };
 
 pub(crate) fn apply_template_to_file(
@@ -72,13 +72,14 @@ fn with_metadata_in_the_tiff(
 ) -> Result<MetadataOutput, MetaError> {
     // why: a picture too large to hold is copied first and handed over without its bytes
     if file.bytes.is_empty() && is_tiff_path(file.destination) {
-        let sidecar = sidecar_beside_large_tiff(file.destination, file.card_sidecar, desired)?;
+        let sidecar = sidecar_beside_large_file(file.destination, file.card_sidecar, desired)?;
         return Ok(sidecar.map_or(MetadataOutput::Unchanged, MetadataOutput::Sidecar));
     }
-    tiff_copy_with_metadata(file.destination, file.bytes, file.card_sidecar, desired).map(output_of)
+    copy_with_metadata_inside(file.destination, file.bytes, file.card_sidecar, desired)
+        .map(output_of)
 }
 
-fn output_of(copy: TiffCopy) -> MetadataOutput {
+fn output_of(copy: CopyWithMetadata) -> MetadataOutput {
     match (copy.file, copy.card_sidecar) {
         (Some(file), Some(card_sidecar)) => {
             MetadataOutput::RewrittenFileAndCardSidecar { file, card_sidecar }

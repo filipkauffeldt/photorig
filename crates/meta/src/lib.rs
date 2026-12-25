@@ -7,6 +7,7 @@ mod contact;
 mod crop;
 mod digital_source;
 mod dng_crop;
+mod embedded_metadata;
 mod error;
 mod exif;
 #[cfg(test)]
@@ -34,7 +35,6 @@ mod template;
 mod template_save;
 mod tiff;
 mod tiff_complete;
-mod tiff_metadata;
 mod tiff_rewrite;
 mod variables;
 mod xml;
@@ -56,6 +56,10 @@ pub use codes::{
 pub use crop::{CAMERA_RAW_NAMESPACE, Crop, CropStatement};
 pub use digital_source::{DIGITAL_SOURCE_TYPES, digital_source_type_name};
 pub use dng_crop::DngCropRefusal;
+pub use embedded_metadata::{
+    CopyWithMetadata, copy_with_metadata_inside, crop_kept_off_the_dng_preview, dng_crop_refusal,
+    dng_states_a_rating, sidecar_beside_large_file, takes_metadata_inside, write_metadata_inside,
+};
 pub use error::{MetaError, Result};
 pub use exif::{ExifByteOrder, ExifColorSpace, ExifFacts, encode_exif_tiff};
 pub use expand::{
@@ -89,11 +93,6 @@ pub use template::{
     apply_template, load_template, load_template_file,
 };
 pub use template_save::{save_template, template_save_path};
-pub use tiff_metadata::{
-    TiffCopy, crop_kept_off_the_dng_preview, dng_crop_refusal, dng_states_a_rating,
-    sidecar_beside_large_tiff, tiff_copy_with_metadata, tiff_takes_metadata,
-    write_metadata_into_tiff,
-};
 pub use variables::{ExpansionContext, VariableExpansion, expand_variables};
 pub use xml::XmlElement;
 pub use xmp::{
