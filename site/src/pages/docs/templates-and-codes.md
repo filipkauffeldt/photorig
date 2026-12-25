@@ -108,35 +108,29 @@ Press <kbd data-windows="Ctrl" data-mac="⌃">Ctrl</kbd> <kbd data-windows="Shif
 
 ## Hot Codes
 
-A code file can also say which of a photo's variables to look up. `[name]` in a template, a caption or a file name then becomes that photo's own value, so one template captions and sorts the pictures of every photographer. The lines are Photo Mechanic's, with a tab between the parts.
+A code file can also look up values automatically from each photo's variables. Writing `[name]` in a template, caption, or filename then expands to that photo's matching entry, so one template can caption and sort shots from multiple photographers. PhotoRig uses Photo Mechanic's tab-delimited Hot Codes syntax:
 
 ```
-// Look up the camera's serial number, then the first three characters of the file name
+// Look up the camera's serial number, then the first three characters of the filename
 //==	{serial}
 //==	{fbas:0,3}
-// A name for each replacement column, in order
+// Name each replacement column in order
 //##	full	last	title	editor
-// Used when no lookup finds a row
+// Fallback values when no lookup matches a row
 //??	Unknown	Other		E
 6012345	Alex Example	Example	Photographer	A
 JDX	Jane Doe	Doe	Photographer	B
 ```
 
-A photo from camera `6012345` gets `Alex Example` for `[full]`. A file named `JDX_0001.NEF` from another camera gets `Jane Doe`. Any other photo gets `Unknown` for `[full]` and nothing for `[title]`.
+In this example, a photo from camera `6012345` expands `[full]` to `Alex Example`, a file named `JDX_0001.NEF` from another camera expands `[full]` to `Jane Doe`, and any other photo gets `Unknown` for `[full]` and an empty value for `[title]`.
 
 | Line | Meaning |
 | --- | --- |
-| `//==` | One lookup, written with [variables](/docs/variables). What it expands to is used as a code. Lookups are tried in file order and the first that has a row wins; one that expands to nothing, or holds an unknown variable, is skipped. |
-| `//##` | The names of the first, second, third replacement column and so on. |
-| `//??` | Defaults, in the same order, for when no lookup finds a row. A default may be blank, may hold variables, and may offer alternatives: `{byline}\|Unknown` takes the first that is not empty. |
-| `//$$` | Starts a namespace. Names declared after `//$$` and `second` are written `[second.full]` and use only that namespace's lookups and defaults. Rows are shared by all. |
+| `//==` | Defines a lookup key using [variables](/docs/variables). PhotoRig tries lookups in file order and uses the first one that matches a row, skipping empty values or unknown variables. |
+| `//##` | Names the first, second, third, and subsequent replacement columns. |
+| `//??` | Default values in column order when no lookup matches. Defaults can be blank, include variables, or list fallbacks with `\|` (for example, `{byline}\|Unknown` uses the first non-empty value). |
+| `//$$` | Starts a namespace. Names declared after `//$$` and `second` are written `[second.full]` and use only that namespace's lookups and defaults, while sharing the file's data rows. |
 
-- A row that lacks a name's column, or leaves it empty, gives nothing rather than the default.
-- Names ignore case. Brackets around anything no file declares, such as `[sic]`, stay as typed.
-- With several code files, a name declared again in the same namespace takes its column and default from the later file, and the namespace's lookups are tried in file order.
-- Hot codes expand first, then codes, then variables: `=backup[last]=` looks up the code `backupExample`, and a replacement may hold variables. Codes inside a replacement expand in templates and metadata fields, not in file names. Text read from a photo is never expanded again.
-- They work in templates, metadata fields, ingest **Subfolder** and **Rename**, batch rename, export and upload names. Only a `/` typed in **Subfolder** starts a folder, as in `[editor]/{date}`. A `/` or `\` inside a value becomes `_`, except in batch rename, which leaves such a photo under its old name and says so.
-- During ingest, `{folder}` and `{fbas}` inside a `//==` lookup mean the folder and file name on the card, while written in a template they mean the destination.
-- In ingest **Subfolder** and **Rename**, a lookup can use what the camera wrote in the file's header, such as the serial number, but not caption fields.
-
-The code replacements viewer lists every declared name with the current photo's value. Choosing one pastes `[name]`.
+- Hot Codes work in templates, metadata fields, ingest **Subfolder** and **Rename**, batch rename, export, and upload rename (in ingest patterns, lookups use camera metadata rather than caption fields).
+- Hot Codes expand before regular codes and variables, so a Hot Code can feed into `=code=` lookups or contain `{variables}`.
+- Names are case-insensitive, and unrecognized brackets like `[sic]` stay unchanged. Open the code replacements viewer to inspect active Hot Codes and insert `[name]`.
