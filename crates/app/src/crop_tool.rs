@@ -7,7 +7,7 @@ use crate::crop_frame::{
     Frame, MOST_STRAIGHTENING_DEGREES, Picture, Side, crop_of, drawn, fitted, frame_of, is_whole,
     moved, resized, shaped,
 };
-use crate::crop_geometry::rotated;
+use crate::crop_geometry::{rotated, sensor_size};
 use crate::crop_shape::{CropShape, CustomRatio, LastShape, SAME_RATIO_WITHIN};
 use crate::settings::CropSettings;
 use crate::stop_geometry::Arrow;
@@ -172,6 +172,29 @@ impl CropTool {
 
     pub(crate) fn drawn_crop(&self) -> Option<Crop> {
         self.changed_crop().unwrap_or(self.opened_with)
+    }
+
+    pub(crate) fn stored_size(&self) -> (u32, u32) {
+        let Picture { width, height } = self.picture;
+        let (width, height) = sensor_size(self.orientation, width, height);
+        (width as u32, height as u32)
+    }
+
+    pub(crate) fn orientation(&self) -> Orientation {
+        self.orientation
+    }
+
+    pub(crate) fn lay(&mut self, crop: Crop, saved: &[CustomRatio]) {
+        let Some((frame, turn)) = frame_of(crop, self.orientation, self.picture) else {
+            return;
+        };
+        (self.shape, self.swapped) = CropShape::matching(frame, self.picture, saved);
+        self.setting = Setting {
+            wanted: frame,
+            base: frame,
+            turn,
+            touched: true,
+        };
     }
 
     pub(crate) fn pick(&mut self, shape: CropShape) {

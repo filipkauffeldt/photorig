@@ -70,8 +70,12 @@ pub(super) fn photo_menu_layer(state: &State) -> Vec<El> {
         .item(action_item("menu-crop", "Crop", Action::Crop).disabled(!can_crop))
         .item(action_item("menu-copy-crop", "Copy crop", Action::CopyCrop).disabled(!can_crop))
         .item(
-            action_item("menu-paste-crop", "Paste crop", Action::PasteCrop)
-                .disabled(!state.cropping.clipboard.holds_a_crop()),
+            command_item("menu-paste-crop", "Paste crop", |state, transaction| {
+                // why: the menu is about the selected photos, also over the open crop tool.
+                state.keep_open_crop();
+                state.apply(Action::PasteCrop, transaction);
+            })
+            .disabled(!state.cropping.clipboard.holds_a_crop()),
         )
         .separator_keyed("menu-rotate-sep")
         .item(action_item(

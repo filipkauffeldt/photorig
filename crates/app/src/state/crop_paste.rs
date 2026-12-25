@@ -114,6 +114,27 @@ impl State {
         self.adopt_the_copied_crop_once_read();
     }
 
+    pub(crate) fn paste_crop_into_the_tool(&mut self) {
+        let Some(copied) = self.cropping.clipboard.newest().cloned() else {
+            self.notices.show_message(NO_CROP_COPIED.to_owned());
+            return;
+        };
+        let Some(Ok(source_size)) = usable_source_size(&copied) else {
+            return;
+        };
+        let Some(tool) = self.cropping.tool_mut() else {
+            return;
+        };
+        let Some(crop) = copied.on(tool.orientation(), tool.stored_size(), source_size) else {
+            let mut skipped = Skipped::default();
+            skipped.add(SkipReason::DifferentShape);
+            self.notices
+                .show_message(pasted_message(0, &skipped, false));
+            return;
+        };
+        tool.lay(crop, &self.settings.general.crop.saved_ratios());
+    }
+
     pub(super) fn paste_crop(&mut self, transaction: &mut Tx) {
         let Some(copied) = self.cropping.clipboard.newest().cloned() else {
             self.notices.show_message(NO_CROP_COPIED.to_owned());

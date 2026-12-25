@@ -46,6 +46,7 @@ fn cropping(state: &State, tool: &CropTool) -> Vec<El> {
         crop_bar(
             tool,
             &state.settings.general.crop.saved_ratios(),
+            state.cropping.clipboard.holds_a_crop(),
             stage_size,
         ),
     ]

@@ -318,6 +318,14 @@ pub(crate) mod size {
     // The stage widths from which the crop bar's parts stand beside each other.
     pub(crate) const CROP_TWO_ROWS: f32 = 360.0;
     pub(crate) const CROP_ONE_ROW: f32 = 692.0;
+    // Measured widths of the crop bar's parts, so a row breaks before a long ratio name is cut off.
+    pub(crate) const CROP_RATIO_CHARACTER: f32 = 8.0;
+    pub(crate) const CROP_SHAPE_AROUND_NAME: f32 = 22.0;
+    pub(crate) const CROP_REMOVE_RATIO: f32 = 24.0;
+    pub(crate) const CROP_BUTTON_AND_GAP: f32 = 56.0;
+    pub(crate) const CROP_TWO_ROWS_BESIDE_SHAPING: f32 = 156.0;
+    // Leaves the angle slider 90 points.
+    pub(crate) const CROP_ONE_ROW_BESIDE_SHAPING: f32 = 416.0;
     pub(crate) const CROP_RATIO_FIELD: f32 = 72.0;
     pub(crate) const FOCUS_LINE: f32 = 1.0;
     pub(crate) const HISTOGRAM: f32 = 64.0;

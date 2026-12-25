@@ -233,6 +233,10 @@ impl State {
                 }
                 Some(self.toggle_crop_tool())
             }
+            Action::PasteCrop if self.cropping.is_active() => {
+                self.paste_crop_into_the_tool();
+                Some(true)
+            }
             Action::CloseLoupe if self.cropping.is_active() => {
                 self.cropping.close();
                 Some(true)
