@@ -24,19 +24,20 @@ While the switcher is open, press <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</
 
 | View | Shortcut | Behavior |
 | --- | --- | --- |
-| Grid | <kbd data-windows="G" data-mac="G">G</kbd> | Thumbnail grid of whole pictures, or of their crops where a photo has one. Scale thumbnails with the footer slider, <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> + scroll wheel, trackpad pinch, or <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="=" data-mac="=">=</kbd> / <kbd data-windows="-" data-mac="-">-</kbd>. |
+| Grid | <kbd data-windows="G" data-mac="G">G</kbd> | Thumbnail grid showing full photos, or cropped previews where a photo has a crop. Scale thumbnails with the footer slider, <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> + scroll wheel, trackpad pinch, or <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="=" data-mac="=">=</kbd> / <kbd data-windows="-" data-mac="-">-</kbd>. |
 | Single | <kbd data-windows="E" data-mac="E">E</kbd> or <kbd data-windows="Enter" data-mac="↵">Enter</kbd> | Full-stage preview with a filmstrip below. Scroll the mouse wheel or use mouse Back and Forward buttons to move between photos. |
 | Compare | <kbd data-windows="V" data-mac="V">V</kbd> | Shows up to four selected photos side by side, or the current photo paired with its neighbor when only one is selected. Zoom and pan stay synchronized across panes. |
 
-The footer counts files in the open folders that PhotoRig does not show (such as GIF or AVIF files), naming their types on hover, and an empty grid repeats the count and file types below "No images".
-
-Videos are listed with the photos and can be rated, captioned, renamed, copied and uploaded like them. PhotoRig does not play them. Where the camera stored a JPEG of the clip in the movie file, it is shown with a video mark and the length, never larger than the camera made it; no frame of the clip itself is decoded. A clip without one shows the `.THM` beside it, or on a Sony card the picture in `THMBNL`. Other videos show a tile with their type and, where the file states it, their length. A video has no histogram, focus points, 100% zoom, rotate or crop.
-
-TIFF, PNG and Photoshop files (`.tif`, `.tiff`, `.png`, `.psd`, `.psb`) are listed as photos of their own, also beside a raw or JPEG of the same name. A Photoshop file is shown by the merged picture saved in it with **Maximize Compatibility** on. A file PhotoRig can't open, such as a CMYK one, shows a tile, and Single and Compare say why. Ratings, labels and captions are saved in a sidecar: metadata inside these files is neither read nor written.
-
-HEIF files (`.hif`, `.heif`, `.heic`) are listed too. Their pictures are HEVC, which PhotoRig does not decode: the grid and filmstrip show the small preview the camera stored, where it stored one, and Single and Compare show a tile. A Canon raw shot in HDR PQ holds its previews as HEVC as well, so it stands as a tile in every view. A HEIF beside a raw of the same name belongs to that raw, as a paired JPEG does; with both there, the JPEG is the raw's companion and the HEIF is listed on its own.
-
 Press <kbd data-windows="Tab" data-mac="Tab">Tab</kbd> to hide or restore both sidebars. Toggle them individually with <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="B" data-mac="B">B</kbd> (left) and <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="Shift" data-mac="⇧">Shift</kbd> <kbd data-windows="B" data-mac="B">B</kbd> (metadata). Drag the edge of either sidebar or the filmstrip to resize it, and double-click the handle to reset.
+
+### Supported file types
+
+PhotoRig opens camera RAW files (NEF, NRW, CR2, CR3, ARW, DNG, ORF, PEF, RAF, RW2, and SRW) and JPEGs directly. Other formats in open folders behave as follows:
+
+- **TIFF, PNG, and Photoshop (`.tif`, `.tiff`, `.png`, `.psd`, `.psb`):** Listed as standalone photos (PSD/PSB files use the preview saved with **Maximize Compatibility**). Metadata saves to an `.xmp` sidecar without modifying the file.
+- **HEIF (`.hif`, `.heif`, `.heic`) and HDR PQ RAW:** PhotoRig does not decode HEVC, so these show a camera thumbnail or placeholder tile. A HEIF beside a RAW with the same name pairs with it unless a JPEG is also present.
+- **Videos:** Listed alongside photos so you can rate, caption, rename, copy, and upload them, showing any camera-stored thumbnail and duration (no playback, zoom, rotate, or crop).
+- **Unsupported files:** Hidden from the grid and counted in the footer, with file types shown on hover.
 
 ### Zoom, focus point, and voice memos
 
@@ -44,31 +45,25 @@ Press <kbd data-windows="Z" data-mac="Z">Z</kbd> in Single or Compare view (or d
 
 On Nikon NEF, Canon CR2 and CR3, and Sony ARW files with AF point data, pressing <kbd data-windows="Z" data-mac="Z">Z</kbd> centers 100% zoom on the active focus point. Turn on the focus point overlay in **Settings → General → Show focus point**.
 
-To find the sharpest frame of a burst without zooming, press <kbd data-windows="F" data-mac="F">F</kbd> or turn on **Settings → General → Show focus peaking**: it marks the sharp edges of the photo in Single and Compare view. The marks are read from the full-size picture, so they appear a moment after the photo.
+To spot the sharpest frame in a burst without zooming, press <kbd data-windows="F" data-mac="F">F</kbd> or enable **Settings → General → Show focus peaking** to highlight sharp edges in Single and Compare view.
 
 Photos with a matching camera `.wav` voice memo display a speaker icon. Press <kbd data-windows="P" data-mac="P">P</kbd> or click the play button in the **Memo** row of the metadata sidebar to listen while continuing to cull.
 
 ## Crop and straighten
 
-Press <kbd data-windows="C" data-mac="C">C</kbd> to crop the current photo, or choose **Crop** in its right-click menu. <kbd data-windows="Alt" data-mac="⌥">Alt</kbd> + <kbd data-windows="C" data-mac="C">C</kbd> also works while you are typing in a metadata field. The whole picture shows, dimmed outside the frame. Focus peaking is hidden while you crop.
+Press <kbd data-windows="C" data-mac="C">C</kbd> to crop the current photo, right-click it and choose **Crop**, or press <kbd data-windows="Alt" data-mac="⌥">Alt</kbd> <kbd data-windows="C" data-mac="C">C</kbd> while typing in a metadata field.
 
-- **Draw:** on an uncropped photo, drag on the picture.
-- **Resize:** drag a side or a corner. Dragging a corner of a fixed shape past the diagonal swaps landscape and portrait.
-- **Move:** drag inside a crop, or use the arrow keys (<kbd data-windows="Shift" data-mac="⇧">Shift</kbd> for one pixel).
-- **Straighten:** drag outside the frame, where the cursor is an arrow curving around it, use the slider, or type the angle, in steps of 0.1° up to 45°. Double-click the slider to level the picture. The frame never takes in the empty corners.
-- **Shape:** Original, Free, 3:2, 4:3, 5:4, 1:1 or 16:9, with **Swap** for the other way up. **Custom…** takes a ratio such as `7:5`, `4x5` or `1.91:1`, up to 20:1, and keeps it in the list until you remove it with **✕**. The next photo starts with the shape used last.
+- **Draw and resize:** Drag across an uncropped photo to draw a frame, or drag any edge or corner to resize it.
+- **Move:** Drag inside the frame, or nudge it with the arrow keys (hold <kbd data-windows="Shift" data-mac="⇧">Shift</kbd> for finer steps).
+- **Straighten:** Drag outside the frame or use the angle slider (double-click the slider to reset).
+- **Aspect ratio:** Pick a preset, flip orientation with **Swap**, or add a custom ratio such as `7:5` or `1.91:1`.
+- **Save or cancel:** Press <kbd data-windows="Enter" data-mac="↵">Enter</kbd> or **Done** to keep the crop, <kbd data-windows="Esc" data-mac="Esc">Esc</kbd> to cancel, or **Reset** then **Done** to clear it. Moving to another photo or uploading also saves.
 
-<kbd data-windows="Enter" data-mac="↵">Enter</kbd> or **Done** keeps the crop, as does moving to another photo or sending. <kbd data-windows="Esc" data-mac="Esc">Esc</kbd> drops it. Each kept crop is one undo step. **Reset** followed by **Done** removes the crop.
+Crops save non-destructively as Lightroom crop settings (`crs:`) in RAW sidecars and inside JPEG and DNG files, and every crop supports undo. If a Canon camera recorded an in-camera aspect crop (such as 1:1, 4:3, or 16:9) or a DNG carries a default crop, PhotoRig starts with that framing until you edit or clear it. Cropped photos appear cropped in the grid, filmstrip, Single, and Compare views with a crop icon under the thumbnail; toggle **Settings → General → Show crop** to view full frames. Zooming to 100% shows the full unstraightened photo. Videos, DNGs with pre-cropped previews, and RAW + JPEG pairs with mismatched aspect ratios (outside camera-cropped pairs) cannot be cropped.
 
-The crop is written as Lightroom's crop settings (`crs:`), to the sidecar of a RAW file and inside a JPEG or DNG, and the picture's pixels are not changed. A photo with a crop made here or in Lightroom is shown cropped and straightened in the grid, the filmstrip, Single and Compare, with a small crop icon under its thumbnail in the grid and filmstrip; turn **Settings → General → Show crop** off to see whole pictures. Zooming in shows the whole picture, unstraightened: a double-click keeps the point you clicked under the pointer, and <kbd data-windows="Z" data-mac="Z">Z</kbd> opens on the focus point or else the middle of the crop. The histogram is of the whole picture. A photo exported from Lightroom with its crop already applied is shown as it is.
+### Copy and paste crops
 
-A Canon camera set to 1:1, 4:3 or 16:9 keeps the whole RAW frame and records the part you framed, and a DNG can carry a default crop of its own. PhotoRig shows that as the photo's crop until the photo or its sidecar says something else. Change or remove it like any crop: nothing is written until you do. In a RAW + JPEG pair the camera has already cut the JPEG, so a crop goes to the RAW alone. Sending as JPEG uses the camera's JPEG while the crop is the camera's, and renders from the RAW once you change or remove it. [Export](/docs/file-operations-and-export) copies a RAW unchanged when its only crop is the camera's framing, which the copy still holds. With **Resize** on it cuts the framing.
-
-Cropping a DNG changes its crop settings only; other Camera Raw edits in it stay as they are. Adobe software cuts a crop into the previews it renders, so PhotoRig draws a DNG's crop, and lets you change it, only where the preview shows the whole photo. Otherwise it says why it can't: the preview is already cropped or may be, it doesn't show the whole RAW frame, or the crop is part of the image.
-
-To give a burst or a row of portraits the same crop, choose **Copy crop** on one photo, select the others and choose **Paste crop**; one undo takes back the whole paste. The crop lands where you see it, whichever way the camera was held. Photos shown in another shape, such as a portrait among landscapes, are skipped, as are videos and photos that cannot be cropped, such as a DNG whose preview is already cropped. Their keys are <kbd data-windows="Shift+C" data-mac="⇧C">Shift+C</kbd> and <kbd data-windows="Shift+V" data-mac="⇧V">Shift+V</kbd>. In the crop tool, **Copy** or <kbd data-windows="Shift+C" data-mac="⇧C">Shift+C</kbd> copies the frame as it is drawn and leaves the tool open; a frame around the whole picture at no angle is no crop to copy. Once a crop is copied, **Paste** or <kbd data-windows="Shift+V" data-mac="⇧V">Shift+V</kbd> in the tool puts it on the frame of the photo you are cropping, as if you had drawn it: <kbd data-windows="Enter" data-mac="↵">Enter</kbd> or **Done** keeps it and <kbd data-windows="Esc" data-mac="Esc">Esc</kbd> drops it. A photo shown in another shape keeps its frame.
-
-A RAW + JPEG pair whose two pictures have different shapes cannot be cropped, unless the camera cut the JPEG to what it framed. Videos cannot be cropped either.
+Press <kbd data-windows="Shift" data-mac="⇧">Shift</kbd> <kbd data-windows="C" data-mac="C">C</kbd> (or **Copy crop**) on one photo, select others, and press <kbd data-windows="Shift" data-mac="⇧">Shift</kbd> <kbd data-windows="V" data-mac="V">V</kbd> (or **Paste crop**) to apply the same crop across a burst or series. Both shortcuts also work inside the crop tool so you can adjust a pasted frame before saving. PhotoRig skips videos and photos with a different orientation, and one undo reverts the entire paste.
 
 ## Tagging, ratings, and color labels
 
@@ -84,22 +79,22 @@ Marks write immediately to XMP sidecars for RAW files and into JPEG and DNG file
 | Clear color label | <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="0" data-mac="0">0</kbd> |
 | Rotate left / right | <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="←" data-mac="←">←</kbd> / <kbd data-windows="→" data-mac="→">→</kbd> |
 
-A photo is either rejected or has stars: rejecting replaces the stars, and rating it takes the rejection away. Rejected photos are dimmed in the grid and filmstrip, and are written as `xmp:Rating="-1"`, the value Lightroom, Bridge, and Capture One use.
+Rejecting a photo clears its star rating, and giving a rejected photo a star rating removes the rejection. Rejected photos appear dimmed in the grid and filmstrip and save as `xmp:Rating="-1"`, matching Lightroom, Bridge, and Capture One.
 
 Turn on **Auto-advance** in the footer or in **Settings → General → Auto-advance** to step to the next photo automatically after tagging, rating, or labeling a single photo.
 
 ## Filtering, sorting, and search
 
-The header filter bar has three groups: **Tags**, **Stars** (rejected, and 0 to 5), and **Color labels** (including unlabelled). PhotoRig shows photos that match the checked options across all active groups. Click a group's icon to disable that group temporarily without losing its checkboxes.
+The header filter bar has three groups: **Tags**, **Stars** (rejected and 0 to 5), and **Color labels** (including unlabeled). PhotoRig shows photos that match the checked options across all active groups. Click a group's icon to disable that group temporarily without losing its checkboxes.
 
 Quick filter shortcuts:
 
 - <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="Shift" data-mac="⇧">Shift</kbd> <kbd data-windows="T" data-mac="T">T</kbd> shows tagged photos only
 - <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="Shift" data-mac="⇧">Shift</kbd> <kbd data-windows="R" data-mac="R">R</kbd> shows rated photos only
-- <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="Shift" data-mac="⇧">Shift</kbd> <kbd data-windows="Backspace" data-mac="⌫">Backspace</kbd> turns all mark filters off, along with the filters described below
+- <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="Shift" data-mac="⇧">Shift</kbd> <kbd data-windows="Backspace" data-mac="⌫">Backspace</kbd> clears all mark and detail filters
 
 Click any camera model under **Cameras** in the left sidebar to filter to that body, and click again to clear. Press <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="F" data-mac="F">F</kbd> to filter the view by filename, caption, or keywords (case-insensitive).
 
-The funnel button beside the header filters narrows by **lens**, **ISO** range, capture **time** range, and **No caption**; in a narrow window these are inside the **Filter** button. Both ends of a range are included and either may be left empty; type a time as `14:30`, or with the day as `2026-12-01 14:30`. Without a day, `22:00` to `02:00` runs past midnight.
+Click the funnel button beside the header filters (or **Filter** in a narrow window) to filter by **lens**, **ISO** range, capture **time** range (such as `14:30` or `2026-12-01 14:30`), or **No caption**.
 
-Change the sort order (**Capture time**, **Filename**, **Rating**, **Label**, or **Tagged**) from the header sort menu or **Settings → General**, and turn on **Reverse order** in either place to reverse it.
+Change the sort order (**Capture time**, **Filename**, **Rating**, **Label**, or **Tagged**) from the header sort menu or **Settings → General**, and toggle **Reverse order** in either place to flip the direction.
