@@ -126,8 +126,8 @@ pub(super) fn mark_filters(photos: &Photos, filter: &Filter, overlay: &Overlay) 
         .child(clear_slot(filter))
 }
 
-fn divider() -> El {
-    el().size(size::HAIRLINE, size::FILTER_DIVIDER)
+pub(super) fn divider() -> El {
+    el().size(size::HAIRLINE, size::BAR_DIVIDER)
         .fill(colors().line_strong)
 }
 

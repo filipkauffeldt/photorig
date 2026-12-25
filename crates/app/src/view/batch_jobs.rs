@@ -30,13 +30,13 @@ fn progress_pill(primary: &BatchJobView, extra_jobs: usize) -> El {
     let counter = counter_text(primary.progress).map(|counter| {
         text(counter)
             .key("batch-progress-counter")
-            .font(type_::MONO)
+            .font(type_::SECONDARY)
             .color(colors().muted)
     });
     let extra = (extra_jobs > 0).then(|| {
         text(format!("+{extra_jobs}"))
             .key("batch-progress-extra")
-            .font(type_::MONO)
+            .font(type_::SECONDARY)
             .color(colors().dim)
     });
     row()
@@ -102,7 +102,7 @@ fn progress_bar(progress: JobProgress) -> El {
 fn counter_text(progress: JobProgress) -> Option<String> {
     let (done, total) = progress.counts()?;
     Some(format!(
-        "{} / {}",
+        "{} of {}",
         grouped_thousands(done),
         grouped_thousands(total)
     ))

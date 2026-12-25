@@ -77,7 +77,7 @@ fn a_running_job_shows_its_label_counter_and_a_cancel_button_in_the_footer() {
 
     assert!(app.shows("batch-progress"));
     assert!(app.shows_text("Exporting to Finals"));
-    assert!(app.shows_text("42 / 240"));
+    assert!(app.shows_text("42 of 240"));
     assert!(app.shows("batch-progress-cancel"));
     assert!(!app.shows("batch-progress-extra"));
 }
@@ -150,7 +150,7 @@ fn the_popover_lists_every_job_and_the_footer_counts_the_others() {
     app.click("batch-progress");
     assert!(app.shows_text("Deleting 12 photos"));
     assert!(app.shows_text("Exporting to Finals"));
-    assert!(app.shows_text("42 / 240"));
+    assert!(app.shows_text("42 of 240"));
     assert!(app.shows_text("…"));
     assert!(app.shows_text("_DSC8341.JPG"));
     assert_eq!(app.state().batch_jobs.active().len(), 2);

@@ -492,6 +492,15 @@ impl Harness {
         self.click_at((x + width / 2.0, y + height / 2.0));
     }
 
+    fn photo_counts(&self) -> String {
+        self.runtime
+            .elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some("counts"))
+            .and_then(|element| element.label)
+            .expect("the footer counts the photos")
+    }
+
     fn shows(&self, key: &str) -> bool {
         self.runtime.find(key).is_some()
     }

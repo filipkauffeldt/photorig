@@ -244,7 +244,7 @@ fn what_is_counted_is_called_files_while_a_video_is_among_it() {
     let mut app = open_listed_folder(&folder, 2);
     let video = index_of(&app, "clip.MOV");
     app.settle();
-    assert!(text_of(&app, "counts").starts_with("2 files · "));
+    assert!(app.photo_counts().starts_with("2 files"));
 
     app.click(&format!("c{video}"));
     app.runtime.update(|state, transaction| {
@@ -261,7 +261,7 @@ fn what_is_counted_is_called_files_while_a_video_is_among_it() {
     app.settle();
 
     assert_eq!(toast_message(&app).as_deref(), Some("Deleted 1 file"));
-    assert!(text_of(&app, "counts").starts_with("1 photo"));
+    assert!(app.photo_counts().starts_with("1 photo"));
 }
 
 #[test]

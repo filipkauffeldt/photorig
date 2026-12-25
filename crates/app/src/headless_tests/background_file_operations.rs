@@ -148,7 +148,7 @@ fn a_copy_shows_its_progress_in_the_footer_and_leaves_the_originals_alone() {
     start_copy(&mut app, &destination);
 
     assert!(app.shows_text(&format!("Copying to {}", folder_name(&destination))));
-    assert!(app.shows_text("0 / 3"));
+    assert!(app.shows_text("0 of 3"));
     assert!(app.shows("batch-progress-cancel"));
     assert!(names_in(destination.path()).is_empty());
     release_the_file_operation(&mut app);
@@ -170,7 +170,7 @@ fn a_move_shows_its_progress_then_reloads_the_folder_without_the_moved_photos() 
     start_move(&mut app, &destination);
 
     assert!(app.shows_text(&format!("Moving to {}", folder_name(&destination))));
-    assert!(app.shows_text("0 / 3"));
+    assert!(app.shows_text("0 of 3"));
     assert_eq!(app.state().photos.photo_count(), 3);
     release_the_file_operation(&mut app);
     app.wait_for_the_file_operation();
@@ -210,7 +210,7 @@ fn a_rename_shows_its_progress_then_the_new_names_in_the_library() {
     start_rename(&mut app, "trip");
 
     assert!(app.shows_text("Renaming 3 photos"));
-    assert!(app.shows_text("0 / 3"));
+    assert!(app.shows_text("0 of 3"));
     assert!(matches!(app.state().overlay.top, Overlay::None));
     assert_eq!(names_in(folder.path()), ["a.jpg", "b.jpg", "c.jpg"]);
     release_the_file_operation(&mut app);
@@ -448,7 +448,7 @@ fn an_undo_shows_its_progress_then_puts_the_photos_back() {
     start_undo(&mut app);
 
     assert!(app.shows_text("Undoing 3 photos"));
-    assert!(app.shows_text("0 / 3"));
+    assert!(app.shows_text("0 of 3"));
     assert!(app.shows("batch-progress-cancel"));
     assert_eq!(names_in(destination.path()), ["a.jpg", "b.jpg", "c.jpg"]);
     release_the_file_operation(&mut app);

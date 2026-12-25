@@ -400,7 +400,7 @@ pub(crate) mod size {
     pub(crate) const FILTER_FLAG: f32 = 13.0;
     pub(crate) const FILTER_STAR: f32 = 18.0;
     pub(crate) const HIDDEN_DOT: f32 = 11.0;
-    pub(crate) const FILTER_DIVIDER: f32 = 16.0;
+    pub(crate) const BAR_DIVIDER: f32 = 16.0;
     pub(crate) const UNCHECKED: f32 = 0.3;
     pub(crate) const FILTER_CLEAR: f32 = 32.0;
     pub(crate) const FILTER_BUTTON: f32 = 72.0;

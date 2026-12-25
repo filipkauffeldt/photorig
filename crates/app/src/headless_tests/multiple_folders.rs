@@ -206,7 +206,7 @@ fn control_click_adds_and_removes_a_folder_and_the_last_one_stays() {
         canonical_paths(&[&shoots.aik, &shoots.degerfors])
     );
     assert_eq!(app.state().photos.image_count(), 3);
-    assert!(app.shows_text("3 photos · 2 folders · 0 tagged · 1 selected"));
+    assert_eq!(app.photo_counts(), "3 photos, 2 folders");
 
     app.click_folder(&shoots.degerfors, command());
     assert_eq!(app.viewed(), canonical_paths(&[&shoots.aik]));
@@ -526,7 +526,7 @@ fn all_views_every_folder_and_a_modified_click_on_it_is_a_plain_click() {
     assert!(app.state().folder.shows_all);
     assert_eq!(app.state().photos.image_count(), 5);
     assert_eq!(app.state().folder.name, "All");
-    assert!(app.shows_text("5 photos · 3 folders · 0 tagged · 1 selected"));
+    assert_eq!(app.photo_counts(), "5 photos, 3 folders");
     app.click_holding("folder-all", command());
     app.click_holding("folder-all", shift());
     assert!(app.state().folder.shows_all);

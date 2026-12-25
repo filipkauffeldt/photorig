@@ -96,7 +96,7 @@ fn command_a_selects_all_and_command_d_selects_none() {
     app.command_key('d');
 
     assert_eq!(app.state().browsing.selection().len(), 0);
-    assert!(app.shows_text("50 photos · 0 tagged · 0 selected"));
+    assert_eq!(app.photo_counts(), "50 photos");
 }
 
 #[test]

@@ -124,7 +124,7 @@ fn saves_still_running_after_the_debounce_show_saving_metadata_with_their_counts
     assert_eq!(job_counts(&app), Some((1, 4)));
     assert!(app.shows("batch-progress"));
     assert!(app.shows_text(LABEL));
-    assert!(app.shows_text("1 / 4"));
+    assert!(app.shows_text("1 of 4"));
     assert!(!app.shows("batch-progress-cancel"));
 }
 
@@ -158,7 +158,7 @@ fn the_job_follows_the_saves_as_they_finish_and_as_more_are_queued() {
     saving(&wave, 3, 9);
     pass(&mut app, FRAME_SECONDS);
     assert_eq!(job_counts(&app), Some((3, 9)));
-    assert!(app.shows_text("3 / 9"));
+    assert!(app.shows_text("3 of 9"));
 }
 
 #[test]

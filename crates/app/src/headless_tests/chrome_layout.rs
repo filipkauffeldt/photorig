@@ -117,15 +117,10 @@ fn a_long_folder_name_is_cut_short_instead_of_pushing_the_header_controls() {
     assert_inside_the_header(&long, "folder-name");
 }
 
-fn right_edge(app: &Harness, key: &str) -> f32 {
-    let [left, _, width, _] = rect_of(app, key);
-    left + width
-}
-
 fn footer_anchors(app: &Harness) -> (Vec<(String, [f32; 4])>, f32) {
     (
         rects(app, &["footer", "auto-advance", "view-control"]),
-        right_edge(app, "counts"),
+        rect_of(app, "counts")[0],
     )
 }
 
@@ -175,6 +170,7 @@ fn the_footer_controls_stay_put_while_the_counts_grow() {
     app.command_key('a');
     app.type_text("t");
 
+    assert_eq!(app.photo_counts(), "120 photos, 120 tagged, 120 selected");
     assert!(rect_of(&app, "counts")[2] > counts_width);
     assert_eq!(footer_anchors(&app), one_selected);
 }
