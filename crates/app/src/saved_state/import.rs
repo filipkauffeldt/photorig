@@ -197,8 +197,12 @@ pub(crate) fn state_keys_in(settings_toml: &str) -> toml::Table {
             .and_then(toml::Value::as_table_mut)
             .and_then(|table| table.remove(key));
         if let Some(value) = value {
-            let kept = toml::Table::from_iter([(key.to_owned(), value)]);
-            state_keys.insert(table.into(), kept.into());
+            let kept_table = state_keys
+                .entry(table)
+                .or_insert_with(|| toml::Table::new().into());
+            if let Some(kept_table) = kept_table.as_table_mut() {
+                kept_table.insert(key.into(), value);
+            }
         }
     }
     state_keys

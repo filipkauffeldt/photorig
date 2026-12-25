@@ -378,6 +378,38 @@ fn a_database_from_a_newer_photorig_is_left_alone_and_the_old_keys_stay_in_the_s
     assert_eq!(std::fs::read(&database).unwrap(), as_the_newer_one_left_it);
 }
 
+#[test]
+fn an_old_settings_file_keeps_both_the_last_used_destination_and_its_send_options() {
+    let config = tempfile::tempdir().unwrap();
+    let presets: String = ["first", "agency"]
+        .map(|name| {
+            format!(
+                "[[preset]]\nid = \"{name}-id\"\nname = \"{name}\"\nprotocol = \"ftp\"\n\
+                 host = \"{name}.invalid\"\nuser = \"sender\"\n"
+            )
+        })
+        .concat();
+    std::fs::write(config.path().join("upload-presets.toml"), presets).unwrap();
+    std::fs::write(
+        config.path().join(SETTINGS),
+        "[uploads]\nlast_destination = \"agency\"\n\
+         [uploads.options.agency]\nnext_sequence = 42\n",
+    )
+    .unwrap();
+
+    let app = launch_with_config(Options::default(), config);
+
+    let state = app.state();
+    assert_eq!(state.default_destination_name().as_deref(), Some("agency"));
+    assert_eq!(
+        state
+            .uploads_ui
+            .send_options_for(Some("agency"))
+            .next_sequence,
+        42
+    );
+}
+
 fn old_queue_of(photo: &Path) -> String {
     let sent = photo.with_file_name("b.jpg");
     format!(
