@@ -165,6 +165,8 @@ fn drop_if_trashed(trashed: &HashSet<&Path>, path: &mut Option<PathBuf>) -> bool
 
 #[cfg(test)]
 mod tests {
+    use photorig_meta::{Crop, CropStatement};
+
     use super::*;
     use crate::state::Placeholder;
     use crate::state::photos::unculled_record;
@@ -211,6 +213,31 @@ mod tests {
             photos.index_of_path(Path::new("/shoot/landed.NEF")),
             Some(0)
         );
+    }
+
+    #[test]
+    fn a_removed_crop_and_the_cameras_framing_follow_their_photo_through_a_relisting() {
+        let [a, b] = ["a", "b"].map(photo_with_companions);
+        let mut photos = Photos::listing(std::slice::from_ref(&b));
+        let framing = Crop {
+            left: 0.2,
+            top: 0.1,
+            right: 0.8,
+            bottom: 0.9,
+            angle_degrees: 0.0,
+        };
+        let photo = photos.records()[0].id;
+        photos.adopt_camera_crop(photo, Some(framing));
+        photos.adopt_crop(photo, CropStatement::NoCrop);
+
+        photos.relist(&[a, b]);
+
+        let held = photos.held_crop_of(1);
+        assert_eq!(
+            (held.stated, held.camera),
+            (CropStatement::NoCrop, Some(framing))
+        );
+        assert_eq!(photos.crop_of(0), None);
     }
 
     #[test]
