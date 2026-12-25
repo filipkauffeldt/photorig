@@ -339,6 +339,14 @@
     {
       "chord": "alt+c",
       "action": "Crop"
+    },
+    {
+      "chord": "shift+c",
+      "action": "CopyCrop"
+    },
+    {
+      "chord": "shift+v",
+      "action": "PasteCrop"
     }
   ],
   "actionNames": {

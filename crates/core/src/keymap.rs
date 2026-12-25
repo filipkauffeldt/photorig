@@ -236,6 +236,8 @@ impl Keymap {
             ("f5", RefreshFolder),
             ("c", Crop),
             ("alt+c", Crop),
+            ("shift+c", CopyCrop),
+            ("shift+v", PasteCrop),
         ] {
             keymap.bind(chord, action);
         }
