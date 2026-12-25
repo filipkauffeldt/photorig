@@ -90,7 +90,9 @@ fn write_video_sidecar(
     let xmp = match write_metadata(request)? {
         MetadataOutput::Unchanged => return Ok(()),
         MetadataOutput::Sidecar(xmp) => xmp,
-        MetadataOutput::RewrittenFile(_) => return Err("a video is not rewritten".to_owned()),
+        MetadataOutput::RewrittenFile(_) | MetadataOutput::RewrittenFileAndCardSidecar { .. } => {
+            return Err("a video is not rewritten".to_owned());
+        }
         MetadataOutput::Skipped(reason) => return Err(reason),
     };
     let sidecar = sidecar_output(xmp);

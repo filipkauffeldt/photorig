@@ -56,7 +56,7 @@ pub(crate) fn read_capture_facts(path: &Path) -> CaptureFacts {
     }
     .unwrap_or_default();
     if !is_jpeg(path)
-        && let Some(shifted) = photorig_meta::sidecar_capture_time(path)
+        && let Some(shifted) = photorig_meta::xmp_capture_time(path)
     {
         facts.capture_time = Some(shifted);
     }
@@ -252,6 +252,13 @@ pub(crate) mod tests {
         with_exif.extend(tiff);
         with_exif.extend(&jpeg[2..]);
         with_exif
+    }
+
+    pub(crate) fn dng_stating_only_its_orientation(orientation: u16) -> Vec<u8> {
+        let mut dng = b"II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0".to_vec();
+        dng.extend(u32::from(orientation).to_le_bytes());
+        dng.extend([0; 4]);
+        dng
     }
 
     pub(crate) fn exif_tiff(model: &str, capture_time: &str, orientation: u16) -> Vec<u8> {

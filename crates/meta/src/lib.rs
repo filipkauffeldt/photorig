@@ -5,6 +5,10 @@ mod codes;
 mod contact;
 mod crop;
 mod digital_source;
+mod dng;
+mod dng_complete;
+mod dng_metadata;
+mod dng_rewrite;
 mod error;
 mod exif;
 #[cfg(test)]
@@ -35,7 +39,7 @@ mod xmp;
 
 pub use capture_time::{
     CaptureTimeShift, StoredCaptureDates, redo_capture_time_shift, shift_capture_time,
-    sidecar_capture_time, undo_capture_time_shift,
+    undo_capture_time_shift, xmp_capture_time,
 };
 
 pub use change::{MetadataChange, MetadataPart};
@@ -47,6 +51,7 @@ pub use codes::{
 };
 pub use crop::{CAMERA_RAW_NAMESPACE, Crop};
 pub use digital_source::{DIGITAL_SOURCE_TYPES, digital_source_type_name};
+pub use dng_metadata::{DngCopy, dng_copy_with_metadata, dng_states_a_rating};
 pub use error::{MetaError, Result};
 pub use exif::{ExifByteOrder, ExifColorSpace, ExifFacts, encode_exif_tiff};
 pub use expand::{
@@ -66,9 +71,9 @@ pub use jpeg::{
 };
 pub use paste::{PasteOutcome, copy_metadata, paste_metadata};
 pub use paths::{
-    MetadataTarget, existing_sidecar_of, extension_of, is_jpeg_path, is_raw_path, is_xmp_path,
-    listing_each_folder_once, may_yield_the_shared_sidecar, metadata_target, sidecar_path_for,
-    sidecar_path_to_give_back,
+    MetadataTarget, existing_sidecar_of, extension_of, is_dng_path, is_jpeg_path, is_raw_path,
+    is_xmp_path, listing_each_folder_once, may_yield_the_shared_sidecar, metadata_target,
+    sidecar_path_for, sidecar_path_to_give_back,
 };
 pub use photo::{read_photo_metadata, sidecar_of, write_metadata_change, write_photo_metadata};
 pub use photomechanic::{

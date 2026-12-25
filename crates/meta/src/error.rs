@@ -42,6 +42,24 @@ pub enum MetaError {
     TemplateInvalid { path: String, message: String },
     #[error("cannot write template {path}: {message}")]
     TemplateUnwritable { path: String, message: String },
+    #[error("the file is read-only")]
+    DngReadOnly,
+    #[error("BigTIFF DNG files are not written to")]
+    DngIsBigTiff,
+    #[error("the DNG would grow too large to write")]
+    DngTooLarge,
+    #[error("cannot read the DNG's tag directory")]
+    DngDirectoryDamaged,
+    #[error("the DNG file is incomplete: it ends before its own data does")]
+    DngIncomplete,
+    #[error("the {block} inside the DNG cannot be read whole, so it is left as it is")]
+    DngBlockUnreadable { block: &'static str },
+    #[error("the file changed while it was being saved")]
+    DngChanged,
+    #[error("the file kept changing while it was read")]
+    DngKeptChanging,
+    #[error("the DNG did not read back as written")]
+    DngWriteUnverified,
     #[error("unknown metadata field {name}")]
     UnknownField { name: String },
     #[error("metadata file not found: {path}")]

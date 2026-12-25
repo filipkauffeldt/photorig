@@ -1,12 +1,13 @@
 use std::path::{Path, PathBuf};
 
-use photorig_meta::write_photo_metadata;
+use photorig_meta::{is_dng_path, write_photo_metadata};
 
 use super::error::SendError;
 use super::metadata::{TemplateUse, metadata_to_transmit, with_orientation_of_file};
 use super::plan::{Content, PlannedFile};
 use super::render::{RenderSpec, render_jpeg};
 use super::scratch::new_scratch_file;
+use crate::durable_copy;
 
 #[derive(Debug)]
 pub(crate) struct PreparedFile {
@@ -29,7 +30,8 @@ pub(crate) fn prepare_file(planned: &PlannedFile) -> Result<PreparedFile, SendEr
         Content::TemplatedCopy(template) => {
             templated_copy(&planned.source, planned.metadata_path(), template)
         }
-        Content::TemplatedSidecar(template) => templated_sidecar(&planned.source, template),
+        Content::TemplatedSidecar(template) => sidecar_of_raw(&planned.source, Some(template)),
+        Content::SidecarOfDng => sidecar_of_raw(&planned.source, None),
         Content::Rendered { spec, template } => rendered_jpeg(
             &planned.source,
             planned.metadata_path(),
@@ -49,9 +51,14 @@ fn templated_copy(
         .map(|extension| extension.to_string_lossy().into_owned())
         .unwrap_or_default();
     write_scratch_file(&extension, |copy| {
-        std::fs::copy(source, copy).map_err(|failure| SendError::unreadable(source, failure))?;
+        copy_the_original(source, copy)?;
         let shown = metadata_to_transmit(metadata_source, Some(template))?;
-        let metadata = with_orientation_of_file(shown, copy)?;
+        // A DNG's own turn may be in its sidecar, which does not travel with the copy; a JPEG
+        // keeps its own beside the metadata of its raw.
+        let metadata = match is_dng_path(source) {
+            true => shown,
+            false => with_orientation_of_file(shown, copy)?,
+        };
         write_photo_metadata(copy, &metadata).map_err(|failure| SendError::MetadataUnusable {
             path: copy.to_owned(),
             message: failure.to_string(),
@@ -59,14 +66,23 @@ fn templated_copy(
     })
 }
 
-fn templated_sidecar(raw: &Path, template: &TemplateUse) -> Result<PreparedFile, SendError> {
+// A new file, so that a read-only original does not make its copy unwritable.
+fn copy_the_original(source: &Path, copy: &Path) -> Result<(), SendError> {
+    let mut copied =
+        std::fs::File::create(copy).map_err(|failure| SendError::unwritable(copy, failure))?;
+    durable_copy::copy_a_file_that_holds_still(source, &mut copied)
+        .map(drop)
+        .map_err(|failure| SendError::unreadable(source, failure))
+}
+
+fn sidecar_of_raw(raw: &Path, template: Option<&TemplateUse>) -> Result<PreparedFile, SendError> {
     write_scratch_file("xmp", |sidecar| {
         let current_sidecar = photorig_meta::sidecar_path_for(raw);
         if current_sidecar.is_file() {
             std::fs::copy(&current_sidecar, sidecar)
                 .map_err(|failure| SendError::unreadable(&current_sidecar, failure))?;
         }
-        let metadata = metadata_to_transmit(raw, Some(template))?;
+        let metadata = metadata_to_transmit(raw, template)?;
         write_photo_metadata(sidecar, &metadata).map_err(|failure| SendError::MetadataUnusable {
             path: sidecar.to_owned(),
             message: failure.to_string(),

@@ -4,7 +4,7 @@ use std::sync::Arc;
 use photorig_core::{ImageRecord, MetadataFields, Orientation, is_heif_path, is_video_path};
 use photorig_meta::{
     CodeReplacementSet, Crop, ExpansionContext, existing_sidecar_of,
-    expand_hot_codes_then_variables, sidecar_path_for,
+    expand_hot_codes_then_variables, is_dng_path, sidecar_path_for,
 };
 
 use super::metadata::TemplateUse;
@@ -33,6 +33,7 @@ pub(crate) enum Content {
     Original,
     TemplatedCopy(TemplateUse),
     TemplatedSidecar(TemplateUse),
+    SidecarOfDng,
     Rendered {
         spec: RenderSpec,
         template: Option<TemplateUse>,
@@ -54,7 +55,7 @@ impl PlannedFile {
 
     pub(crate) fn template_sequence(&self) -> Option<u64> {
         let template = match &self.content {
-            Content::Original => None,
+            Content::Original | Content::SidecarOfDng => None,
             Content::TemplatedCopy(template) | Content::TemplatedSidecar(template) => {
                 Some(template)
             }
@@ -102,7 +103,7 @@ fn plan_photo_file(request: &SendRequest, source: PathBuf) -> Vec<PlannedFile> {
     match (is_video_path(&source), saves_as_jpeg, is_jpeg(&source)) {
         (true, ..) | (false, false, false) => original_with_its_sidecar(request, source),
         (false, true, _) => vec![rendered_jpeg(request, source)],
-        (false, false, true) => vec![original_jpeg(request, source)],
+        (false, false, true) => vec![file_holding_its_metadata(request, source)],
     }
 }
 
@@ -128,7 +129,7 @@ fn rendered_jpeg(request: &SendRequest, source: PathBuf) -> PlannedFile {
     }
 }
 
-fn original_jpeg(request: &SendRequest, source: PathBuf) -> PlannedFile {
+fn file_holding_its_metadata(request: &SendRequest, source: PathBuf) -> PlannedFile {
     let content = match template_use(request) {
         Some(template) => Content::TemplatedCopy(template),
         None => Content::Original,
@@ -153,7 +154,7 @@ fn is_heif_companion(record: &ImageRecord, source: &Path) -> bool {
 // The two share one sidecar. It goes once: with the raw where that is sent, else with the HEIF.
 fn heif_companion_as_it_is(request: &SendRequest, heif: PathBuf) -> Vec<PlannedFile> {
     let sidecar = match request.options.paired_files {
-        PairedFiles::JpegOnly => planned_sidecar(request, &request.record.path),
+        PairedFiles::JpegOnly => sidecar_for_a_heif_sent_alone(request),
         PairedFiles::Both | PairedFiles::RawOnly => None,
     };
     let original = PlannedFile {
@@ -165,7 +166,27 @@ fn heif_companion_as_it_is(request: &SendRequest, heif: PathBuf) -> Vec<PlannedF
     std::iter::once(original).chain(sidecar).collect()
 }
 
+// why: a DNG holds inside it what another raw's sidecar would take along with the HEIF
+fn sidecar_for_a_heif_sent_alone(request: &SendRequest) -> Option<PlannedFile> {
+    let raw = &request.record.path;
+    let is_held_inside =
+        is_dng_path(raw) && request.include_sidecar && template_use(request).is_none();
+    match is_held_inside {
+        true => Some(PlannedFile {
+            source: raw.clone(),
+            metadata_source: None,
+            content: Content::SidecarOfDng,
+            remote_file_name: remote_sidecar_name(request, raw),
+        }),
+        false => planned_sidecar(request, raw),
+    }
+}
+
 fn original_with_its_sidecar(request: &SendRequest, source: PathBuf) -> Vec<PlannedFile> {
+    // why: Lightroom ignores a sidecar beside a DNG, so a template goes inside its copy
+    if is_dng_path(&source) && template_use(request).is_some() {
+        return vec![file_holding_its_metadata(request, source)];
+    }
     let sidecar = planned_sidecar(request, &source);
     let original = PlannedFile {
         metadata_source: None,
@@ -355,6 +376,18 @@ mod tests {
     }
 
     #[test]
+    fn a_template_goes_inside_a_dng_rather_than_into_a_sidecar_beside_it() {
+        let mut dng = scenario();
+        dng.record.path = "DSC_0001.DNG".into();
+        dng.include_sidecar = true;
+        dng.options.metadata_template = Some("agency.toml".into());
+
+        let contents = planned_contents(&dng);
+
+        assert!(matches!(contents.as_slice(), [Content::TemplatedCopy(_)]));
+    }
+
+    #[test]
     fn picture_options_are_planned_only_for_photos_saved_as_jpeg() {
         let mut pair = paired(scenario());
         pair.options.watermark = Some(a_watermark());
@@ -499,6 +532,22 @@ mod tests {
                         || source == &pair.record.path)
             );
         }
+    }
+
+    #[test]
+    fn a_heif_sent_without_its_dng_takes_a_sidecar_of_what_the_dng_holds() {
+        let mut pair = scenario();
+        pair.record.path = "DSC_0001.DNG".into();
+        pair.record.companion = Some("DSC_0001.HIF".into());
+        pair.include_sidecar = true;
+        pair.options.paired_files = PairedFiles::JpegOnly;
+
+        let contents = planned_contents(&pair);
+
+        assert!(matches!(
+            contents.as_slice(),
+            [Content::Original, Content::SidecarOfDng]
+        ));
     }
 
     #[test]

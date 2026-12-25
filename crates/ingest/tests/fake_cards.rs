@@ -1241,10 +1241,24 @@ fn a_sidecar_on_the_card_follows_its_photo_unless_the_metadata_writer_replaces_i
     };
 
     ingest(merged, vec![open(&card)]);
+    let both_rewritten = IngestPlan {
+        layout: Layout::new("rewritten", "renamed").unwrap(),
+        metadata: Some(Box::new(|_| {
+            Ok(MetadataOutput::RewrittenFileAndCardSidecar {
+                file: b"holding it".to_vec(),
+                card_sidecar: b"without it".to_vec(),
+            })
+        })),
+        ledger_path: root.path().join("third-ledger.sqlite"),
+        ..plan_in(root.path())
+    };
+    ingest(both_rewritten, vec![open(&card)]);
 
     let destination = files_below(&root.path().join("destination"));
     assert_eq!(destination["as_is/renamed.xmp"], b"from card");
     assert_eq!(destination["merged/renamed.xmp"], b"merged");
+    assert_eq!(destination["rewritten/renamed.NEF"], b"holding it");
+    assert_eq!(destination["rewritten/renamed.xmp"], b"without it");
     assert_eq!(*seen_by_writer.lock().unwrap(), Some(b"from card".to_vec()));
 }
 

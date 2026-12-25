@@ -7,12 +7,13 @@ use photorig_core::MetadataFields;
 use crate::atomic_replace::{replace_file_with, replace_file_with_bytes};
 use crate::change::MetadataChange;
 use crate::crop::write_crop;
+use crate::dng_metadata::{change_dng_metadata, read_dng_metadata, write_dng_metadata};
 use crate::error::{MetaError, Result};
 use crate::fields::{self, FieldName};
 use crate::iim::{decode_iim, encode_iim, encode_iim_merged, iptc_resources, split_date_created};
 use crate::jpeg::{JpegMetadataEmbed, JpegSegments, embed_metadata, read_jpeg_metadata_segments};
 use crate::paths::{
-    MetadataTarget, existing_sidecar_of, is_jpeg_path, is_xmp_path, metadata_target,
+    MetadataTarget, existing_sidecar_of, is_dng_path, is_jpeg_path, is_xmp_path, metadata_target,
     sidecar_path_for,
 };
 use crate::xml::XmlElement;
@@ -29,6 +30,9 @@ pub fn read_photo_metadata(path: &Path) -> Result<PhotoMetadata> {
     if is_xmp_path(path) {
         return read_xmp_file_metadata(path);
     }
+    if is_dng_path(path) {
+        return read_dng_metadata(path, &sidecar_path_for(path));
+    }
     match existing_sidecar_of(path) {
         Some(sidecar) => read_xmp_file_metadata(&sidecar),
         None => Ok(PhotoMetadata::default()),
@@ -39,6 +43,9 @@ pub fn write_photo_metadata(path: &Path, metadata: &PhotoMetadata) -> Result<()>
     match metadata_target(path) {
         MetadataTarget::Embedded if is_jpeg_path(path) => write_jpeg_metadata(path, metadata),
         MetadataTarget::Embedded => write_xmp_file_metadata(path, metadata),
+        MetadataTarget::Sidecar(sidecar) if is_dng_path(path) => {
+            write_dng_metadata(path, &sidecar, metadata)
+        }
         MetadataTarget::Sidecar(sidecar) => write_xmp_file_metadata(&sidecar, metadata),
     }
 }
@@ -51,6 +58,9 @@ pub fn write_metadata_change(path: &Path, change: &MetadataChange) -> Result<()>
     match metadata_target(path) {
         MetadataTarget::Embedded if is_jpeg_path(path) => change_jpeg_metadata(path, change),
         MetadataTarget::Embedded => change_xmp_file_metadata(path, change),
+        MetadataTarget::Sidecar(sidecar) if is_dng_path(path) => {
+            change_dng_metadata(path, &sidecar, change)
+        }
         MetadataTarget::Sidecar(sidecar) => change_xmp_file_metadata(&sidecar, change),
     }
 }
@@ -77,7 +87,7 @@ fn change_xmp_file_metadata(path: &Path, change: &MetadataChange) -> Result<()> 
     replace_file_with_bytes(path, serialize_packet(&document).as_bytes())
 }
 
-fn read_xmp_file_document(path: &Path) -> Result<XmlElement> {
+pub(crate) fn read_xmp_file_document(path: &Path) -> Result<XmlElement> {
     match path.exists() {
         true => parse_xmp(&fs::read_to_string(path)?),
         false => Ok(new_document()),
@@ -86,7 +96,7 @@ fn read_xmp_file_document(path: &Path) -> Result<XmlElement> {
 
 // A whole `PhotoMetadata` never writes a crop: a rendered copy, which has it cut into its pixels,
 // is written from one.
-fn merge_change(document: &mut XmlElement, change: &MetadataChange) {
+pub(crate) fn merge_change(document: &mut XmlElement, change: &MetadataChange) {
     let mut changed = read_metadata(document);
     let crop_before = changed.crop;
     change.apply_to(&mut changed);
@@ -121,7 +131,10 @@ fn open_buffered(path: &Path) -> std::io::Result<BufReader<fs::File>> {
     Ok(BufReader::with_capacity(JPEG_READ_BUFFER_BYTES, file))
 }
 
-fn fill_fields_missing_in_xmp(xmp_fields: &mut MetadataFields, iim_fields: &MetadataFields) {
+pub(crate) fn fill_fields_missing_in_xmp(
+    xmp_fields: &mut MetadataFields,
+    iim_fields: &MetadataFields,
+) {
     for field in FieldName::ALL {
         if fields::value(xmp_fields, field).is_some() {
             continue;
@@ -165,7 +178,7 @@ fn change_jpeg_metadata(path: &Path, change: &MetadataChange) -> Result<()> {
     replace_jpeg_metadata(path, &embed)
 }
 
-fn changed_iim_block(
+pub(crate) fn changed_iim_block(
     change: &MetadataChange,
     changed_xmp: &PhotoMetadata,
     existing_iim: Vec<u8>,
@@ -201,7 +214,7 @@ fn replace_jpeg_metadata(path: &Path, embed: &JpegMetadataEmbed) -> Result<()> {
     })
 }
 
-fn reject_a_new_unparseable_date(
+pub(crate) fn reject_a_new_unparseable_date(
     fields: &MetadataFields,
     existing_date: Option<&str>,
 ) -> Result<()> {

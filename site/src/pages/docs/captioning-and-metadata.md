@@ -6,6 +6,8 @@ description: Caption photo sequences from the keyboard, copy and paste IPTC fiel
 
 The metadata sidebar on the right shows camera info, a histogram, and editable IPTC fields for the active photo. PhotoRig saves edits to `<basename>.xmp` sidecars for RAW files without touching the RAW file, and embeds XMP and IPTC-IIM metadata inside JPEGs, including the companion JPEG of a RAW + JPEG pair.
 
+DNG files are the exception among RAW files: like Lightroom and Camera Raw, PhotoRig writes their metadata into the file. The image data is not moved or changed, each save makes the file a little larger, and a DNG that cannot be written safely (read-only, damaged, cut off before its end, or over 4 GB) is left as it was and reported. PhotoRig never creates a sidecar for a DNG. A sidecar that is already there still wins where it states something, until you change that value in PhotoRig, which then takes it out of the sidecar.
+
 ## Metadata panel
 
 At the top of the panel, info rows show File, Size, Taken, Camera, Lens, Exposure, Focal, Rating, and a histogram with highlight and shadow clipping marks. You can hide individual rows in **Settings → Display → Info**.

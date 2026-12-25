@@ -5,10 +5,12 @@ use photorig_core::Rating;
 use photorig_meta::{MetadataChange, PhotoMetadata, read_photo_metadata};
 use rune::CloseResponse;
 
+use super::zoom::grey_jpeg;
 use super::*;
 use crate::metadata::{
     EditedPhotos, MemoryStore, MetadataStore, ReadMetadata, SaveWave, SidecarStore,
 };
+use crate::shooting_info::tests::raw_with_recorded_size_and_previews;
 use crate::state::Overlay;
 use crate::work_gate::WorkGate;
 
@@ -234,4 +236,63 @@ fn a_real_rating_stuck_behind_a_slow_disk_shows_and_clears_when_the_write_lands(
     app.runtime.state.metadata.wait_for_saves();
     let saved = read_photo_metadata(&folder.path().join("a.jpg")).unwrap();
     assert_eq!(saved.rating, Rating::new(3).unwrap());
+}
+
+fn dated_dngs_with_a_landscape_preview() -> TempDir {
+    let folder = tempfile::tempdir().unwrap();
+    let preview = grey_jpeg(600, 400);
+    for (second, name) in ["a.DNG", "b.DNG"].iter().enumerate() {
+        let path = folder.path().join(name);
+        let dng = raw_with_recorded_size_and_previews(1, (600, 400), &[&preview]);
+        std::fs::write(&path, dng).unwrap();
+        let mut taken = PhotoMetadata::default();
+        taken.fields.date_created = Some(format!("2026-12-01T10:00:0{second}"));
+        photorig_meta::write_photo_metadata(&path, &taken).unwrap();
+    }
+    folder
+}
+
+fn wait_for_the_picture_read_from_the_saved_file(app: &mut Harness) {
+    app.runtime
+        .update(|state, _| state.metadata.wait_for_saves());
+    app.settle();
+    app.wait_for_the_shown_picture();
+}
+
+fn shown_picture_is_upright(app: &Harness) -> bool {
+    let state = app.state();
+    let cursor = state.browsing.cursor();
+    let (width, height) = state.loupe.images[&cursor].textures.screen.size();
+    height > width
+}
+
+#[test]
+fn the_large_picture_of_a_dng_comes_back_after_each_turn() {
+    for keys_to_the_view in ["e", "ez", "v"] {
+        let folder = dated_dngs_with_a_landscape_preview();
+        let mut app = open(&folder);
+        app.wait_for_the_current_fields();
+        if keys_to_the_view == "v" {
+            app.key_with(Key::Right, shift());
+        }
+        for key in keys_to_the_view.chars() {
+            app.type_text(&key.to_string());
+            app.wait_for_the_shown_picture();
+        }
+
+        app.key_with(Key::Right, command());
+        wait_for_the_picture_read_from_the_saved_file(&mut app);
+        assert!(shown_picture_is_upright(&app), "{keys_to_the_view}: turned");
+
+        app.command_key('z');
+        wait_for_the_picture_read_from_the_saved_file(&mut app);
+        assert!(
+            !shown_picture_is_upright(&app),
+            "{keys_to_the_view}: undone"
+        );
+
+        app.key_with(Key::Command('z'), shift_command());
+        wait_for_the_picture_read_from_the_saved_file(&mut app);
+        assert!(shown_picture_is_upright(&app), "{keys_to_the_view}: redone");
+    }
 }

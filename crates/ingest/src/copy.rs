@@ -477,9 +477,13 @@ fn prepare_outputs<'a>(
             MetadataOutput::Sidecar(xmp) => {
                 written_sidecar = Some((file.position, sidecar_output(xmp)));
             }
-            MetadataOutput::RewrittenFile(rewritten) => {
-                output.hash = xxh3_64(&rewritten);
-                output.bytes = Cow::Owned(rewritten);
+            MetadataOutput::RewrittenFile(rewritten) => replace_contents(&mut output, rewritten),
+            MetadataOutput::RewrittenFileAndCardSidecar {
+                file: rewritten,
+                card_sidecar,
+            } => {
+                replace_contents(&mut output, rewritten);
+                written_sidecar = Some((file.position, sidecar_output(card_sidecar)));
             }
             MetadataOutput::Skipped(reason) => {
                 let skipped = SkippedMetadata {
@@ -507,6 +511,11 @@ fn prepare_outputs<'a>(
         skipped_metadata,
         metadata_time,
     })
+}
+
+fn replace_contents(output: &mut OutputFile, rewritten: Vec<u8>) {
+    output.hash = xxh3_64(&rewritten);
+    output.bytes = Cow::Owned(rewritten);
 }
 
 fn sidecar_to_write<'a>(

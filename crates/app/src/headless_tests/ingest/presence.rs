@@ -1,4 +1,5 @@
 use super::*;
+use crate::shooting_info::tests::raw_with_recorded_size_and_previews;
 
 #[test]
 fn failed_files_are_not_counted_as_copied() {
@@ -51,6 +52,31 @@ fn a_card_whose_template_could_not_be_applied_is_not_ejected() {
         "{reason}"
     );
     assert!(app.shows_text("1 card · 1 copied · 1 without metadata"));
+}
+
+#[test]
+fn a_cut_off_dng_lands_as_it_was_on_the_card_and_is_said_to_have_no_metadata() {
+    let shoot = Shoot::new();
+    let template = shoot.template(LEIPZIG_TEMPLATE);
+    let card = shoot.card("NIKON D5", &[]);
+    let mut cut_off = raw_with_recorded_size_and_previews(1, (600, 400), &[&[0xFF; 64]]);
+    cut_off.pop();
+    std::fs::write(card.join("DCIM/100NCZ_6/cut.DNG"), &cut_off).unwrap();
+    let gate = Gate::default();
+    gate.release_everything();
+    let mut app = ready_to_ingest(&shoot, &[&card], &gate);
+    app.runtime
+        .update(|state, _| state.set_metadata_template(Some(template)));
+
+    start_ingest(&mut app);
+    wait_until_idle(&mut app);
+    app.settle();
+
+    let copy = shoot.destination().join("cut.DNG");
+    assert_eq!(std::fs::read(copy).unwrap(), cut_off);
+    app.click("ingest-summary-details");
+    let reason = shown_details(&app).expect("the details are open");
+    assert!(reason.contains("the DNG file is incomplete"), "{reason}");
 }
 
 fn ingest_again(app: &mut Harness) {

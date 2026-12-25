@@ -1,11 +1,12 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use photorig_core::Rating;
+use photorig_core::{Action, Orientation, Rating};
 use rune::WheelEvent;
 
 use super::grid_scrollbar::wheel_grid;
 use super::*;
+use crate::facts::tests::dng_stating_only_its_orientation;
 
 const LATEST_SECOND: usize = 59 * 60;
 
@@ -161,6 +162,45 @@ fn returning_to_a_folder_sorted_by_rating_shows_its_settled_order_from_the_first
 
     assert_eq!(first_frame, settled);
     assert_eq!(what_the_user_sees(&app), settled);
+}
+
+#[test]
+fn a_dng_rated_and_turned_here_is_shown_the_same_after_coming_back_to_its_folder() {
+    let folder = tempfile::tempdir().unwrap();
+    let dng = folder.path().join("a.DNG");
+    std::fs::write(&dng, dng_stating_only_its_orientation(1)).unwrap();
+    let mut taken = photorig_meta::PhotoMetadata::default();
+    taken.fields.date_created = Some("2026-12-01T10:00:00".to_owned());
+    photorig_meta::write_photo_metadata(&dng, &taken).unwrap();
+    let other = small_folder();
+    let mut app = open(&folder);
+    app.wait_until_settled();
+    let shown = |app: &Harness| {
+        let record = &app.state().photos.records()[0];
+        let turned = app.state().photos.orientation_of(0);
+        (record.rating, record.orientation, turned)
+    };
+    app.type_text("3");
+    app.runtime.update(|state, transaction| {
+        state.apply(Action::RotateRight, transaction);
+        state.metadata.wait_for_saves();
+    });
+    app.wait_until_settled();
+    let before = shown(&app);
+    let written = std::fs::read(&dng).unwrap();
+    app.switch_to(&other);
+    app.wait_until_settled();
+
+    app.switch_to(&folder);
+    app.wait_until("the written DNG to be read again", |state| {
+        state.photos.records()[0].file_size == written.len() as u64
+    });
+    app.wait_until_settled();
+
+    assert_eq!(before.0, Rating::new(3).unwrap());
+    assert_eq!(before.2, Orientation::Rotate90);
+    assert_eq!(shown(&app), before);
+    assert_eq!(std::fs::read(&dng).unwrap(), written);
 }
 
 #[test]

@@ -148,10 +148,15 @@ fn reusable_datasets(existing_block: &[u8]) -> Option<Vec<(u8, u8, Vec<u8>)>> {
         return None;
     }
     let datasets = parse_datasets(existing_block).ok()?;
-    let is_utf8 = datasets.iter().any(|(record, dataset, data)| {
+    is_utf8(&datasets).then_some(datasets)
+}
+
+// ASCII reads the same with or without the marker.
+fn is_utf8(datasets: &[(u8, u8, Vec<u8>)]) -> bool {
+    let is_marked = datasets.iter().any(|(record, dataset, data)| {
         (*record, *dataset) == UTF8_CODED_CHARACTER_SET && data == UTF8_MARKER
     });
-    is_utf8.then_some(datasets)
+    is_marked || datasets.iter().all(|(_, _, data)| data.is_ascii())
 }
 
 fn header_datasets() -> Vec<(u8, u8, Vec<u8>)> {
@@ -495,6 +500,10 @@ pub fn parse_datasets(block: &[u8]) -> Result<Vec<(u8, u8, Vec<u8>)>> {
     let mut cursor = 0;
     while cursor < block.len() {
         if block[cursor] != DATASET_MARKER {
+            // A TIFF tag of type LONG pads the block with zeros to a multiple of four bytes.
+            if cursor > 0 && block[cursor..].iter().all(|&byte| byte == 0) {
+                break;
+            }
             return Err(MetaError::iim_corrupt(format!(
                 "expected a dataset marker at byte {cursor}"
             )));

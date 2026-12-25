@@ -150,6 +150,65 @@ impl XmlElement {
 
 const MAXIMUM_ELEMENT_DEPTH: usize = 256;
 
+/// Parses only a document that writing out again would keep whole.
+pub(crate) fn parse_document_keeping_everything(text: &str) -> Result<XmlElement> {
+    reject_what_writing_out_would_lose(text.trim_start_matches('\u{feff}'))?;
+    parse_document(text)
+}
+
+fn reject_what_writing_out_would_lose(text: &str) -> Result<()> {
+    let lost = || MetaError::XmpParse("holds what would be lost in writing it".to_owned());
+    let mut reader = Reader::from_str(text);
+    let mut open_elements = 0_usize;
+    let mut root_elements = 0_usize;
+    loop {
+        let event = reader
+            .read_event()
+            .map_err(|failure| MetaError::XmpParse(failure.to_string()))?;
+        let is_outside_the_root = open_elements == 0;
+        match event {
+            Event::Start(start) => {
+                reject_unreadable_attributes(&start).ok_or_else(lost)?;
+                root_elements += usize::from(is_outside_the_root);
+                open_elements += 1;
+            }
+            Event::Empty(start) => {
+                reject_unreadable_attributes(&start).ok_or_else(lost)?;
+                root_elements += usize::from(is_outside_the_root);
+            }
+            Event::End(_) => open_elements = open_elements.saturating_sub(1),
+            Event::Text(chunk) => {
+                let is_blank = chunk.iter().all(u8::is_ascii_whitespace);
+                if is_outside_the_root && !is_blank {
+                    return Err(lost());
+                }
+            }
+            Event::GeneralRef(reference) => {
+                let referenced = referenced_text(&reference)?;
+                if is_outside_the_root || referenced.starts_with('&') && referenced.len() > 1 {
+                    return Err(lost());
+                }
+            }
+            Event::CData(_) if is_outside_the_root => return Err(lost()),
+            Event::DocType(_) => return Err(lost()),
+            Event::CData(_) | Event::Decl(_) | Event::PI(_) | Event::Comment(_) => {}
+            Event::Eof => break,
+        }
+    }
+    match open_elements == 0 && root_elements == 1 {
+        true => Ok(()),
+        false => Err(lost()),
+    }
+}
+
+fn reject_unreadable_attributes(start: &BytesStart) -> Option<()> {
+    start.attributes().try_for_each(|attribute| {
+        let attribute = attribute.ok()?;
+        let value = std::str::from_utf8(&attribute.value).ok()?;
+        quick_xml::escape::unescape(value).ok().map(drop)
+    })
+}
+
 pub fn parse_document(text: &str) -> Result<XmlElement> {
     let mut reader = Reader::from_str(text);
     let mut scopes: Vec<HashMap<String, String>> = Vec::new();
@@ -245,7 +304,10 @@ fn element_from_start(start: &BytesStart, scopes: &[HashMap<String, String>]) ->
     let mut attributes = Vec::new();
     for attribute in start.attributes().flatten() {
         let attribute_name = String::from_utf8_lossy(attribute.key.as_ref()).into_owned();
-        let raw_value = String::from_utf8_lossy(&attribute.value).into_owned();
+        // XML 1.0 §3.3.3: literal white space in an attribute value reads as a space.
+        let raw_value = String::from_utf8_lossy(&attribute.value)
+            .replace("\r\n", " ")
+            .replace(['\t', '\n', '\r'], " ");
         let value = quick_xml::escape::unescape(&raw_value)
             .map_err(|_| MetaError::XmpParse(format!("bad escape in attribute {attribute_name}")))
             .ok()
@@ -321,8 +383,8 @@ pub fn serialize_document(root: &XmlElement) -> String {
 fn write_element(writer: &mut Writer<Vec<u8>>, element: &XmlElement) {
     let mut start = BytesStart::new(element.name.clone());
     for attribute in &element.attributes {
-        let safe_value = without_invalid_xml_characters(&attribute.value);
-        start.push_attribute((attribute.name.as_str(), safe_value.as_str()));
+        let safe_value = escaped_attribute_value(&attribute.value);
+        start.push_attribute((attribute.name.as_bytes(), safe_value.as_bytes()));
     }
     if element.content.is_empty() {
         let _ = writer.write_event(Event::Empty(start));
@@ -342,6 +404,14 @@ fn write_element(writer: &mut Writer<Vec<u8>>, element: &XmlElement) {
     let _ = writer.write_event(Event::End(quick_xml::events::BytesEnd::new(
         element.name.clone(),
     )));
+}
+
+// why: written literally, a line break in an attribute would be read back as a space
+fn escaped_attribute_value(value: &str) -> String {
+    quick_xml::escape::escape(without_invalid_xml_characters(value))
+        .replace('\t', "&#x9;")
+        .replace('\n', "&#xA;")
+        .replace('\r', "&#xD;")
 }
 
 pub fn without_invalid_xml_characters(value: &str) -> String {

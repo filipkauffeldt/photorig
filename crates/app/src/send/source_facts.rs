@@ -7,7 +7,7 @@ use chrono::NaiveDateTime;
 use photorig_core::is_picture_path;
 use photorig_meta::{
     ExifByteOrder, ExifColorSpace, ExifFacts, encode_exif_tiff, read_jpeg_segments,
-    sidecar_capture_time, srgb_compatible_profile,
+    srgb_compatible_profile, xmp_capture_time,
 };
 use photorig_preview::{CameraColorSpace, Preview, PreviewFormat, RawFile, RawInfo};
 
@@ -52,7 +52,7 @@ fn read_picture_source_facts(source: &Path) -> Result<SourceFacts, SendError> {
         ..header.exif
     };
     Ok(SourceFacts {
-        capture_time: sidecar_capture_time(source).or(info.capture_time),
+        capture_time: xmp_capture_time(source).or(info.capture_time),
         info,
         icc_profile: header.icc_profile,
     })
@@ -124,7 +124,7 @@ pub(super) fn facts_of_raw(
         None => None,
     };
     Ok(SourceFacts {
-        capture_time: sidecar_capture_time(source).or(info.capture_time),
+        capture_time: xmp_capture_time(source).or(info.capture_time),
         info,
         icc_profile,
     })
