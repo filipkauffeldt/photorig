@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use photorig_core::{ImageRecord, MetadataFields, Orientation, is_heif_path, is_video_path};
 use photorig_meta::{
-    CodeReplacementSet, Crop, ExpansionContext, existing_sidecar_of,
+    CodeReplacementSet, Crop, ExpansionContext, crop_kept_off_the_dng_preview, existing_sidecar_of,
     expand_hot_codes_then_variables, is_dng_path, sidecar_path_for,
 };
 
@@ -112,7 +112,14 @@ fn rendered_jpeg(request: &SendRequest, source: PathBuf) -> PlannedFile {
     let spec = RenderSpec {
         quality: options.jpeg_quality_in_range(),
         size_limit_bytes: options.size_limit_bytes(),
-        crop: request.crop.filter(|_| options.apply_crop),
+        crop: options
+            .apply_crop
+            .then(|| {
+                request
+                    .crop
+                    .or_else(|| crop_only_the_jpeg_can_take(request.record, &source))
+            })
+            .flatten(),
         long_edge: options.resize_long_edge,
         convert_to_srgb: options.convert_to_srgb,
         watermark: options.watermark.clone(),
@@ -140,6 +147,14 @@ fn file_holding_its_metadata(request: &SendRequest, source: PathBuf) -> PlannedF
         content,
         source,
     }
+}
+
+// why: a DNG's preview may hold its crop already, which the camera's JPEG beside it does not
+fn crop_only_the_jpeg_can_take(record: &ImageRecord, planned_source: &Path) -> Option<Crop> {
+    let is_the_companion = record.companion.as_deref() == Some(planned_source);
+    is_the_companion
+        .then(|| crop_kept_off_the_dng_preview(&record.path))
+        .flatten()
 }
 
 fn pair_metadata_source(record: &ImageRecord, planned_source: &Path) -> Option<PathBuf> {
@@ -324,6 +339,7 @@ pub(crate) fn name_with_extension(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::crop_picture::tests::{WIDE_CROP, dng_with_the_wide_crop_cut_into_its_preview};
     use crate::send::options::Transmit;
     use crate::state::tests::record_named;
 
@@ -427,6 +443,24 @@ mod tests {
             .into_iter()
             .map(|planned| (planned.source, planned.metadata_source))
             .collect()
+    }
+
+    #[test]
+    fn a_crop_cut_into_a_dngs_preview_is_still_applied_to_the_jpeg_beside_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut pair = scenario();
+        pair.record.path = dng_with_the_wide_crop_cut_into_its_preview(folder.path());
+        pair.record.companion = Some(folder.path().join("a.jpg"));
+        pair.options.transmit = Transmit::SavedAsJpeg;
+        let planned_crop = |scenario: &Scenario| match planned_contents(scenario).as_slice() {
+            [Content::Rendered { spec, .. }] => spec.crop,
+            other => panic!("one rendering, not {other:?}"),
+        };
+
+        assert_eq!(planned_crop(&pair), Some(WIDE_CROP));
+
+        pair.record.companion = None;
+        assert_eq!(planned_crop(&pair), None);
     }
 
     #[test]

@@ -1,11 +1,13 @@
 use photorig_core::Action;
-use photorig_meta::{Crop, read_photo_metadata};
+use photorig_meta::{Crop, PhotoMetadata, read_photo_metadata};
 use rune::{Cursor, Key, Mods};
 use tempfile::TempDir;
 
 use super::metadata::{caption, captioned_folder};
 use super::videos::movie_of;
+use super::zoom::grey_jpeg;
 use super::*;
+use crate::crop_picture::tests::{dng_with_preview, dng_with_the_wide_crop_cut_into_its_preview};
 use crate::crop_shape::{CropShape, LastShape};
 
 fn one_jpeg() -> TempDir {
@@ -265,16 +267,50 @@ fn a_crop_which_cannot_be_saved_says_so() {
     assert!(app.shows_text("Metadata not saved: a.jpg"));
 }
 
+fn dng_and_jpeg() -> TempDir {
+    let folder = photo_folder(&[]);
+    let dng = dng_with_preview(folder.path(), (600, 400));
+    std::fs::write(folder.path().join("a.jpg"), grey_jpeg(600, 400)).unwrap();
+    // why: a photo without a capture time keeps the folder's capture facts from settling
+    let mut taken = PhotoMetadata::default();
+    taken.fields.date_created = Some("2026-12-01T10:00:00".into());
+    photorig_meta::write_photo_metadata(&dng, &taken).unwrap();
+    folder
+}
+
+fn crops_in_the_pair(app: &mut Harness, folder: &TempDir) -> [Option<Crop>; 2] {
+    app.runtime.state.metadata.wait_for_saves();
+    ["a.DNG", "a.jpg"].map(|name| read_photo_metadata(&folder.path().join(name)).unwrap().crop)
+}
+
 #[test]
-fn a_dng_says_that_it_cannot_be_cropped() {
+fn a_crop_of_a_dng_is_written_into_it_and_into_the_jpeg_beside_it() {
+    let folder = dng_and_jpeg();
+    let mut app = open_the_tool(&folder);
+    draw_a_frame(&mut app);
+    app.press(Key::Enter);
+
+    let [dng, jpeg] = crops_in_the_pair(&mut app, &folder);
+    assert!(dng.is_some());
+    assert_eq!(dng, jpeg);
+    assert!(!folder.path().join("a.xmp").exists());
+
+    let mut app = open_listed_folder(&folder, 1);
+    app.wait_until("the written crop", |state| {
+        state.photos.crop_of(0).is_some()
+    });
+}
+
+#[test]
+fn c_on_a_dng_whose_preview_is_already_cropped_says_so() {
     let folder = tempfile::tempdir().unwrap();
-    std::fs::write(folder.path().join("a.dng"), b"II*\0\x08\0\0\0\0\0\0\0\0\0").unwrap();
+    dng_with_the_wide_crop_cut_into_its_preview(folder.path());
     let mut app = open_listed_folder(&folder, 1);
 
     app.type_text("c");
 
-    assert!(app.shows_text("Can't crop DNG yet"));
-    assert!(!app.state().cropping.is_active());
+    app.wait_until("the refusal", |state| !state.cropping.is_active());
+    assert!(app.shows_text("Can't crop: this preview is already cropped"));
 }
 
 #[test]

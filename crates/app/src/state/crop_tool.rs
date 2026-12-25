@@ -6,7 +6,6 @@ use crate::crop_frame::Picture;
 use crate::crop_geometry::sensor_size;
 use crate::crop_picture::{
     CropPictureRead, CropPictureRequest, CropRefusal, crop_picture_worker, read_picture_to_crop,
-    refusal_by_name,
 };
 use crate::crop_shape::LastShape;
 use crate::crop_tool::CropTool;
@@ -126,10 +125,9 @@ impl State {
         };
         let has_no_picture = self.photos.placeholders().contains(index)
             || self.picture_sources().has_nothing_to_show_of(index);
-        let refusal = refusal_by_name(&record.path)
-            .or_else(|| has_no_picture.then_some(CropRefusal::NoPicture));
-        if let Some(refusal) = refusal {
-            self.notices.show_message(refusal.to_string());
+        if has_no_picture {
+            self.notices
+                .show_message(CropRefusal::NoPicture.to_string());
             return;
         }
         let (photo, record) = (record.id, record.clone());
