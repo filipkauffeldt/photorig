@@ -212,7 +212,7 @@ fn the_filters_fold_only_when_the_header_runs_out_of_width() {
 
 #[test]
 fn the_sort_name_gives_way_before_the_filters_fold() {
-    let app = window_of(1280.0);
+    let app = window_of(1200.0);
 
     assert!(!filters_are_folded(&app));
     assert!(!app.shows_text("Capture time"));
@@ -379,10 +379,10 @@ fn the_filter_button_opens_the_same_filters_in_a_popover() {
     let mut app = window_of(NARROW);
     app.click("c1");
     app.type_text("t");
-    assert!(!app.shows("filter-untagged"));
+    assert!(!app.shows("filter-tagged"));
 
     app.click("filter-button");
-    app.click("filter-untagged");
+    app.click("filter-tagged");
 
     assert_eq!(app.state().browsing.order().visible(), [1]);
     assert!(app.shows("filter-popover"));
@@ -398,13 +398,12 @@ fn every_filter_row_is_inside_the_popover() {
 
     let [left, top, width, height] = rect_of(&app, "filter-popover");
     for key in [
-        "filter-tags",
         "filter-tagged",
-        "filter-untagged",
-        "filter-stars",
-        "filter-star-0",
+        "filter-rejected",
+        "filter-star-1",
         "filter-star-5",
-        "filter-labels",
+        "filter-rating-0",
+        "filter-rating-5",
         "filter-red",
         "filter-no-label",
     ] {
@@ -421,19 +420,19 @@ fn every_filter_row_is_inside_the_popover() {
 }
 
 #[test]
-fn the_filter_button_counts_the_groups_that_hide_something() {
+fn the_filter_button_counts_the_groups_in_use() {
     let mut app = window_of(NARROW);
     assert_eq!(filter_count(&app), None);
     app.click("filter-button");
 
-    app.click("filter-star-0");
-    assert_eq!(filter_count(&app).as_deref(), Some("1"));
     app.click("filter-star-1");
     assert_eq!(filter_count(&app).as_deref(), Some("1"));
-    app.click("filter-red");
-    app.click("filter-untagged");
+    app.click("filter-star-2");
+    assert_eq!(filter_count(&app).as_deref(), Some("1"));
+    app.right_click("filter-red");
+    app.click("filter-tagged");
     assert_eq!(filter_count(&app).as_deref(), Some("3"));
-    app.click("filter-stars");
+    app.click("filter-star-2");
     assert_eq!(filter_count(&app).as_deref(), Some("2"));
     app.click("filter-clear");
 
@@ -462,7 +461,7 @@ fn filtering_from_the_popover_moves_nothing_in_the_header_or_the_popover() {
     .concat();
     let unfiltered = rects(&app, &keys);
 
-    app.click("filter-star-0");
+    app.click("filter-star-1");
     app.click("filter-red");
 
     assert_eq!(filter_count(&app).as_deref(), Some("2"));
@@ -473,7 +472,7 @@ fn filtering_from_the_popover_moves_nothing_in_the_header_or_the_popover() {
 fn escape_or_a_press_outside_closes_the_filter_popover_and_keeps_the_filters() {
     let mut app = window_of(NARROW);
     app.click("filter-button");
-    app.click("filter-star-0");
+    app.click("filter-star-1");
 
     app.press(Key::Escape);
     assert!(!app.shows("filter-popover"));

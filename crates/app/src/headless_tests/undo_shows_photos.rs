@@ -94,7 +94,7 @@ fn undo_puts_a_photo_back_in_its_place_under_a_rating_sort_and_filter() {
         app.type_text(stars);
     }
     app.choose_sort("sort-rating");
-    app.click("filter-star-5");
+    app.right_click("filter-star-5");
     app.click("c1");
     let in_place = app.visible_names();
 

@@ -3,23 +3,132 @@ use rune::{Color, El, Icon, Tx, el, icon, row, text};
 
 use super::detail_filters::detail_filter_button;
 use super::glyphs;
-use super::marks::{label_dot, rejected_mark, tag_square};
+use super::marks::{cover, grouped_thousands, label_dot};
+use super::stops::ringed;
+use crate::saved_filters::{flag_name, label_name};
 use crate::state::{
-    Filter, LabelOption, MarkFilter, Overlay, Photos, State, TagOption, filterable_ratings,
-    rating_position,
+    Choice, Filter, FlagOption, LabelOption, MarkFilter, MarkOption, Overlay, Photos, Standing,
+    StarBound, State, rating_position, unrejected_ratings,
 };
-use crate::theme::{colors, size, space, type_};
+use crate::theme::{self, colors, size, space, type_};
+
+type ChangeMarks = fn(&mut State, &dyn Fn(&mut MarkFilter), &mut Tx);
+
+const HEADER_CHANGE: ChangeMarks = |state, change, transaction| {
+    state.change_mark_filter(change, transaction);
+};
+const DRAFT_CHANGE: ChangeMarks = |state, change, _| {
+    state.change_saved_filter_draft_marks(change);
+};
+
+#[derive(Clone, Copy)]
+pub(super) struct MarkCells<'a> {
+    marks: &'a MarkFilter,
+    counted_in: Option<&'a Photos>,
+    key_prefix: &'static str,
+    change: ChangeMarks,
+}
+
+impl<'a> MarkCells<'a> {
+    pub(super) fn of_the_header(photos: &'a Photos, filter: &'a Filter) -> Self {
+        Self {
+            marks: &filter.marks,
+            counted_in: Some(photos),
+            key_prefix: "",
+            change: HEADER_CHANGE,
+        }
+    }
+
+    pub(super) fn of_a_draft(marks: &'a MarkFilter) -> Self {
+        Self {
+            marks,
+            counted_in: None,
+            key_prefix: "saved-",
+            change: DRAFT_CHANGE,
+        }
+    }
+
+    pub(super) fn flags(self) -> El {
+        self.row_of(FlagOption::ALL.map(MarkOption::Flag))
+    }
+
+    pub(super) fn ratings(self) -> El {
+        self.row_of(unrejected_ratings().map(MarkOption::Rating))
+    }
+
+    pub(super) fn labels(self) -> El {
+        self.row_of(LabelOption::ALL.map(MarkOption::Label))
+    }
+
+    fn row_of(self, options: impl IntoIterator<Item = MarkOption>) -> El {
+        let cells = options.into_iter().map(|option| self.cell(option));
+        row().center_y().children(cells)
+    }
+
+    fn cell(self, option: MarkOption) -> El {
+        let change = self.change;
+        let (key, name) = key_and_name(option);
+        let standing = self.marks.standing(option);
+        let opacity = match standing {
+            Standing::PassedOver => size::DISABLED,
+            _ => 1.0,
+        };
+        let cell = el()
+            .size(size::FILTER_CELL, size::FILTER_CELL)
+            .radius(size::CHIP_RADIUS)
+            .center()
+            .child(option_mark(option, standing).opacity(opacity))
+            .role("checkbox")
+            .checked(standing == Standing::Picked)
+            .hover_fill(colors().raised)
+            .on_press(move |state: &mut State, transaction: &mut Tx| {
+                transaction.instant();
+                let choice = match transaction.mods().cmd {
+                    true => Choice::AddToPicks,
+                    false => Choice::Pick,
+                };
+                change(state, &|marks| marks.choose(option, choice), transaction);
+            })
+            .on_secondary_press(move |state: &mut State, _, transaction: &mut Tx| {
+                transaction.instant();
+                change(
+                    state,
+                    &|marks| marks.choose(option, Choice::Hide),
+                    transaction,
+                );
+            });
+        let cell = match standing {
+            Standing::Picked => cell.fill(colors().line_strong).label(name.clone()),
+            Standing::Hidden => cell.child(slash()).label(format!("{name}, hidden")),
+            Standing::Shown | Standing::PassedOver => cell.label(name.clone()),
+        };
+        let cell = match self.counted_in {
+            Some(photos) => with_count(cell, name, count_of(photos, option)),
+            None => ringed(cell.focusable(true).keyboard_focus_only()),
+        };
+        cell.key(format!("{}{key}", self.key_prefix))
+    }
+}
 
 pub(super) fn mark_filters(photos: &Photos, filter: &Filter, overlay: &Overlay) -> El {
+    let cells = MarkCells::of_the_header(photos, filter);
     row()
         .key("mark-filters")
-        .gap(space::L)
+        .gap(space::M)
         .center_y()
-        .child(tag_options(photos, filter))
-        .child(star_options(photos, filter))
-        .child(label_options(photos, filter))
+        .child(cells.flags())
+        .child(divider())
+        .child(star_bounds(photos, filter))
+        .child(divider())
+        .child(cells.labels())
+        .child(divider())
         .child(detail_filter_button(filter, overlay))
         .child(clear_slot(filter))
+}
+
+fn divider() -> El {
+    el().size(size::HAIRLINE, size::FILTER_DIVIDER)
+        .fill(colors().line_strong)
 }
 
 pub(super) fn clear_slot(filter: &Filter) -> El {
@@ -48,186 +157,154 @@ pub(super) fn clear_action(key: &str, shown: bool, clear: fn(&mut State, &mut Tx
     }
 }
 
-pub(super) fn tag_options(photos: &Photos, filter: &Filter) -> El {
-    let marks = &filter.marks;
-    let counts = photos.counts();
-    let options = [
-        (TagOption::Tagged, "Tagged", counts.tagged_in_scope),
-        (TagOption::Untagged, "Untagged", counts.untagged_in_scope()),
-    ]
-    .map(|(option, name, count)| {
-        let key = format!("filter-{}", name.to_lowercase());
-        let content = tag_square(option == TagOption::Tagged);
-        option_cell(&key, content, marks.is_tag_checked(option), name, count).on_press(
-            move |state: &mut State, transaction: &mut Tx| {
-                transaction.instant();
-                state.change_mark_filter(|marks| marks.toggle_tag(option), transaction);
-            },
-        )
-    });
-    group_of_options(
-        GroupIcon {
-            key: "filter-tags",
-            name: "Tag filter",
-            glyph: &glyphs::TAG,
-        },
-        marks.tags.enabled,
-        options,
-        |marks| marks.tags.toggle_group(),
-    )
+pub(super) fn star_bounds(photos: &Photos, filter: &Filter) -> El {
+    let stars = unrejected_ratings()
+        .filter(|rating| rating.stars() > 0)
+        .map(|rating| star_bound_button(photos, &filter.marks, rating));
+    row().center_y().children(stars)
 }
 
-pub(super) fn star_options(photos: &Photos, filter: &Filter) -> El {
-    let group = &filter.marks.stars;
-    let counts = photos.counts();
-    let options = filterable_ratings().map(|rating| {
-        let (key, name) = rating_key_and_name(rating);
-        option_cell(
-            &key,
-            rating_option_mark(rating),
-            filter.marks.is_rating_checked(rating),
-            &name,
-            counts.by_stars[rating_position(rating)],
-        )
-        .on_press(move |state: &mut State, transaction: &mut Tx| {
-            transaction.instant();
-            state.change_mark_filter(|marks| marks.toggle_rating(rating), transaction);
-        })
-    });
-    group_of_options(
-        GroupIcon {
-            key: "filter-stars",
-            name: "Star filter",
-            glyph: &glyphs::STAR,
-        },
-        group.enabled,
-        options,
-        |marks| marks.stars.toggle_group(),
-    )
-}
-
-pub(super) fn label_options(photos: &Photos, filter: &Filter) -> El {
-    let marks = &filter.marks;
-    let group = &marks.labels;
-    let counts = photos.counts();
-    let options = LabelOption::ALL.into_iter().map(|option| {
-        let (key, name) = label_key_and_name(option);
-        let count = counts.by_label[option.position()];
-        option_cell(
-            key,
-            label_mark(option),
-            marks.is_label_checked(option),
-            name,
-            count,
-        )
-        .on_press(move |state: &mut State, transaction: &mut Tx| {
-            transaction.instant();
-            state.change_mark_filter(|marks| marks.toggle_label(option), transaction);
-        })
-    });
-    group_of_options(
-        GroupIcon {
-            key: "filter-labels",
-            name: "Label filter",
-            glyph: &glyphs::CIRCLE,
-        },
-        group.enabled,
-        options,
-        |marks| marks.labels.toggle_group(),
-    )
-}
-
-struct GroupIcon {
-    key: &'static str,
-    name: &'static str,
-    glyph: &'static Icon,
-}
-
-fn group_of_options(
-    group_icon: GroupIcon,
-    enabled: bool,
-    options: impl IntoIterator<Item = El>,
-    toggle: fn(&mut MarkFilter),
-) -> El {
-    let ink = match enabled {
-        true => colors().text,
-        false => colors().line_dim,
+fn star_bound_button(photos: &Photos, marks: &MarkFilter, rating: Rating) -> El {
+    let stars = rating.stars();
+    let by_stars = &photos.counts().by_stars;
+    let (fewer, this_and_up) = by_stars.split_at(rating_position(rating));
+    let is_upper_bound = marks.star_bound() == Some(StarBound::Below(stars));
+    let (name, count) = match is_upper_bound {
+        true => (fewer_stars_name(stars), fewer.iter().sum()),
+        false => (stars_and_up_name(stars), this_and_up.iter().sum()),
     };
-    let toggle_icon = el()
-        .key(group_icon.key)
-        .size(size::FILTER_CELL, size::FILTER_CELL)
-        .radius(size::CHIP_RADIUS)
+    let standing = star_standing(marks, rating);
+    let (glyph, ink) = match standing {
+        Standing::Picked => (&glyphs::STAR_FILLED, colors().text),
+        Standing::Shown | Standing::Hidden => (&glyphs::STAR, colors().muted),
+        Standing::PassedOver => (&glyphs::STAR, colors().line_dim),
+    };
+    let star = el()
+        .key(format!("filter-star-{stars}"))
+        .size(size::FILTER_STAR, size::FILTER_CELL)
         .center()
-        .child(icon(group_icon.glyph, size::ICON).color(ink))
-        .role("switch")
-        .checked(enabled)
-        .label(group_icon.name)
-        .hover_fill(colors().raised)
+        .child(icon(glyph, size::ICON).color(ink))
+        .children((standing == Standing::Hidden).then(slash))
+        .role("button")
+        .label(name.clone())
         .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
-            state.change_mark_filter(toggle, transaction);
+            state.change_mark_filter(|marks| marks.toggle_at_least(stars), transaction);
+        })
+        .on_secondary_press(move |state: &mut State, _, transaction: &mut Tx| {
+            transaction.instant();
+            state.change_mark_filter(|marks| marks.toggle_below(stars), transaction);
         });
-    let dimmed_when_off = match enabled {
-        true => 1.0,
-        false => size::DISABLED,
-    };
-    row()
-        .center_y()
-        .gap(space::S)
-        .child(toggle_icon)
-        .child(row().center_y().opacity(dimmed_when_off).children(options))
+    with_count(star, name, count)
 }
 
-fn option_cell(key: &str, content: El, checked: bool, name: &str, count: usize) -> El {
-    let shown = match checked {
-        true => 1.0,
-        false => size::UNCHECKED,
-    };
-    el().key(key.to_owned())
-        .size(size::FILTER_CELL, size::FILTER_CELL)
-        .radius(size::CHIP_RADIUS)
-        .center()
-        .child(content.opacity(shown))
-        .role("checkbox")
-        .label(name.to_owned())
-        .help(format!("{name} · {count}"))
-        .hover_fill(colors().raised)
+fn star_standing(marks: &MarkFilter, rating: Rating) -> Standing {
+    let stars = rating.stars();
+    match marks.star_bound() {
+        Some(StarBound::AtLeast(fewest)) if stars <= fewest => Standing::Picked,
+        Some(StarBound::AtLeast(_)) => Standing::PassedOver,
+        Some(StarBound::Below(bound)) if stars > bound => Standing::PassedOver,
+        _ => marks.standing(MarkOption::Rating(rating)),
+    }
 }
 
-pub(super) fn rating_option_mark(rating: Rating) -> El {
-    match rating.is_rejected() {
-        true => rejected_mark(size::REJECTED_MARK, colors().text),
-        false => text(rating.stars().to_string())
+fn stars_and_up_name(stars: u8) -> String {
+    match stars {
+        1 => "1 star and up".to_owned(),
+        5 => "5 stars".to_owned(),
+        _ => format!("{stars} stars and up"),
+    }
+}
+
+fn fewer_stars_name(stars: u8) -> String {
+    match stars {
+        1 => "No stars".to_owned(),
+        _ => format!("Fewer than {stars} stars"),
+    }
+}
+
+fn with_count(control: El, name: String, count: usize) -> El {
+    control.help(name).help_keys([grouped_thousands(count)])
+}
+
+fn count_of(photos: &Photos, option: MarkOption) -> usize {
+    let counts = photos.counts();
+    match option {
+        MarkOption::Flag(FlagOption::Tagged) => counts.tagged_in_scope,
+        MarkOption::Flag(FlagOption::Untagged) => counts.untagged_in_scope(),
+        MarkOption::Flag(FlagOption::Rejected) => {
+            counts.by_stars[rating_position(Rating::REJECTED)]
+        }
+        MarkOption::Rating(rating) => counts.by_stars[rating_position(rating)],
+        MarkOption::Label(label) => counts.by_label[label.position()],
+    }
+}
+
+fn slash() -> El {
+    let line = |glyph, ink| {
+        cover()
+            .center()
+            .child(icon(glyph, size::FILTER_CELL).color(ink))
+    };
+    cover()
+        .child(line(&glyphs::SLASH_GAP, colors().sheet))
+        .child(line(&glyphs::SLASH, colors().text))
+}
+
+fn option_mark(option: MarkOption, standing: Standing) -> El {
+    match option {
+        MarkOption::Label(LabelOption::Label(label)) if standing == Standing::Hidden => el()
+            .size(size::HIDDEN_DOT, size::HIDDEN_DOT)
+            .radius(size::HIDDEN_DOT / 2.0)
+            .fill(theme::label_color(label)),
+        MarkOption::Flag(flag) => {
+            el().child(icon(flag_glyph(flag), size::FILTER_FLAG).color(colors().muted))
+        }
+        MarkOption::Rating(rating) => text(rating.stars().to_string())
             .font(type_::MONO)
             .color(colors().text),
-    }
-}
-
-pub(super) fn rating_key_and_name(rating: Rating) -> (String, String) {
-    let stars = rating.stars();
-    match rating.is_rejected() {
-        true => ("filter-rejected".to_owned(), "Rejected".to_owned()),
-        false => (format!("filter-star-{stars}"), format!("{stars} stars")),
-    }
-}
-
-pub(super) fn label_mark(option: LabelOption) -> El {
-    match option {
-        LabelOption::Label(label) => label_dot(label),
-        LabelOption::NoLabel => el()
+        MarkOption::Label(LabelOption::Label(label)) => label_dot(label),
+        MarkOption::Label(LabelOption::NoLabel) => el()
             .size(size::DOT, size::DOT)
             .radius(size::DOT / 2.0)
-            .fill(colors().line_dim),
+            .border(size::HAIRLINE, colors().dim),
     }
 }
 
-pub(super) fn label_key_and_name(option: LabelOption) -> (&'static str, &'static str) {
+fn flag_glyph(flag: FlagOption) -> &'static Icon {
+    match flag {
+        FlagOption::Tagged => &glyphs::TAGGED_FLAG,
+        FlagOption::Untagged => &glyphs::UNTAGGED_FLAG,
+        FlagOption::Rejected => &glyphs::REJECTED_FLAG,
+    }
+}
+
+fn key_and_name(option: MarkOption) -> (String, String) {
     match option {
-        LabelOption::Label(ColorLabel::Red) => ("filter-red", "Red"),
-        LabelOption::Label(ColorLabel::Yellow) => ("filter-yellow", "Yellow"),
-        LabelOption::Label(ColorLabel::Green) => ("filter-green", "Green"),
-        LabelOption::Label(ColorLabel::Blue) => ("filter-blue", "Blue"),
-        LabelOption::Label(ColorLabel::Purple) => ("filter-purple", "Purple"),
-        LabelOption::NoLabel => ("filter-no-label", "No label"),
+        MarkOption::Flag(flag) => {
+            let name = flag_name(flag);
+            (format!("filter-{}", name.to_lowercase()), name.to_owned())
+        }
+        MarkOption::Rating(rating) => {
+            let stars = rating.stars();
+            let name = match stars {
+                0 => "No stars".to_owned(),
+                1 => "1 star".to_owned(),
+                _ => format!("{stars} stars"),
+            };
+            (format!("filter-rating-{stars}"), name)
+        }
+        MarkOption::Label(label) => (label_key(label).to_owned(), label_name(label).to_owned()),
+    }
+}
+
+fn label_key(option: LabelOption) -> &'static str {
+    match option {
+        LabelOption::Label(ColorLabel::Red) => "filter-red",
+        LabelOption::Label(ColorLabel::Yellow) => "filter-yellow",
+        LabelOption::Label(ColorLabel::Green) => "filter-green",
+        LabelOption::Label(ColorLabel::Blue) => "filter-blue",
+        LabelOption::Label(ColorLabel::Purple) => "filter-purple",
+        LabelOption::NoLabel => "filter-no-label",
     }
 }

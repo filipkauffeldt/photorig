@@ -1,11 +1,12 @@
 use std::path::Path;
 
-use photorig_core::{ColorLabel, Rating};
+use photorig_core::{ColorLabel, ImageRecord, Rating};
 use rune::{Color, El, Icon, TextStyle, Tx, el, icon, row, text};
 use rune_kit::Loader;
 use rune_kit::glyphs;
 use rune_theme_opencode::icons;
 
+use super::glyphs as view_glyphs;
 use crate::state::{Photos, State, UploadMark, UploadMarks};
 use crate::theme::{self, colors, kit, size, type_};
 use crate::upload::marks_file::{KeptMark, SendAttempt};
@@ -70,9 +71,22 @@ pub(super) fn label_dot(label: ColorLabel) -> El {
         .fill(theme::label_color(label))
 }
 
-pub(super) fn tag_square(tagged: bool) -> El {
+pub(super) fn tag_flag(tagged: bool, side: f32) -> El {
+    let (glyph, ink) = match tagged {
+        true => (&view_glyphs::TAGGED_FLAG, colors().text),
+        false => (&view_glyphs::UNTAGGED_FLAG, colors().line_dim),
+    };
+    el().child(icon(glyph, side).color(ink))
+}
+
+pub(super) fn tag_flag_beside_the_rating(record: &ImageRecord, side: f32) -> Option<El> {
+    let shown = record.tagged || !record.rating.is_rejected();
+    shown.then(|| tag_flag(record.tagged, side))
+}
+
+pub(super) fn switch_square(switched_on: bool) -> El {
     let square = el().size(size::TAG, size::TAG).radius(size::TAG_RADIUS);
-    match tagged {
+    match switched_on {
         true => square.fill(colors().text),
         false => square.border(size::TAG_BORDER, colors().line_dim),
     }
@@ -158,7 +172,7 @@ pub(super) fn picture_opacity(photos: &Photos, index: usize) -> f32 {
 }
 
 pub(super) fn rejected_mark(side: f32, ink: Color) -> El {
-    el().child(icon(&icons::CIRCLE_BAN_SIGN, side).color(ink))
+    el().child(icon(&view_glyphs::REJECTED_FLAG, side).color(ink))
 }
 
 pub(super) fn rating_stars(rating: Rating) -> Option<El> {

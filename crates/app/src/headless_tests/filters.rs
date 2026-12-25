@@ -18,14 +18,14 @@ fn marked_app() -> Harness {
 }
 
 #[test]
-fn the_checkboxes_combine_and_clear_checks_everything_again() {
+fn groups_combine_and_clear_shows_everything_again() {
     let mut app = marked_app();
 
-    app.click("filter-untagged");
+    app.click("filter-tagged");
     assert_eq!(app.state().browsing.order().visible(), [1, 2]);
-    app.click("filter-star-0");
+    app.click("filter-star-1");
     assert_eq!(app.state().browsing.order().visible(), [1]);
-    app.click("filter-untagged");
+    app.click("filter-tagged");
     assert_eq!(app.state().browsing.order().visible(), [1, 4]);
     app.click("filter-clear");
 
@@ -37,9 +37,9 @@ fn clear_is_there_only_while_something_is_filtered_out() {
     let mut app = marked_app();
     assert!(!app.shows("filter-clear"));
 
-    app.click("filter-star-0");
+    app.click("filter-star-1");
     assert!(app.shows("filter-clear"));
-    app.click("filter-star-0");
+    app.click("filter-star-1");
 
     assert!(!app.shows("filter-clear"));
 }
@@ -49,7 +49,7 @@ fn filtering_leaves_the_header_controls_where_they_are() {
     let mut app = marked_app();
     let unfiltered = ["filter-tagged", "sort"].map(|key| element_rect(&app, key));
 
-    app.click("filter-star-0");
+    app.click("filter-star-1");
 
     assert!(app.shows("filter-clear"));
     let filtered = ["filter-tagged", "sort"].map(|key| element_rect(&app, key));
@@ -66,66 +66,78 @@ fn element_rect(app: &Harness, key: &str) -> [f32; 4] {
 }
 
 #[test]
-fn clear_checks_every_box_of_every_group_again() {
-    let mut app = marked_app();
-    app.click("filter-untagged");
-    app.click("filter-red");
-    app.click("filter-star-3");
-    assert!(app.state().browsing.filter().filters_marks());
-
-    app.click("filter-clear");
-
-    assert_eq!(app.state().browsing.order().len(), 40);
-    assert!(!app.state().browsing.filter().filters_marks());
-}
-
-#[test]
-fn the_tag_icon_switches_the_tag_filter_off_and_on() {
-    let mut app = marked_app();
-    app.click("filter-untagged");
-    assert_eq!(app.state().browsing.order().visible(), [1, 2]);
-
-    app.click("filter-tags");
-    assert_eq!(app.state().browsing.order().len(), 40);
-    assert!(!app.shows("filter-clear"));
-    app.click("filter-tags");
-
-    assert_eq!(app.state().browsing.order().visible(), [1, 2]);
-}
-
-#[test]
-fn unchecking_a_colour_hides_only_that_colour_and_no_label_hides_the_unlabelled() {
+fn a_click_shows_only_that_colour_and_a_command_click_adds_another() {
     let mut app = marked_app();
 
     app.click("filter-red");
+    assert_eq!(app.state().browsing.order().visible(), [2]);
+    app.click("filter-green");
+    assert_eq!(app.state().browsing.order().visible(), [4]);
+    app.click_holding("filter-red", command());
+    assert_eq!(app.state().browsing.order().visible(), [2, 4]);
+    app.click_holding("filter-green", command());
+
+    assert_eq!(app.state().browsing.order().visible(), [2]);
+}
+
+#[test]
+fn a_right_click_hides_a_colour_and_a_click_shows_it_again() {
+    let mut app = marked_app();
+
+    app.right_click("filter-red");
     assert_eq!(app.state().browsing.order().len(), 39);
     assert!(!app.state().browsing.order().contains(2));
+    app.right_click("filter-no-label");
+    assert_eq!(app.state().browsing.order().visible(), [4]);
     app.click("filter-red");
-    app.click("filter-no-label");
+
     assert_eq!(app.state().browsing.order().visible(), [2, 4]);
-    app.click("filter-red");
+}
+
+#[test]
+fn a_star_shows_that_rating_and_up_and_the_popover_picks_an_exact_one() {
+    let mut app = marked_app();
+
+    app.click("filter-star-3");
+    assert_eq!(app.state().browsing.order().visible(), [1, 4]);
+    app.click("detail-filter-button");
+    app.click("filter-rating-3");
 
     assert_eq!(app.state().browsing.order().visible(), [4]);
 }
 
 #[test]
-fn switching_a_group_off_shows_everything_and_switching_it_on_restores_its_boxes() {
+fn a_right_click_on_a_star_shows_only_photos_with_fewer() {
     let mut app = marked_app();
-    app.click("filter-no-label");
-    assert_eq!(app.state().browsing.order().visible(), [2, 4]);
 
-    app.click("filter-labels");
+    app.right_click("filter-star-5");
+    assert_eq!(app.state().browsing.order().len(), 39);
+    assert!(!app.state().browsing.order().contains(1));
+    app.right_click("filter-star-1");
+    assert_eq!(app.state().browsing.order().len(), 38);
+    app.right_click("filter-star-1");
+
     assert_eq!(app.state().browsing.order().len(), 40);
-    assert!(app.shows("filter-no-label"));
-    app.click("filter-labels");
+}
 
-    assert_eq!(app.state().browsing.order().visible(), [2, 4]);
+#[test]
+fn the_rejected_flag_shows_or_hides_rejected_photos() {
+    let mut app = marked_app();
+    app.click("c0");
+    app.type_text("x");
+
+    app.click("filter-rejected");
+    assert_eq!(app.state().browsing.order().visible(), [0]);
+    app.right_click("filter-rejected");
+
+    assert_eq!(app.state().browsing.order().len(), 39);
+    assert!(!app.state().browsing.order().contains(0));
 }
 
 #[test]
 fn navigation_and_the_filmstrip_stay_inside_the_filter() {
     let mut app = marked_app();
-    app.click("filter-untagged");
+    app.click("filter-tagged");
     app.press(Key::Home);
 
     app.press(Key::Right);
@@ -140,7 +152,7 @@ fn navigation_and_the_filmstrip_stay_inside_the_filter() {
 #[test]
 fn a_photo_that_leaves_the_filter_hands_the_cursor_to_the_next_one() {
     let mut app = marked_app();
-    app.click("filter-untagged");
+    app.click("filter-tagged");
     app.click("c1");
 
     app.type_text("t");
@@ -159,7 +171,7 @@ fn the_focused_photo_is_selected_again_after_a_filter_that_matched_nothing() {
     let mut app = synthetic(40);
     app.click("c3");
 
-    app.click("filter-untagged");
+    app.click("filter-tagged");
     assert!(app.state().browsing.order().is_empty());
     app.click("filter-clear");
 
@@ -173,7 +185,7 @@ fn the_focused_photo_is_selected_again_after_a_filter_that_matched_nothing() {
 fn counts_follow_the_marks_and_the_filter() {
     let mut app = marked_app();
 
-    app.click("filter-untagged");
+    app.click("filter-tagged");
 
     assert!(app.shows_text("2 / 40 photos · 2 tagged · 1 selected"));
 }

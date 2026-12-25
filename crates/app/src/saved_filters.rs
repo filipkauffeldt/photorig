@@ -1,10 +1,9 @@
-use photorig_core::Rating;
 use serde::{Deserialize, Serialize};
 
-use crate::saved_folder_view::SavedChecks;
+use crate::saved_marks::{self, SavedChecks, SavedMarks};
 use crate::state::{
-    CheckGroup, DetailFilters, Filter, LABEL_OPTIONS, LabelOption, MarkFilter, TAG_OPTIONS,
-    TagOption, UploadMark, filterable_ratings,
+    DetailFilters, Filter, FlagOption, LabelOption, MarkFilter, MarkOption, Standing, StarBound,
+    UploadMark, unrejected_ratings,
 };
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,12 +47,17 @@ impl SentFilter {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct SavedFilter {
     pub(crate) name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) marks: Option<SavedMarks>,
+    #[serde(skip_serializing)]
     pub(crate) tags: SavedChecks,
+    #[serde(skip_serializing)]
     pub(crate) stars: SavedChecks,
+    #[serde(skip_serializing)]
     pub(crate) labels: SavedChecks,
     #[serde(skip_serializing_if = "SentFilter::is_any")]
     pub(crate) sent: SentFilter,
@@ -65,19 +69,14 @@ pub(crate) struct SavedFilter {
     pub(crate) details: DetailFilters,
 }
 
-impl Default for SavedFilter {
-    fn default() -> Self {
-        Self::from_filter(String::new(), &Filter::default())
-    }
-}
-
 impl SavedFilter {
     pub(crate) fn from_filter(name: String, filter: &Filter) -> Self {
         Self {
             name,
-            tags: saved_checks(&filter.marks.tags),
-            stars: saved_checks(&filter.marks.stars),
-            labels: saved_checks(&filter.marks.labels),
+            marks: Some(SavedMarks::of(&filter.marks)),
+            tags: SavedChecks::default(),
+            stars: SavedChecks::default(),
+            labels: SavedChecks::default(),
             sent: filter.sent,
             camera: filter.camera.clone(),
             search_text: filter.search_text.clone(),
@@ -87,14 +86,10 @@ impl SavedFilter {
 
     pub(crate) fn to_filter(&self) -> Filter {
         Filter {
-            marks: MarkFilter {
-                tags: CheckGroup::<TAG_OPTIONS>::restored(self.tags.enabled, &self.tags.checked),
-                stars: CheckGroup::restored_stars(self.stars.enabled, &self.stars.checked),
-                labels: CheckGroup::<LABEL_OPTIONS>::restored(
-                    self.labels.enabled,
-                    &self.labels.checked,
-                ),
-            },
+            marks: saved_marks::restored(
+                self.marks.as_ref(),
+                [&self.tags, &self.stars, &self.labels],
+            ),
             sent: self.sent,
             camera: self.camera.clone(),
             search_text: self.search_text.clone(),
@@ -113,8 +108,8 @@ impl SavedFilter {
             parts.push(camera.clone());
         }
         parts.extend(filter.details.summary_parts());
-        if let Some(tags) = tag_summary(&filter.marks) {
-            parts.push(tags.to_owned());
+        if let Some(flags) = flag_summary(&filter.marks) {
+            parts.push(flags);
         }
         if let Some(stars) = star_summary(&filter.marks) {
             parts.push(stars);
@@ -136,74 +131,62 @@ impl SavedFilter {
     }
 }
 
-fn saved_checks<const OPTIONS: usize>(group: &CheckGroup<OPTIONS>) -> SavedChecks {
-    SavedChecks {
-        enabled: group.enabled,
-        checked: group.checked_options().to_vec(),
-    }
-}
-
-fn tag_summary(marks: &MarkFilter) -> Option<&'static str> {
-    if !marks.tags.hides_something() {
-        return None;
-    }
-    match (
-        marks.is_tag_checked(TagOption::Tagged),
-        marks.is_tag_checked(TagOption::Untagged),
-    ) {
-        (true, false) => Some("Tagged"),
-        (false, true) => Some("Untagged"),
-        (false, false) => Some("No tags"),
-        (true, true) => None,
-    }
-}
-
-fn star_summary(marks: &MarkFilter) -> Option<String> {
-    if !marks.stars.hides_something() {
-        return None;
-    }
-    let checked: Vec<usize> = filterable_ratings()
-        .filter(|&rating| !rating.is_rejected() && marks.is_rating_checked(rating))
-        .map(|rating| usize::from(rating.stars()))
-        .collect();
-    let rejected = marks
-        .is_rating_checked(Rating::REJECTED)
-        .then(|| "Rejected".to_owned());
-    let shown: Vec<String> = [checked_stars_summary(&checked), rejected]
-        .into_iter()
-        .flatten()
-        .collect();
-    match shown.is_empty() {
-        true => Some("No stars".to_owned()),
-        false => Some(shown.join(", ")),
-    }
-}
-
-fn checked_stars_summary(checked: &[usize]) -> Option<String> {
-    let (&fewest, &most) = (checked.first()?, checked.last()?);
-    if checked.len() >= 2 && most - fewest == checked.len() - 1 {
-        return Some(format!("{fewest}–{most}★"));
-    }
-    let digits: Vec<String> = checked.iter().map(|star| star.to_string()).collect();
-    Some(format!("{}★", digits.join(",")))
+fn flag_summary(marks: &MarkFilter) -> Option<String> {
+    let names = FlagOption::ALL.map(|flag| (MarkOption::Flag(flag), flag_name(flag)));
+    joined_names(marks, &names)
 }
 
 fn label_summary(marks: &MarkFilter) -> Option<String> {
-    if !marks.labels.hides_something() {
-        return None;
+    let names = LabelOption::ALL.map(|label| (MarkOption::Label(label), label_name(label)));
+    joined_names(marks, &names)
+}
+
+fn joined_names(marks: &MarkFilter, options: &[(MarkOption, &str)]) -> Option<String> {
+    let named = |standing| {
+        let names: Vec<&str> = options
+            .iter()
+            .filter(|(option, _)| marks.standing(*option) == standing)
+            .map(|&(_, name)| name)
+            .collect();
+        (!names.is_empty()).then(|| names.join(", "))
+    };
+    let hidden = named(Standing::Hidden).map(|names| format!("Not {}", names.to_lowercase()));
+    named(Standing::Picked).or(hidden)
+}
+
+fn star_summary(marks: &MarkFilter) -> Option<String> {
+    if let Some(StarBound::Below(stars)) = marks.star_bound() {
+        return Some(format!("Under {stars}★"));
     }
-    let names: Vec<&'static str> = LabelOption::ALL
-        .into_iter()
-        .filter(|&option| marks.is_label_checked(option))
-        .map(label_name)
-        .collect();
-    match names.is_empty() {
-        true => Some("No labels".to_owned()),
-        false => Some(names.join(", ")),
+    let stars_of = |standing| {
+        let stars: Vec<u8> = unrejected_ratings()
+            .filter(|&rating| marks.standing(MarkOption::Rating(rating)) == standing)
+            .map(|rating| rating.stars())
+            .collect();
+        written_stars(&stars)
+    };
+    let hidden = stars_of(Standing::Hidden).map(|stars| format!("Not {stars}"));
+    stars_of(Standing::Picked).or(hidden)
+}
+
+fn written_stars(stars: &[u8]) -> Option<String> {
+    let (&fewest, &most) = (stars.first()?, stars.last()?);
+    if stars.len() >= 2 && usize::from(most - fewest) == stars.len() - 1 {
+        return Some(format!("{fewest}–{most}★"));
+    }
+    let digits: Vec<String> = stars.iter().map(|star| star.to_string()).collect();
+    Some(format!("{}★", digits.join(",")))
+}
+
+pub(crate) fn flag_name(flag: FlagOption) -> &'static str {
+    match flag {
+        FlagOption::Tagged => "Tagged",
+        FlagOption::Untagged => "Untagged",
+        FlagOption::Rejected => "Rejected",
     }
 }
 
-fn label_name(option: LabelOption) -> &'static str {
+pub(crate) fn label_name(option: LabelOption) -> &'static str {
     match option {
         LabelOption::Label(photorig_core::ColorLabel::Red) => "Red",
         LabelOption::Label(photorig_core::ColorLabel::Yellow) => "Yellow",
@@ -216,8 +199,11 @@ fn label_name(option: LabelOption) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    use photorig_core::Rating;
+
     use super::*;
     use crate::settings::Settings;
+    use crate::state::tests::record_named;
 
     #[test]
     fn sent_filter_matches_each_upload_status() {
@@ -238,10 +224,8 @@ mod tests {
     #[test]
     fn saved_filter_round_trips_through_settings_toml() {
         let mut filter = Filter::default();
-        filter.marks.toggle_tag(TagOption::Untagged);
-        filterable_ratings()
-            .filter(|rating| rating.stars() <= 3)
-            .for_each(|rating| filter.marks.toggle_rating(rating));
+        filter.marks.toggle_tagged_only();
+        filter.marks.toggle_at_least(4);
         filter.sent = SentFilter::Unsent;
         filter.camera = Some("NIKON Z 6".to_owned());
         filter.search_text = "derby".to_owned();
@@ -261,6 +245,17 @@ mod tests {
     }
 
     #[test]
+    fn a_filter_for_fewer_stars_is_summed_up_by_its_bound() {
+        let mut filter = Filter::default();
+        filter.marks.toggle_below(2);
+
+        let saved_filter = SavedFilter::from_filter("Weak".to_owned(), &filter);
+
+        assert_eq!(saved_filter.summary(), "Under 2★");
+        assert_eq!(saved_filter.to_filter(), filter);
+    }
+
+    #[test]
     fn a_filter_saved_before_rejecting_existed_shows_the_same_photos() {
         let older: Settings = toml::from_str(
             "[[saved_filters]]\nname = \"Rated\"\n\
@@ -271,13 +266,15 @@ mod tests {
         .unwrap();
         let shows_rejected = |index: usize| {
             let filter = older.saved_filters[index].to_filter();
-            filter.marks.is_rating_checked(Rating::REJECTED)
+            let mut rejected = record_named("a.NEF");
+            rejected.rating = Rating::REJECTED;
+            filter.marks.shows(&rejected)
         };
 
         assert!(!shows_rejected(0));
         assert!(shows_rejected(1));
         assert_eq!(older.saved_filters[0].summary(), "1–5★");
-        assert_eq!(older.saved_filters[1].summary(), "0,5★, Rejected");
+        assert_eq!(older.saved_filters[1].summary(), "Not 1–4★");
     }
 
     #[test]

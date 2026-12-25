@@ -2,10 +2,11 @@ use rune::{El, ScrollSpec, Tx, col, row, spacer, text};
 use rune_kit::{Checkbox, IconButton, IconButtonVariant, TextInput};
 
 use super::glyphs;
+use super::mark_filters::MarkCells;
 use super::marks::grouped_thousands;
 use super::overlay_scroll::overlay_scrolled;
 use super::stops::ringed;
-use crate::state::{Filter, Overlay, Photos, RangeBound, RangeInputs, State};
+use crate::state::{Filter, MarkFilter, Overlay, Photos, RangeBound, RangeInputs, State};
 use crate::theme::{colors, kit, size, space, type_};
 
 pub(super) const DETAIL_FILTER_BUTTON: &str = "detail-filter-button";
@@ -15,7 +16,7 @@ pub(super) fn detail_filter_button(filter: &Filter, overlay: &Overlay) -> El {
     IconButton::new(&glyphs::FILTER)
         .variant(IconButtonVariant::GhostMuted)
         .side(size::DOT_BUTTON)
-        .pressed(filter.details.groups_hiding_something() > 0)
+        .pressed(filter.details.groups_hiding_something() > 0 || stars_cannot_show(&filter.marks))
         .expanded(matches!(overlay, Overlay::Filters))
         .label("More filters")
         .on_press(|state: &mut State, transaction: &mut Tx| {
@@ -48,6 +49,10 @@ pub(super) fn detail_filter_rows(
         .key("detail-filters")
         .w_full()
         .gap(space::S)
+        .child(labelled(
+            "Stars",
+            MarkCells::of_the_header(photos, filter).ratings(),
+        ))
         .children(lens_list(photos, filter))
         .child(labelled("ISO", iso_fields))
         .child(labelled("From", taken_from))
@@ -60,6 +65,10 @@ pub(super) fn detail_filter_rows(
                 .child(spacer())
                 .children(beside_no_caption),
         )
+}
+
+fn stars_cannot_show(marks: &MarkFilter) -> bool {
+    !marks.ratings.is_unused() && marks.star_bound().is_none()
 }
 
 fn labelled(name: &'static str, control: El) -> El {

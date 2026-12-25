@@ -103,7 +103,7 @@ fn an_empty_grid_lists_the_files_not_shown_unless_a_filter_hides_photos() {
         state.open_folder(filtered.path(), transaction);
     });
     app.settle();
-    app.click("filter-untagged");
+    app.click("filter-tagged");
 
     assert!(app.shows_text("No images"));
     assert!(!app.shows("empty-files-not-shown"));

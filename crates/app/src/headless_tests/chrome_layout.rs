@@ -14,7 +14,7 @@ fn rects(app: &Harness, keys: &[&str]) -> Vec<(String, [f32; 4])> {
 
 const HEADER_CONTROLS: [&str; 7] = [
     "library",
-    "filter-tags",
+    "filter-tagged",
     "filter-no-label",
     "sort",
     "view-switcher",
@@ -48,7 +48,7 @@ fn the_camera_chip_comes_and_goes_without_moving_the_header_controls() {
 }
 
 const RIGHT_OF_THE_TITLE: [&str; 5] = [
-    "filter-tags",
+    "filter-tagged",
     "filter-no-label",
     "sort",
     "view-switcher",

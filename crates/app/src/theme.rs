@@ -369,7 +369,8 @@ pub(crate) mod size {
 
     pub(crate) const MARKS_GAP: f32 = 4.0;
     pub(crate) const UPLOAD_MARK: f32 = 10.0;
-    pub(crate) const REJECTED_MARK: f32 = 10.0;
+    pub(crate) const FLAG: f32 = 12.0;
+    pub(crate) const REJECTED_MARK: f32 = 12.0;
     pub(crate) const REJECTED_DIMMED: f32 = 0.4;
     pub(crate) const HELP_TIME_HEIGHT: f32 = 16.0;
     pub(crate) const STRIP: f32 = 70.0;
@@ -395,7 +396,11 @@ pub(crate) mod size {
     pub(crate) const STRIP_REJECTED_MARK: (f32, f32) = (8.0, 10.0);
 
     pub(crate) const DOT_BUTTON: f32 = 22.0;
-    pub(crate) const FILTER_CELL: f32 = 18.0;
+    pub(crate) const FILTER_CELL: f32 = 22.0;
+    pub(crate) const FILTER_FLAG: f32 = 13.0;
+    pub(crate) const FILTER_STAR: f32 = 18.0;
+    pub(crate) const HIDDEN_DOT: f32 = 11.0;
+    pub(crate) const FILTER_DIVIDER: f32 = 16.0;
     pub(crate) const UNCHECKED: f32 = 0.3;
     pub(crate) const FILTER_CLEAR: f32 = 32.0;
     pub(crate) const FILTER_BUTTON: f32 = 72.0;
@@ -411,7 +416,7 @@ pub(crate) mod size {
     pub(crate) const TAG_BUTTON: f32 = 16.0;
     pub(crate) const NARROWEST_MARK_BUTTON: f32 = 11.0;
     pub(crate) const MARK_DOT: f32 = 8.0;
-    pub(crate) const INSPECTOR_REJECTED_MARK: f32 = 14.0;
+    pub(crate) const INSPECTOR_REJECTED_MARK: f32 = 12.0;
     pub(crate) const MARK_RING: f32 = 1.3;
     pub(crate) const MARK_RING_OFFSET: f32 = 2.0;
     pub(crate) const SHIFT_FIELD: f32 = 64.0;

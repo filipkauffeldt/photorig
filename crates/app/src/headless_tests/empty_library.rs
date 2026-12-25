@@ -89,7 +89,6 @@ fn clicking_the_greyed_out_controls_does_nothing() {
 
     for key in [
         "nav-search",
-        "filter-tags",
         "filter-tagged",
         "filter-star-3",
         "filter-red",

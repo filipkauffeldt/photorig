@@ -60,6 +60,7 @@ mod release_notes;
 mod sample;
 mod saved_filters;
 mod saved_folder_view;
+mod saved_marks;
 mod saved_path;
 mod saved_state;
 mod scenes;

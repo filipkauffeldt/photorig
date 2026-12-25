@@ -5,7 +5,7 @@ use rune_kit::{ControlSize, Slider};
 use super::batch_jobs::batch_progress_slot;
 use super::files_not_shown::footer_notice;
 use super::greyed_out_without_photos;
-use super::marks::{grouped_thousands, tag_square};
+use super::marks::{grouped_thousands, switch_square};
 use crate::state::{Browsing, Photos, State, ViewMode};
 use crate::theme::{colors, kit, size, space, type_};
 use crate::thumbnails_per_row::ThumbnailsPerRow;
@@ -54,7 +54,7 @@ fn auto_advance_toggle(auto_advance: bool) -> El {
         .key("auto-advance")
         .gap(space::S)
         .center_y()
-        .child(tag_square(auto_advance))
+        .child(switch_square(auto_advance))
         .child(footer_text("Auto-advance".into()))
         .role("switch")
         .label("Auto-advance")

@@ -12,7 +12,7 @@ use crate::library::{self, Item};
 use crate::loader::Loader;
 use crate::metadata::{EditedPhotos, Field, SidecarStore};
 use crate::shooting_info::tests::jpeg_with_exposure;
-use crate::state::TagOption;
+use crate::state::{Choice, FlagOption, MarkOption};
 
 const CAPTION: &str = "Away fans arrive";
 
@@ -289,7 +289,7 @@ fn a_photo_whose_marks_arrive_with_its_read_leaves_a_filter_that_hides_those_mar
     write_photo_metadata(&tagged, &tagged_marks).unwrap();
     let mut state = state_over(folder.path(), false);
     state.change_mark_filter(
-        |filter| filter.toggle_tag(TagOption::Tagged),
+        |filter| filter.choose(MarkOption::Flag(FlagOption::Tagged), Choice::Hide),
         &mut Tx::default(),
     );
     assert_eq!(state.browsing.order().visible().len(), 2);

@@ -106,7 +106,7 @@ fn discarding_shows_what_is_on_disk_in_the_grid_the_inspector_filters_and_search
     app.type_text(" late");
     app.press(Key::Escape);
     app.runtime.state.metadata.wait_for_saves();
-    app.click("filter-star-0");
+    app.click("filter-star-1");
     app.command_key('f');
     app.type_text("late");
     assert_eq!(app.visible_names(), ["a.jpg"]);

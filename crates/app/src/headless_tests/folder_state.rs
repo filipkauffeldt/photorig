@@ -111,7 +111,7 @@ fn a_folder_comes_back_with_its_selection_cursor_filters_and_search() {
     app.click("c10");
     app.click_holding("c14", shift());
     app.type_text("t");
-    app.click("filter-untagged");
+    app.click("filter-tagged");
     app.click("camera0");
     app.command_key('f');
     app.type_text("p01");
@@ -187,7 +187,7 @@ fn a_folder_opened_for_the_first_time_starts_on_its_first_photo_without_filters(
     let second = numbered_photo_folder(20);
     let mut app = open(&first);
     app.click("c5");
-    app.click("filter-untagged");
+    app.click("filter-tagged");
     app.click("camera0");
 
     open_in_app(&mut app, &second);
@@ -296,7 +296,7 @@ fn a_folder_closed_with_its_cross_and_opened_again_gets_its_place_back() {
     let second = lettered_photo_folder("uvw");
     let mut app = open(&first);
     click_photo_named(&mut app, "d.jpg");
-    app.click("filter-untagged");
+    app.click("filter-tagged");
     let filter = app.state().browsing.filter().clone();
     open_in_app(&mut app, &second);
 
@@ -331,7 +331,7 @@ fn a_folder_that_was_left_while_it_was_still_restoring_keeps_its_filters() {
     let first = numbered_photo_folder(30);
     let second = lettered_photo_folder("abc");
     let mut app = open(&first);
-    app.click("filter-untagged");
+    app.click("filter-tagged");
     app.click("camera0");
     let filter = app.state().browsing.filter().clone();
     open_in_app(&mut app, &second);
@@ -399,7 +399,7 @@ fn a_restart_brings_back_the_selection_cursor_filters_and_search() {
     app.click("c10");
     app.click_holding("c14", shift());
     app.type_text("t");
-    app.click("filter-untagged");
+    app.click("filter-tagged");
     app.click("camera0");
     app.command_key('f');
     app.type_text("p01");

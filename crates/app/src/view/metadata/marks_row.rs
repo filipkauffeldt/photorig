@@ -1,7 +1,7 @@
 use photorig_core::{Action, ColorLabel, ImageRecord, Rating};
 use rune::{El, el, row, text};
 
-use super::super::marks::{LABELS, MOST_STARS, mark_button, rejected_mark, tag_square};
+use super::super::marks::{LABELS, MOST_STARS, mark_button, rejected_mark, tag_flag};
 use crate::action_names::action_name;
 use crate::metadata::Shared;
 use crate::state::{AutoAdvance, State};
@@ -159,7 +159,7 @@ fn tag_button(tagged: bool, mixed: bool) -> El {
         size::TAG_BUTTON,
         action,
     )
-    .child(tag_square(tagged))
+    .child(tag_flag(tagged, size::FLAG))
 }
 
 fn compact_button(key: String, label: &str, width: f32, action: Action) -> El {

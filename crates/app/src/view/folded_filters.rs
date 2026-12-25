@@ -2,7 +2,7 @@ use rune::{El, Tx, col, el, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Placement, popover};
 
 use super::detail_filters::{DETAIL_FILTER_BUTTON, detail_filter_rows};
-use super::mark_filters::{clear_action, clear_slot, label_options, star_options, tag_options};
+use super::mark_filters::{MarkCells, clear_action, clear_slot, star_bounds};
 use crate::state::{Browsing, Filter, Overlay, Photos, State};
 use crate::theme::{colors, kit, size, space, type_};
 
@@ -10,8 +10,7 @@ const FILTER_BUTTON: &str = "filter-button";
 pub(super) const FILTER_POPOVER_CORNER: &str = "filter-popover-corner";
 
 pub(super) fn filter_button(filter: &Filter, overlay: &Overlay) -> El {
-    let hiding_groups =
-        filter.marks.groups_hiding_something() + filter.details.groups_hiding_something();
+    let hiding_groups = filter.marks.groups_in_use() + filter.details.groups_hiding_something();
     Button::new("Filter")
         .variant(ButtonVariant::Ghost)
         .control_size(ControlSize::Regular)
@@ -59,16 +58,17 @@ pub(super) fn filter_popover(state: &State) -> El {
 
 fn every_filter_row(photos: &Photos, browsing: &Browsing) -> [El; 4] {
     let filter = browsing.filter();
-    let tags_and_clear = row()
+    let cells = MarkCells::of_the_header(photos, filter);
+    let flags_and_clear = row()
         .w_full()
         .center_y()
-        .child(tag_options(photos, filter))
+        .child(cells.flags())
         .child(spacer())
         .child(clear_slot(filter));
     [
-        tags_and_clear,
-        star_options(photos, filter),
-        label_options(photos, filter),
+        flags_and_clear,
+        star_bounds(photos, filter),
+        cells.labels(),
         detail_filter_rows(photos, filter, browsing.range_inputs(), None),
     ]
 }

@@ -1,9 +1,33 @@
 use rune::Icon;
 
-pub(super) static TAG: Icon = Icon {
-    name: "tag",
+pub(super) static TAGGED_FLAG: Icon = Icon {
+    name: "tagged-flag",
+    view: 12.0,
+    body: r#"<path d="M1.5 11.25V1.25" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor"/><path d="M1.5 1.25H11L9.2 4.4L11 7.5H1.5Z" stroke-linejoin="round" stroke="currentColor" fill="currentColor"/>"#,
+};
+
+pub(super) static UNTAGGED_FLAG: Icon = Icon {
+    name: "untagged-flag",
+    view: 12.0,
+    body: r#"<path d="M1.5 11.25V1.25H11L9.2 4.4L11 7.5H1.5" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor"/>"#,
+};
+
+pub(super) static REJECTED_FLAG: Icon = Icon {
+    name: "rejected-flag",
+    view: 12.0,
+    body: r#"<path d="M1.5 11.25V1H11V8H1.5M4.75 3L7.75 6M7.75 3L4.75 6" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor"/>"#,
+};
+
+pub(super) static SLASH: Icon = Icon {
+    name: "slash",
     view: 16.0,
-    body: r#"<path d="M2.5 3.5V7.3L8.7 13.5L13.5 8.7L7.3 2.5H3.5C2.95 2.5 2.5 2.95 2.5 3.5Z" stroke-linejoin="round" stroke="currentColor"/><circle cx="5.4" cy="5.4" r="0.9" fill="currentColor"/>"#,
+    body: r#"<path d="M3 13L13 3" stroke-linecap="round" stroke="currentColor"/>"#,
+};
+
+pub(super) static SLASH_GAP: Icon = Icon {
+    name: "slash-gap",
+    view: 16.0,
+    body: r#"<path d="M3 13L13 3" stroke-width="2.2" stroke="currentColor"/>"#,
 };
 
 pub(super) static STAR: Icon = Icon {
@@ -12,10 +36,10 @@ pub(super) static STAR: Icon = Icon {
     body: r#"<path d="M8.00 2.20 L9.59 6.22 L13.90 6.48 L10.57 9.23 L11.64 13.42 L8.00 11.10 L4.36 13.42 L5.43 9.23 L2.10 6.48 L6.41 6.22Z" stroke-linejoin="round" stroke="currentColor"/>"#,
 };
 
-pub(super) static CIRCLE: Icon = Icon {
-    name: "circle",
+pub(super) static STAR_FILLED: Icon = Icon {
+    name: "star-filled",
     view: 16.0,
-    body: r#"<circle cx="8" cy="8" r="5.5" stroke="currentColor"/>"#,
+    body: r#"<path d="M8.00 2.20 L9.59 6.22 L13.90 6.48 L10.57 9.23 L11.64 13.42 L8.00 11.10 L4.36 13.42 L5.43 9.23 L2.10 6.48 L6.41 6.22Z" stroke-linejoin="round" stroke="currentColor" fill="currentColor"/>"#,
 };
 
 pub(super) static INFO: Icon = Icon {
