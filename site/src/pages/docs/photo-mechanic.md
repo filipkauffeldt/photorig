@@ -8,7 +8,7 @@ PhotoRig is built around the same folder-based ingest, culling, captioning, and 
 
 ## What works right away
 
-- **XMP sidecars and embedded metadata:** PhotoRig reads and writes `<basename>.xmp` sidecars next to RAW files and embeds XMP and IPTC-IIM metadata inside JPEG, DNG, TIFF and Photoshop files.
+- **XMP sidecars and embedded metadata:** PhotoRig reads and writes `<basename>.xmp` sidecars next to RAW files and embeds XMP and IPTC-IIM metadata inside JPEG, DNG, TIFF and Photoshop files, and XMP inside PNG files.
 - **Tags, ratings, and color labels:** Uses `photomechanic:Tagged`, `xmp:Rating`, and `xmp:Label`, so selects made in one application appear in the other.
 - **Crop and straighten:** Crops and straightening write as Lightroom crop settings (`crs:`) without altering the original pixels. See [Crop and straighten](/docs/browsing-and-culling#crop-and-straighten).
 - **IPTC templates (`.xmp`):** Compatible with Photo Mechanic `.xmp` metadata templates, which can be loaded and applied directly during ingest or in the library. See [Templates and code replacements](/docs/templates-and-codes).

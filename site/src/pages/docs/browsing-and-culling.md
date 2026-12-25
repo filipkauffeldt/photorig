@@ -34,7 +34,7 @@ Press <kbd data-windows="Tab" data-mac="Tab">Tab</kbd> to hide or restore both s
 
 PhotoRig opens camera RAW files (NEF, NRW, CR2, CR3, ARW, DNG, ORF, PEF, RAF, RW2, and SRW) and JPEGs directly. Other formats in open folders behave as follows:
 
-- **TIFF, PNG, and Photoshop (`.tif`, `.tiff`, `.png`, `.psd`, `.psb`):** Listed as standalone photos (PSD/PSB files use the preview saved with **Maximize Compatibility**). The metadata of a TIFF or Photoshop file is written into the file; a PNG gets an `.xmp` sidecar and is not changed.
+- **TIFF, PNG, and Photoshop (`.tif`, `.tiff`, `.png`, `.psd`, `.psb`):** Listed as standalone photos (PSD/PSB files use the preview saved with **Maximize Compatibility**). Their metadata is written into the file.
 - **HEIF (`.hif`, `.heif`, `.heic`) and HDR PQ RAW:** PhotoRig does not decode HEVC, so these show a camera thumbnail or placeholder tile. A HEIF beside a RAW with the same name pairs with it unless a JPEG is also present.
 - **Videos:** Listed alongside photos so you can rate, caption, rename, copy, and upload them, showing any camera-stored thumbnail and duration (no playback, zoom, rotate, or crop).
 - **Unsupported files:** Hidden from the grid and counted in the footer, with file types shown on hover.
@@ -67,7 +67,7 @@ Press <kbd data-windows="Shift" data-mac="⇧">Shift</kbd> <kbd data-windows="C"
 
 ## Tagging, ratings, and color labels
 
-Marks write immediately to XMP sidecars for RAW files and into JPEG, DNG, TIFF and Photoshop files, using Photo Mechanic conventions. Every mark supports undo with <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="Z" data-mac="Z">Z</kbd>.
+Marks write immediately to XMP sidecars for RAW files and into JPEG, DNG, TIFF, PNG and Photoshop files, using Photo Mechanic conventions. Every mark supports undo with <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="Z" data-mac="Z">Z</kbd>.
 
 | Action | Shortcut |
 | --- | --- |

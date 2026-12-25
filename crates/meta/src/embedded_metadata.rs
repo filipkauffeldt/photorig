@@ -1,4 +1,4 @@
-//! The metadata of a DNG, TIFF, PSD or PSB: read from inside it with its sidecar standing over
+//! The metadata of a DNG, TIFF, PNG, PSD or PSB: read from inside it with its sidecar standing over
 //! that, and written into it, after which the sidecar gives up what was written.
 
 use std::fs::{self, File};
@@ -24,6 +24,7 @@ use crate::photo::{
     read_xmp_file_document, reject_a_new_unparseable_date,
 };
 use crate::photomechanic::PHOTORIG_NAMESPACE;
+use crate::png::{blocks_of_a_png, plan_png_rewrite, rewrite_png_file, rewritten_png};
 use crate::psd::{blocks_of_a_psd, plan_psd_rewrite, rewrite_psd_file, rewritten_psd};
 use crate::psir::{block_with_copies, resource_spans};
 use crate::tiff::{
@@ -56,7 +57,7 @@ const TAGS_SAYING_A_FIELD_AGAIN: [(u16, FieldName); 3] = [
 // ImageJ, OME-TIFF and tifffile keep what a picture's pages mean in ImageDescription.
 const PROGRAM_RECORD_STARTS: [&[u8]; 4] = [b"ImageJ=", b"<?xml", b"<OME", b"{\"shape\""];
 
-/// Whether a file of this name takes its metadata inside, as a DNG, TIFF, PSD or PSB does.
+/// Whether a file of this name takes its metadata inside, as a DNG, TIFF, PNG, PSD or PSB does.
 pub fn is_written_into(path: &Path) -> bool {
     FileKind::of(path).is_some()
 }
@@ -112,6 +113,9 @@ pub fn copy_with_metadata_inside(
             composed_blocks(file, existing, kind, &beside, &edit)
         }),
         FileKind::Dng | FileKind::Tiff => rewritten_tiff(bytes, |file, existing| {
+            composed_blocks(file, existing, kind, &beside, &edit)
+        }),
+        FileKind::Png => rewritten_png(bytes, |file, existing| {
             composed_blocks(file, existing, kind, &beside, &edit)
         }),
     };
@@ -187,6 +191,9 @@ pub fn takes_metadata_inside(path: &Path) -> bool {
         }
         FileKind::Dng | FileKind::Tiff => {
             plan_rewrite(&mut file, |_, existing| reading_every_block(existing)).map(drop)
+        }
+        FileKind::Png => {
+            plan_png_rewrite(&mut file, |_, existing| reading_every_block(existing)).map(drop)
         }
     };
     planned.is_ok()
@@ -333,7 +340,9 @@ pub(crate) fn change_embedded_metadata(
 ) -> Result<()> {
     match kind {
         FileKind::Dng => change_dng_metadata(path, sidecar, change),
-        FileKind::Tiff | FileKind::Photoshop => change_picture_metadata(path, sidecar, change),
+        FileKind::Tiff | FileKind::Photoshop | FileKind::Png => {
+            change_picture_metadata(path, sidecar, change)
+        }
     }
 }
 
@@ -399,7 +408,9 @@ pub(crate) fn write_embedded_metadata(
         .without(MetadataPart::Crop);
     match kind {
         FileKind::Dng => save_into_file(path, sidecar, kind, &EmbeddedEdit::of(change)),
-        FileKind::Tiff | FileKind::Photoshop => change_picture_metadata(path, sidecar, &change),
+        FileKind::Tiff | FileKind::Photoshop | FileKind::Png => {
+            change_picture_metadata(path, sidecar, &change)
+        }
     }
 }
 
@@ -431,7 +442,9 @@ pub(crate) fn write_embedded_capture_dates(
     };
     match kind {
         FileKind::Dng => save_into_file(path, sidecar, kind, &edit),
-        FileKind::Tiff | FileKind::Photoshop => save_or_keep_beside(path, sidecar, &edit),
+        FileKind::Tiff | FileKind::Photoshop | FileKind::Png => {
+            save_or_keep_beside(path, sidecar, &edit)
+        }
     }
 }
 
@@ -451,6 +464,7 @@ fn blocks_held_in(file: &mut (impl Read + Seek), kind: FileKind) -> Result<HeldB
     match kind {
         FileKind::Photoshop => blocks_of_a_psd(file),
         FileKind::Dng | FileKind::Tiff => blocks_of(file),
+        FileKind::Png => blocks_of_a_png(file),
     }
 }
 
@@ -505,6 +519,7 @@ pub(crate) fn save_into_file_overwriting_through<Writable: Storage>(
             })
         }
         FileKind::Dng | FileKind::Tiff => rewrite_tiff_file(path, compose),
+        FileKind::Png => rewrite_png_file(path, compose),
     };
     // why: nothing was written over, so another program's save must not be covered by ours
     if is_stood_in && matches!(saved, Err(MetaError::FileChanged)) {
@@ -647,7 +662,7 @@ fn composed_blocks(
         .transpose()?;
     let repeats = match kind {
         FileKind::Dng => Repeats::new(),
-        FileKind::Tiff | FileKind::Photoshop => {
+        FileKind::Tiff | FileKind::Photoshop | FileKind::Png => {
             repeats_in_step(existing, edit, &after, &xmp_packet, &iim_block)?
         }
     };
@@ -659,11 +674,12 @@ fn composed_blocks(
     })
 }
 
-// A DNG gets no IPTC it did not have; a picture does, as a JPEG does.
+// A DNG gets no IPTC it did not have, and a PNG none at all; a TIFF or PSD does, as a JPEG does.
 fn held_iim(existing: &HeldBlocks, kind: FileKind) -> Option<&[u8]> {
     match kind {
         FileKind::Dng => existing.iim(kind),
         FileKind::Tiff | FileKind::Photoshop => Some(existing.iim(kind).unwrap_or_default()),
+        FileKind::Png => None,
     }
 }
 
@@ -683,7 +699,7 @@ fn orientation_to_state(
             stated.filter(|&turned| existing.orientation.is_some_and(|held| held != turned))
         }
         // why: undoing the turn of a picture that had none states no orientation, which is upright
-        FileKind::Tiff | FileKind::Photoshop => {
+        FileKind::Tiff | FileKind::Photoshop | FileKind::Png => {
             Some(stated.unwrap_or(UPRIGHT)).filter(|&turned| existing.orientation != Some(turned))
         }
     }

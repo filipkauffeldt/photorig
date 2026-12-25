@@ -12,6 +12,8 @@ A TIFF that cannot be rewritten safely is left exactly as it was, and the change
 
 Photoshop files (`.psd`, `.psb`) take their metadata inside in the same way. Layers, masks, channels, profiles and the picture stay byte for byte. Ratings, color labels and turns are usually written over the few bytes that change, which is quick at any size. A caption, keywords or other text write a whole new copy beside the file and put it in place once it is complete, so such a save needs as much free space as the file takes and, for a large file, some seconds; other changes wait their turn meanwhile. Save and close the file in Photoshop first, as for a TIFF. A file that is read-only, damaged or cut off, or on a disk without room for the copy, is left as it was and gets the sidecar. A turned picture shows turned in Photoshop only if the file already holds camera data, as files saved by Photoshop do.
 
+PNG files take their metadata inside as XMP alone, which is all Adobe programs read from one. The picture and everything else in the file stay byte for byte, and every save, a rating too, writes a whole new copy. A turn goes into the file's camera data as well where it has some. A file that cannot be rewritten safely gets the sidecar, as for a Photoshop file.
+
 ## Metadata panel
 
 At the top of the panel, info rows show File, Size, Taken, Camera, Lens, Exposure, Focal, Rating, and a histogram with highlight and shadow clipping marks. You can hide individual rows in **Settings → Display → Info**.
