@@ -61,7 +61,8 @@ jobs:
       # Before the version is stamped, so the cache key changes only with the dependencies.
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: macos-packages
+          shared-key: macos-release
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-packager@0.11.8
@@ -154,7 +155,8 @@ jobs:
       - uses: ilammy/setup-nasm@v1
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: windows-packages
+          shared-key: windows-release
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-packager@0.11.8
@@ -226,7 +228,8 @@ jobs:
             rpm xvfb xauth mesa-vulkan-drivers libvulkan1 libxkbcommon-x11-0 imagemagick
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: linux-packages
+          shared-key: linux-release
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-packager@0.11.8,cargo-generate-rpm@0.21.1
