@@ -2,7 +2,7 @@ use rune::{El, Tx, col, el, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Placement, popover};
 
 use super::detail_filters::{DETAIL_FILTER_BUTTON, detail_filter_rows};
-use super::mark_filters::{MarkCells, clear_action, clear_slot, lowest_rating_stars};
+use super::mark_filters::{MarkCells, clear_action, clear_slot, star_bounds};
 use crate::state::{Browsing, Filter, Overlay, Photos, State};
 use crate::theme::{colors, kit, size, space, type_};
 
@@ -67,7 +67,7 @@ fn every_filter_row(photos: &Photos, browsing: &Browsing) -> [El; 4] {
         .child(clear_slot(filter));
     [
         flags_and_clear,
-        lowest_rating_stars(photos, filter),
+        star_bounds(photos, filter),
         cells.labels(),
         detail_filter_rows(photos, filter, browsing.range_inputs(), None),
     ]

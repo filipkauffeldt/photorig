@@ -104,6 +104,20 @@ fn a_star_shows_that_rating_and_up() {
 }
 
 #[test]
+fn a_right_click_on_a_star_shows_only_photos_with_fewer() {
+    let mut app = marked_app();
+
+    app.right_click("filter-star-5");
+    assert_eq!(app.state().browsing.order().len(), 39);
+    assert!(!app.state().browsing.order().contains(1));
+    app.right_click("filter-star-1");
+    assert_eq!(app.state().browsing.order().len(), 38);
+    app.right_click("filter-star-1");
+
+    assert_eq!(app.state().browsing.order().len(), 40);
+}
+
+#[test]
 fn the_rejected_flag_shows_or_hides_rejected_photos() {
     let mut app = marked_app();
     app.click("c0");

@@ -46,6 +46,7 @@ pub(crate) const SCENES: &[Scene] = &[
     ("tab", show_grid_without_panels),
     ("zoom", show_zoomed_single_view),
     ("filtered", show_filtered_grid),
+    ("few-stars", show_few_stars),
     ("filter-popover", show_filter_popover),
     ("compare", show_comparison),
     ("keyboard", show_keyboard_settings),
@@ -436,6 +437,11 @@ fn show_filtered_grid(state: &mut State) {
     mark_the_first_photos(state);
     state.change_mark_filter(|marks| marks.toggle_at_least(3), &mut Tx::default());
     state.select(state.browsing.order().first().unwrap_or(0));
+}
+
+fn show_few_stars(state: &mut State) {
+    mark_the_first_photos(state);
+    state.change_mark_filter(|marks| marks.toggle_below(3), &mut Tx::default());
 }
 
 fn show_filter_popover(state: &mut State) {

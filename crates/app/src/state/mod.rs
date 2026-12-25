@@ -172,7 +172,7 @@ pub(crate) use inspector::Inspector;
 pub(crate) use loupe::Loupe;
 pub(crate) use mark_filter::{
     Choice, FLAG_OPTIONS, FlagOption, LABEL_OPTIONS, LabelOption, MarkFilter, MarkOption, Picks,
-    RATING_OPTIONS, Standing, rating_position, unrejected_ratings,
+    RATING_OPTIONS, Standing, StarBound, rating_position, unrejected_ratings,
 };
 pub(crate) use metadata_tools::{
     EditorStep, MetadataTools, TemplateChoice, TemplateEditor, TemplatePickerPurpose,

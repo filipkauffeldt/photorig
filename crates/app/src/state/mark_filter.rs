@@ -176,6 +176,18 @@ fn at_least(stars: u8) -> Picks<RATING_OPTIONS> {
     }))
 }
 
+fn below(stars: u8) -> Picks<RATING_OPTIONS> {
+    Picks::AllExcept(std::array::from_fn(|position| {
+        position >= usize::from(stars)
+    }))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StarBound {
+    AtLeast(u8),
+    Below(u8),
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct MarkFilter {
     pub(crate) flags: Picks<FLAG_OPTIONS>,
@@ -244,11 +256,22 @@ impl MarkFilter {
     }
 
     pub(crate) fn toggle_at_least(&mut self, stars: u8) {
-        self.ratings = toggled_to(self.ratings, at_least(stars));
+        self.ratings = match self.star_bound() {
+            Some(StarBound::Below(bound)) if bound == stars => Picks::default(),
+            _ => toggled_to(self.ratings, at_least(stars)),
+        };
     }
 
-    pub(crate) fn lowest_rating(&self) -> Option<u8> {
-        (1..=MOST_STARS as u8).find(|&stars| self.ratings == at_least(stars))
+    pub(crate) fn toggle_below(&mut self, stars: u8) {
+        self.ratings = toggled_to(self.ratings, below(stars));
+    }
+
+    pub(crate) fn star_bound(&self) -> Option<StarBound> {
+        (1..=MOST_STARS as u8).find_map(|stars| match self.ratings {
+            ratings if ratings == at_least(stars) => Some(StarBound::AtLeast(stars)),
+            ratings if ratings == below(stars) => Some(StarBound::Below(stars)),
+            _ => None,
+        })
     }
 
     pub(crate) fn toggle_tagged_only(&mut self) {
@@ -409,6 +432,30 @@ mod tests {
         assert!(filter.shows(&photo(Rating::REJECTED, None, false)));
         assert!(filter.shows(&photo(stars(3), None, false)));
         assert!(!filter.shows(&photo(stars(2), None, false)));
+    }
+
+    #[test]
+    fn fewer_stars_than_a_bound_shows_the_unrated_and_rejected_too() {
+        let mut filter = MarkFilter::default();
+        filter.toggle_below(2);
+
+        assert!(filter.shows(&photo(stars(1), None, false)));
+        assert!(filter.shows(&photo(stars(0), None, false)));
+        assert!(filter.shows(&photo(Rating::REJECTED, None, false)));
+        assert!(!filter.shows(&photo(stars(2), None, false)));
+        assert!(!filter.shows(&photo(stars(5), None, false)));
+    }
+
+    #[test]
+    fn choosing_the_same_star_either_way_clears_an_upper_bound() {
+        let choices: [fn(&mut MarkFilter, u8); 2] =
+            [MarkFilter::toggle_below, MarkFilter::toggle_at_least];
+        for choose in choices {
+            let mut filter = MarkFilter::default();
+            filter.toggle_below(3);
+            choose(&mut filter, 3);
+            assert_eq!(filter, MarkFilter::default());
+        }
     }
 
     #[test]

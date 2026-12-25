@@ -4,7 +4,6 @@ use rune::Key;
 
 use super::undo_marks::{caption_of, five_photos, marks_shown, redo, undo};
 use super::*;
-use crate::state::{Choice, MarkOption};
 
 fn captioned_on_disk(folder: &TempDir, name: &str, caption: &str) {
     let metadata = PhotoMetadata {
@@ -95,11 +94,7 @@ fn undo_puts_a_photo_back_in_its_place_under_a_rating_sort_and_filter() {
         app.type_text(stars);
     }
     app.choose_sort("sort-rating");
-    app.runtime.update(|state, transaction| {
-        let five_stars = MarkOption::Rating(Rating::new(5).unwrap());
-        state.change_mark_filter(|marks| marks.choose(five_stars, Choice::Hide), transaction);
-    });
-    app.settle();
+    app.right_click("filter-star-5");
     app.click("c1");
     let in_place = app.visible_names();
 

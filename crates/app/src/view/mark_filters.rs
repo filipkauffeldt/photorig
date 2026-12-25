@@ -8,7 +8,7 @@ use super::stops::ringed;
 use crate::saved_filters::{flag_name, label_name};
 use crate::state::{
     Choice, Filter, FlagOption, LabelOption, MarkFilter, MarkOption, Overlay, Photos, Standing,
-    State, rating_position, unrejected_ratings,
+    StarBound, State, rating_position, unrejected_ratings,
 };
 use crate::theme::{self, colors, size, space, type_};
 
@@ -118,7 +118,7 @@ pub(super) fn mark_filters(photos: &Photos, filter: &Filter, overlay: &Overlay) 
         .center_y()
         .child(cells.flags())
         .child(divider())
-        .child(lowest_rating_stars(photos, filter))
+        .child(star_bounds(photos, filter))
         .child(divider())
         .child(cells.labels())
         .child(divider())
@@ -157,44 +157,70 @@ pub(super) fn clear_action(key: &str, shown: bool, clear: fn(&mut State, &mut Tx
     }
 }
 
-pub(super) fn lowest_rating_stars(photos: &Photos, filter: &Filter) -> El {
+pub(super) fn star_bounds(photos: &Photos, filter: &Filter) -> El {
     let stars = unrejected_ratings()
         .filter(|rating| rating.stars() > 0)
-        .map(|rating| lowest_rating_star(photos, &filter.marks, rating));
+        .map(|rating| star_bound_button(photos, &filter.marks, rating));
     row().center_y().children(stars)
 }
 
-fn lowest_rating_star(photos: &Photos, marks: &MarkFilter, rating: Rating) -> El {
+fn star_bound_button(photos: &Photos, marks: &MarkFilter, rating: Rating) -> El {
     let stars = rating.stars();
-    let filled = match marks.lowest_rating() {
-        Some(lowest) => stars <= lowest,
-        None => marks.standing(MarkOption::Rating(rating)) == Standing::Picked,
+    let by_stars = &photos.counts().by_stars;
+    let (fewer, this_and_up) = by_stars.split_at(rating_position(rating));
+    let is_upper_bound = marks.star_bound() == Some(StarBound::Below(stars));
+    let (name, count) = match is_upper_bound {
+        true => (fewer_stars_name(stars), fewer.iter().sum()),
+        false => (stars_and_up_name(stars), this_and_up.iter().sum()),
     };
-    let (glyph, ink) = match (filled, marks.ratings.is_unused()) {
-        (true, _) => (&glyphs::STAR_FILLED, colors().text),
-        (false, true) => (&glyphs::STAR, colors().muted),
-        (false, false) => (&glyphs::STAR, colors().line_dim),
+    let standing = star_standing(marks, rating);
+    let (glyph, ink) = match standing {
+        Standing::Picked => (&glyphs::STAR_FILLED, colors().text),
+        Standing::Shown | Standing::Hidden => (&glyphs::STAR, colors().muted),
+        Standing::PassedOver => (&glyphs::STAR, colors().line_dim),
     };
-    let name = match stars {
-        1 => "1 star and up".to_owned(),
-        5 => "5 stars".to_owned(),
-        _ => format!("{stars} stars and up"),
-    };
-    let count = photos.counts().by_stars[rating_position(rating)..]
-        .iter()
-        .sum();
     let star = el()
         .key(format!("filter-star-{stars}"))
         .size(size::FILTER_STAR, size::FILTER_CELL)
         .center()
         .child(icon(glyph, size::ICON).color(ink))
+        .children((standing == Standing::Hidden).then(slash))
         .role("button")
         .label(name.clone())
         .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.change_mark_filter(|marks| marks.toggle_at_least(stars), transaction);
+        })
+        .on_secondary_press(move |state: &mut State, _, transaction: &mut Tx| {
+            transaction.instant();
+            state.change_mark_filter(|marks| marks.toggle_below(stars), transaction);
         });
     with_count(star, name, count)
+}
+
+fn star_standing(marks: &MarkFilter, rating: Rating) -> Standing {
+    let stars = rating.stars();
+    match marks.star_bound() {
+        Some(StarBound::AtLeast(fewest)) if stars <= fewest => Standing::Picked,
+        Some(StarBound::AtLeast(_)) => Standing::PassedOver,
+        Some(StarBound::Below(bound)) if stars > bound => Standing::PassedOver,
+        _ => marks.standing(MarkOption::Rating(rating)),
+    }
+}
+
+fn stars_and_up_name(stars: u8) -> String {
+    match stars {
+        1 => "1 star and up".to_owned(),
+        5 => "5 stars".to_owned(),
+        _ => format!("{stars} stars and up"),
+    }
+}
+
+fn fewer_stars_name(stars: u8) -> String {
+    match stars {
+        1 => "No stars".to_owned(),
+        _ => format!("Fewer than {stars} stars"),
+    }
 }
 
 fn with_count(control: El, name: String, count: usize) -> El {

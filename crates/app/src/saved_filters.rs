@@ -2,8 +2,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::saved_marks::{self, SavedChecks, SavedMarks};
 use crate::state::{
-    DetailFilters, Filter, FlagOption, LabelOption, MarkFilter, MarkOption, Standing, UploadMark,
-    unrejected_ratings,
+    DetailFilters, Filter, FlagOption, LabelOption, MarkFilter, MarkOption, Standing, StarBound,
+    UploadMark, unrejected_ratings,
 };
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -155,6 +155,9 @@ fn joined_names(marks: &MarkFilter, options: &[(MarkOption, &str)]) -> Option<St
 }
 
 fn star_summary(marks: &MarkFilter) -> Option<String> {
+    if let Some(StarBound::Below(stars)) = marks.star_bound() {
+        return Some(format!("Under {stars}★"));
+    }
     let stars_of = |standing| {
         let stars: Vec<u8> = unrejected_ratings()
             .filter(|&rating| marks.standing(MarkOption::Rating(rating)) == standing)
@@ -239,6 +242,17 @@ mod tests {
             saved_filter.summary(),
             "NIKON Z 6 · Tagged · 4–5★ · Unsent · \"derby\""
         );
+    }
+
+    #[test]
+    fn a_filter_for_fewer_stars_is_summed_up_by_its_bound() {
+        let mut filter = Filter::default();
+        filter.marks.toggle_below(2);
+
+        let saved_filter = SavedFilter::from_filter("Weak".to_owned(), &filter);
+
+        assert_eq!(saved_filter.summary(), "Under 2★");
+        assert_eq!(saved_filter.to_filter(), filter);
     }
 
     #[test]
