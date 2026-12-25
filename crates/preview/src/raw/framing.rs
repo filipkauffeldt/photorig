@@ -92,7 +92,8 @@ fn centred_framing(
     let frame_side =
         |length: u32, margin: u32| Some(f64::from(length.checked_add(margin.checked_mul(2)?)?));
     let (across, down) = (frame_side(width, left)?, frame_side(height, top)?);
-    let (preview_width, preview_height) = pixel_size::largest_jpeg_size(previews)?;
+    let (preview_width, preview_height) =
+        pixel_size::plausible(pixel_size::largest_jpeg_size(previews))?;
     let shapes = (f64::from(preview_width) / f64::from(preview_height)) / (across / down);
     // why: a preview of another shape is already cut, or is not of this frame
     if (shapes - 1.0).abs() > SAME_SHAPE_WITHIN {
@@ -105,4 +106,24 @@ fn centred_framing(
         (left + f64::from(width)) / across,
         (top + f64::from(height)) / down,
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{PreviewFormat, PreviewKind};
+    use super::*;
+
+    #[test]
+    fn a_preview_of_no_size_cannot_vouch_for_a_framing() {
+        let sizeless = Preview {
+            kind: PreviewKind::PreviewBox,
+            format: PreviewFormat::Jpeg,
+            file_offset: 0,
+            byte_length: 0,
+            width: 0,
+            height: 0,
+        };
+
+        assert_eq!(centred_framing((4000, 4000), (1000, 0), &[sizeless]), None);
+    }
 }
