@@ -11,17 +11,17 @@ use crate::atomic_replace::replace_file_with_bytes;
 use crate::capture_time::{StoredCaptureDates, states_a_capture_date};
 use crate::change::{MetadataChange, MetadataPart};
 use crate::crop::{Crop, is_already_in_the_pixels};
-use crate::dng::{DngBlocks, blocks_of, read_dng_blocks};
 use crate::dng_crop::{
     DngCropRefusal, check_that_the_preview_takes_a_crop, state_that_the_preview_is_whole,
 };
-use crate::dng_rewrite::{NewBlocks, rewrite_dng_file, rewritten_dng};
 use crate::error::{MetaError, Result};
 use crate::paths::{another_raw_shares_the_sidecar, is_dng_path, sidecar_path_for};
 use crate::photo::{
     changed_iim_block, fill_fields_missing_in_xmp, merge_change, read_xmp_file_document,
     reject_a_new_unparseable_date,
 };
+use crate::tiff::{TiffBlocks, blocks_of, read_dng_blocks};
+use crate::tiff_rewrite::{NewBlocks, rewrite_tiff_file, rewritten_tiff};
 use crate::xml::XmlElement;
 use crate::xmp::{
     PhotoMetadata, RATING_PROPERTY, has_property, new_document, overlay_sidecar, parse_xmp,
@@ -30,18 +30,18 @@ use crate::xmp::{
 
 /// What a copy of a card's DNG and of its sidecar should hold; `None` keeps the card's bytes.
 #[derive(Debug, Default, PartialEq, Eq)]
-pub struct DngCopy {
+pub struct TiffCopy {
     pub file: Option<Vec<u8>>,
     pub card_sidecar: Option<Vec<u8>>,
 }
 
 #[derive(Default)]
-struct DngEdit<'a> {
+struct TiffEdit<'a> {
     change: MetadataChange,
     capture_dates: Option<&'a StoredCaptureDates>,
 }
 
-impl DngEdit<'_> {
+impl TiffEdit<'_> {
     fn of(change: MetadataChange) -> Self {
         Self {
             change,
@@ -55,11 +55,11 @@ impl DngEdit<'_> {
 }
 
 /// Puts the metadata `desired` makes of what the DNG shows into a copy of it held in memory.
-pub fn dng_copy_with_metadata(
+pub fn tiff_copy_with_metadata(
     dng: &[u8],
     card_sidecar: Option<&[u8]>,
     desired: impl FnOnce(PhotoMetadata) -> PhotoMetadata,
-) -> Result<DngCopy> {
+) -> Result<TiffCopy> {
     let sidecar = card_sidecar
         .map(|packet| parse_xmp(&String::from_utf8_lossy(packet)))
         .transpose()?;
@@ -68,12 +68,12 @@ pub fn dng_copy_with_metadata(
         overlay_sidecar(&mut shown, sidecar);
     }
     let change = MetadataChange::between(&shown.clone(), &desired(shown));
-    let edit = DngEdit::of(change.without(MetadataPart::Crop));
+    let edit = TiffEdit::of(change.without(MetadataPart::Crop));
     if edit.is_empty() {
-        return Ok(DngCopy::default());
+        return Ok(TiffCopy::default());
     }
     let beside = sidecar.clone().unwrap_or_else(new_document);
-    let file = rewritten_dng(dng, |file, existing| {
+    let file = rewritten_tiff(dng, |file, existing| {
         composed_blocks(file, existing, &beside, &edit)
     })?;
     let card_sidecar = sidecar.and_then(|held| {
@@ -81,7 +81,7 @@ pub fn dng_copy_with_metadata(
         drop_what_the_dng_now_holds(&mut document, &edit);
         (document != held).then(|| serialize_packet(&document).into_bytes())
     });
-    Ok(DngCopy { file, card_sidecar })
+    Ok(TiffCopy { file, card_sidecar })
 }
 
 /// Whether the XMP inside a DNG rates it, if only to say it has no rating.
@@ -124,7 +124,7 @@ pub fn crop_kept_off_the_dng_preview(dng: &Path) -> Option<Crop> {
 
 struct StatedOfADng {
     metadata: PhotoMetadata,
-    blocks: DngBlocks,
+    blocks: TiffBlocks,
     beside: XmlElement,
 }
 
@@ -153,7 +153,7 @@ impl StatedOfADng {
 
 fn check_the_crop(
     dng: &mut (impl Read + Seek),
-    blocks: &DngBlocks,
+    blocks: &TiffBlocks,
     beside: &XmlElement,
     stated: Option<Crop>,
 ) -> std::result::Result<(), DngCropRefusal> {
@@ -169,12 +169,12 @@ pub(crate) fn change_dng_metadata(
     sidecar: &Path,
     change: &MetadataChange,
 ) -> Result<()> {
-    match save_into_dng(dng, sidecar, &DngEdit::of(change.clone())) {
+    match save_into_dng(dng, sidecar, &TiffEdit::of(change.clone())) {
         // why: the save queue puts a failed change in front of every later one of the file, so
         // what came with the refused crop has to be saved without it
         Err(MetaError::DngCropRefused(refusal)) => {
             let rest = change.clone().without(MetadataPart::Crop);
-            save_into_dng(dng, sidecar, &DngEdit::of(rest))?;
+            save_into_dng(dng, sidecar, &TiffEdit::of(rest))?;
             Err(refusal.into())
         }
         saved => saved,
@@ -187,7 +187,7 @@ pub(crate) fn write_dng_metadata(
     metadata: &PhotoMetadata,
 ) -> Result<()> {
     let change = MetadataChange::between(&read_dng_metadata(dng, sidecar)?, metadata);
-    let edit = DngEdit::of(change.without(MetadataPart::Crop));
+    let edit = TiffEdit::of(change.without(MetadataPart::Crop));
     save_into_dng(dng, sidecar, &edit)
 }
 
@@ -212,14 +212,14 @@ pub(crate) fn write_dng_capture_dates(
     let shown = read_dng_metadata(dng, sidecar)?;
     let mut dated = shown.clone();
     dated.fields.date_created = dates.photoshop_date_created.clone();
-    let edit = DngEdit {
+    let edit = TiffEdit {
         capture_dates: Some(dates),
-        ..DngEdit::of(MetadataChange::between(&shown, &dated))
+        ..TiffEdit::of(MetadataChange::between(&shown, &dated))
     };
     save_into_dng(dng, sidecar, &edit)
 }
 
-fn metadata_inside(blocks: &DngBlocks) -> PhotoMetadata {
+fn metadata_inside(blocks: &TiffBlocks) -> PhotoMetadata {
     let mut metadata = blocks
         .xmp_document()
         .map(|document| read_metadata(&document))
@@ -235,13 +235,13 @@ fn metadata_inside(blocks: &DngBlocks) -> PhotoMetadata {
 
 // The sidecar is read first, so that a damaged one stops the save before the DNG changes, and
 // written last, so that it keeps winning until the DNG holds the values.
-fn save_into_dng(dng: &Path, sidecar: &Path, edit: &DngEdit) -> Result<()> {
+fn save_into_dng(dng: &Path, sidecar: &Path, edit: &TiffEdit) -> Result<()> {
     if edit.is_empty() {
         return Ok(());
     }
     let sidecar_after = sidecar_after_the_save(dng, sidecar, edit)?;
     let beside = read_xmp_file_document(sidecar)?;
-    rewrite_dng_file(dng, |file, existing| {
+    rewrite_tiff_file(dng, |file, existing| {
         composed_blocks(file, existing, &beside, edit)
     })?;
     if let Some(document) = sidecar_after {
@@ -253,7 +253,7 @@ fn save_into_dng(dng: &Path, sidecar: &Path, edit: &DngEdit) -> Result<()> {
 fn sidecar_after_the_save(
     dng: &Path,
     sidecar: &Path,
-    edit: &DngEdit,
+    edit: &TiffEdit,
 ) -> Result<Option<XmlElement>> {
     if !sidecar.exists() {
         return Ok(None);
@@ -268,7 +268,7 @@ fn sidecar_after_the_save(
     Ok((document != held).then_some(document))
 }
 
-fn drop_what_the_dng_now_holds(sidecar: &mut XmlElement, edit: &DngEdit) {
+fn drop_what_the_dng_now_holds(sidecar: &mut XmlElement, edit: &TiffEdit) {
     for part in edit.change.parts() {
         remove_part(sidecar, part);
     }
@@ -277,7 +277,7 @@ fn drop_what_the_dng_now_holds(sidecar: &mut XmlElement, edit: &DngEdit) {
     }
 }
 
-fn update_what_the_sidecar_states(sidecar: &mut XmlElement, edit: &DngEdit) {
+fn update_what_the_sidecar_states(sidecar: &mut XmlElement, edit: &TiffEdit) {
     let stated = edit.change.only(|part| states_part(sidecar, part));
     let dates = edit
         .capture_dates
@@ -290,9 +290,9 @@ fn update_what_the_sidecar_states(sidecar: &mut XmlElement, edit: &DngEdit) {
 
 fn composed_blocks(
     dng: &mut (impl Read + Seek),
-    existing: &DngBlocks,
+    existing: &TiffBlocks,
     beside: &XmlElement,
-    edit: &DngEdit,
+    edit: &TiffEdit,
 ) -> Result<NewBlocks> {
     let held = existing.whole_xmp_document()?.unwrap_or_else(new_document);
     let held_iim = existing
@@ -336,7 +336,7 @@ fn composed_blocks(
     })
 }
 
-fn edited_document(mut document: XmlElement, edit: &DngEdit) -> XmlElement {
+fn edited_document(mut document: XmlElement, edit: &TiffEdit) -> XmlElement {
     merge_change(&mut document, &edit.change);
     // why: a stated 0 keeps a camera's own rating from showing again after it was cleared
     if edit.change.changes(MetadataPart::Rating) && !has_property(&document, RATING_PROPERTY) {
@@ -351,13 +351,13 @@ fn edited_document(mut document: XmlElement, edit: &DngEdit) -> XmlElement {
 
 fn packet_that_reads_back(document: &XmlElement) -> Result<Vec<u8>> {
     let packet = serialize_packet(document);
-    let read_back = parse_xmp(&packet).map_err(|_| MetaError::DngWriteUnverified)?;
+    let read_back = parse_xmp(&packet).map_err(|_| MetaError::WriteUnverified)?;
     match read_metadata(&read_back) == read_metadata(document) {
         true => Ok(packet.into_bytes()),
-        false => Err(MetaError::DngWriteUnverified),
+        false => Err(MetaError::WriteUnverified),
     }
 }
 
 #[cfg(test)]
-#[path = "dng_metadata_tests.rs"]
+#[path = "tiff_metadata_tests.rs"]
 mod tests;

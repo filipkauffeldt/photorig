@@ -6,10 +6,10 @@ use photorig_core::Rating;
 use super::*;
 use crate::capture_time::Endian;
 use crate::change::MetadataChange;
-use crate::dng::tests::{dng_beside, long, packet, tiff_holding};
-use crate::dng::{XMP_TAG, read_dng_blocks};
 use crate::error::MetaError;
 use crate::photo::{read_photo_metadata, write_metadata_change, write_photo_metadata};
+use crate::tiff::tests::{dng_beside, long, packet, tiff_holding};
+use crate::tiff::{XMP_TAG, read_dng_blocks};
 use crate::{PhotoMetadata, crop_kept_off_the_dng_preview, dng_crop_refusal};
 
 const FRAME: (u32, u32) = (6000, 4000);

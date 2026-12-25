@@ -7,7 +7,6 @@ use photorig_core::MetadataFields;
 use crate::atomic_replace::{replace_file_with, replace_file_with_bytes};
 use crate::change::MetadataChange;
 use crate::crop::write_crop;
-use crate::dng_metadata::{change_dng_metadata, read_dng_metadata, write_dng_metadata};
 use crate::error::{MetaError, Result};
 use crate::fields::{self, FieldName};
 use crate::iim::{decode_iim, encode_iim, encode_iim_merged, iptc_resources, split_date_created};
@@ -16,6 +15,7 @@ use crate::paths::{
     MetadataTarget, existing_sidecar_of, is_dng_path, is_jpeg_path, is_xmp_path, metadata_target,
     sidecar_path_for,
 };
+use crate::tiff_metadata::{change_dng_metadata, read_dng_metadata, write_dng_metadata};
 use crate::xml::XmlElement;
 use crate::xmp::{
     PhotoMetadata, merge_metadata, new_document, parse_xmp, read_metadata, serialize_packet,

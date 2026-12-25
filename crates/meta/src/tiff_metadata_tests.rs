@@ -8,9 +8,9 @@ use crate::capture_time::Endian;
 use crate::capture_time::{
     redo_capture_time_shift, shift_capture_time, undo_capture_time_shift, xmp_capture_time,
 };
-use crate::dng::tests::{dng, dng_beside, iim_block, packet, short, tiff_holding};
-use crate::dng::{IPTC_TAG, ORIENTATION_TAG, XMP_TAG, writable_first_directory};
 use crate::photo::{read_photo_metadata, write_metadata_change, write_photo_metadata};
+use crate::tiff::tests::{dng, dng_beside, iim_block, packet, short, tiff_holding};
+use crate::tiff::{IPTC_TAG, ORIENTATION_TAG, XMP_TAG, writable_first_directory};
 use crate::xmp::RDF_NAMESPACE;
 
 fn without_iim(xmp: &str) -> Vec<u8> {
@@ -379,7 +379,7 @@ fn a_copy_of_a_card_dng_holds_the_metadata_and_its_sidecar_gives_it_up() {
     let card = without_iim(&packet("<photoshop:Headline>Shot</photoshop:Headline>"));
     let card_sidecar = packet("<xmp:Rating>2</xmp:Rating><xmp:Label>Red</xmp:Label>");
 
-    let copy = dng_copy_with_metadata(&card, Some(card_sidecar.as_bytes()), |mut shown| {
+    let copy = tiff_copy_with_metadata(&card, Some(card_sidecar.as_bytes()), |mut shown| {
         assert_eq!(shown.rating, Rating::new(2).unwrap());
         shown.fields.city = Some("Lund".into());
         shown.set_rating(Rating::new(4).unwrap());
@@ -397,8 +397,8 @@ fn a_copy_of_a_card_dng_holds_the_metadata_and_its_sidecar_gives_it_up() {
     let stripped = String::from_utf8(stripped).unwrap();
     assert!(stripped.contains("Red") && !stripped.contains("Rating"));
     assert_eq!(
-        dng_copy_with_metadata(b"not a raw", None, |shown| shown).unwrap(),
-        DngCopy::default()
+        tiff_copy_with_metadata(b"not a raw", None, |shown| shown).unwrap(),
+        TiffCopy::default()
     );
 }
 

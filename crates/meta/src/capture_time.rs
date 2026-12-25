@@ -6,8 +6,6 @@ use photorig_core::Rating;
 
 use crate::atomic_replace::{replace_file_with, replace_file_with_bytes};
 use crate::change::MetadataChange;
-use crate::dng::read_dng_blocks;
-use crate::dng_metadata::{dng_capture_dates, write_dng_capture_dates};
 use crate::error::Result;
 use crate::jpeg::{
     self, APP1_MARKER, EOI_MARKER, JpegMetadataEmbed, MARKER_PREFIX, SEGMENT_LENGTH_FIELD_BYTES,
@@ -18,6 +16,8 @@ use crate::paths::{
     sidecar_path_for,
 };
 use crate::photo::{read_photo_metadata, write_metadata_change};
+use crate::tiff::read_dng_blocks;
+use crate::tiff_metadata::{dng_capture_dates, write_dng_capture_dates};
 use crate::xml::XmlElement;
 use crate::xmp::{
     EXIF_NAMESPACE, PHOTOSHOP_NAMESPACE, XMP_NAMESPACE, carries_no_properties, has_property,

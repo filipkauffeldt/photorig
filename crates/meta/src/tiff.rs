@@ -72,7 +72,7 @@ impl FirstDirectory {
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
-pub(crate) struct DngBlocks {
+pub(crate) struct TiffBlocks {
     pub(crate) xmp_packet: Option<Vec<u8>>,
     pub(crate) iim_block: Option<Vec<u8>>,
     pub(crate) orientation: Option<u16>,
@@ -81,7 +81,7 @@ pub(crate) struct DngBlocks {
     preview_date_time: Option<Vec<u8>>,
 }
 
-impl DngBlocks {
+impl TiffBlocks {
     pub(crate) fn previews_are_adobes(&self) -> bool {
         self.preview_application
             .as_deref()
@@ -110,7 +110,7 @@ impl DngBlocks {
 
     /// The packet as a rewrite needs it: an error rather than anything a rewrite would lose.
     pub(crate) fn whole_xmp_document(&self) -> Result<Option<XmlElement>> {
-        let unreadable = || MetaError::DngBlockUnreadable { block: "XMP" };
+        let unreadable = || MetaError::BlockUnreadable { block: "XMP" };
         let Some(packet) = self.xmp_packet.as_deref() else {
             return Ok(None);
         };
@@ -128,44 +128,44 @@ impl DngBlocks {
     }
 }
 
-pub(crate) fn read_dng_blocks(path: &Path) -> Result<DngBlocks> {
+pub(crate) fn read_dng_blocks(path: &Path) -> Result<TiffBlocks> {
     if !is_dng_path(path) {
-        return Ok(DngBlocks::default());
+        return Ok(TiffBlocks::default());
     }
     match File::open(path) {
         Ok(mut file) => blocks_of(&mut file),
-        Err(failure) if failure.kind() == io::ErrorKind::NotFound => Ok(DngBlocks::default()),
+        Err(failure) if failure.kind() == io::ErrorKind::NotFound => Ok(TiffBlocks::default()),
         Err(failure) => Err(failure.into()),
     }
 }
 
 // why: a save can repoint the header and zero the old blocks mid-read, and reading takes no lock
-pub(crate) fn blocks_of(dng: &mut (impl Read + Seek)) -> Result<DngBlocks> {
+pub(crate) fn blocks_of(tiff: &mut (impl Read + Seek)) -> Result<TiffBlocks> {
     for _ in 0..READ_ATTEMPTS {
-        let header = read_header(dng)?;
-        let blocks = blocks_under(dng, header.as_ref())?;
-        let header_now = read_header(dng)?;
+        let header = read_header(tiff)?;
+        let blocks = blocks_under(tiff, header.as_ref())?;
+        let header_now = read_header(tiff)?;
         if first_ifd_offset_of(header_now) == first_ifd_offset_of(header) {
             return Ok(blocks);
         }
     }
-    Err(MetaError::DngKeptChanging)
+    Err(MetaError::FileKeptChanging)
 }
 
 fn first_ifd_offset_of(header: Option<Header>) -> Option<u64> {
     header.map(|header| header.first_ifd_offset)
 }
 
-fn blocks_under(dng: &mut (impl Read + Seek), header: Option<&Header>) -> io::Result<DngBlocks> {
+fn blocks_under(tiff: &mut (impl Read + Seek), header: Option<&Header>) -> io::Result<TiffBlocks> {
     let Some(header) = header else {
-        return Ok(DngBlocks::default());
+        return Ok(TiffBlocks::default());
     };
     if header.magic != TIFF_MAGIC {
-        return Ok(DngBlocks::default());
+        return Ok(TiffBlocks::default());
     }
-    match read_directory(dng, header.byte_order, header.first_ifd_offset)? {
-        Some(directory) => blocks_in(dng, &directory),
-        None => Ok(DngBlocks::default()),
+    match read_directory(tiff, header.byte_order, header.first_ifd_offset)? {
+        Some(directory) => blocks_in(tiff, &directory),
+        None => Ok(TiffBlocks::default()),
     }
 }
 
@@ -175,8 +175,8 @@ pub(crate) struct Header {
     pub(crate) first_ifd_offset: u64,
 }
 
-pub(crate) fn read_header(dng: &mut (impl Read + Seek)) -> io::Result<Option<Header>> {
-    let Some(header) = read_exactly_at(dng, 0, HEADER_BYTES)? else {
+pub(crate) fn read_header(tiff: &mut (impl Read + Seek)) -> io::Result<Option<Header>> {
+    let Some(header) = read_exactly_at(tiff, 0, HEADER_BYTES)? else {
         return Ok(None);
     };
     let Some(byte_order) = Endian::of(&header) else {
@@ -192,41 +192,41 @@ pub(crate) fn read_header(dng: &mut (impl Read + Seek)) -> io::Result<Option<Hea
 }
 
 /// The first directory of a TIFF we can write to, naming why when we cannot.
-pub(crate) fn writable_first_directory(dng: &mut (impl Read + Seek)) -> Result<FirstDirectory> {
-    let header = read_header(dng)?.ok_or(MetaError::DngDirectoryDamaged)?;
+pub(crate) fn writable_first_directory(tiff: &mut (impl Read + Seek)) -> Result<FirstDirectory> {
+    let header = read_header(tiff)?.ok_or(MetaError::TiffDirectoryDamaged)?;
     match header.magic {
         TIFF_MAGIC if header.first_ifd_offset >= HEADER_BYTES => {
-            read_directory(dng, header.byte_order, header.first_ifd_offset)?
-                .ok_or(MetaError::DngIncomplete)
+            read_directory(tiff, header.byte_order, header.first_ifd_offset)?
+                .ok_or(MetaError::FileIncomplete)
                 .and_then(refuse_an_empty_directory)
         }
-        BIG_TIFF_MAGIC => Err(MetaError::DngIsBigTiff),
-        _ => Err(MetaError::DngDirectoryDamaged),
+        BIG_TIFF_MAGIC => Err(MetaError::BigTiff),
+        _ => Err(MetaError::TiffDirectoryDamaged),
     }
 }
 
 fn refuse_an_empty_directory(directory: FirstDirectory) -> Result<FirstDirectory> {
     match directory.entries.is_empty() {
-        true => Err(MetaError::DngDirectoryDamaged),
+        true => Err(MetaError::TiffDirectoryDamaged),
         false => Ok(directory),
     }
 }
 
 pub(crate) fn read_directory(
-    dng: &mut (impl Read + Seek),
+    tiff: &mut (impl Read + Seek),
     byte_order: Endian,
     offset: u64,
 ) -> io::Result<Option<FirstDirectory>> {
     if offset < HEADER_BYTES {
         return Ok(None);
     }
-    let Some(count_bytes) = read_exactly_at(dng, offset, ENTRY_COUNT_BYTES)? else {
+    let Some(count_bytes) = read_exactly_at(tiff, offset, ENTRY_COUNT_BYTES)? else {
         return Ok(None);
     };
     let count = read_u16(&count_bytes, byte_order, 0).unwrap_or_default();
     let table_bytes = u64::from(count) * ENTRY_BYTES as u64;
     let Some(table) = read_exactly_at(
-        dng,
+        tiff,
         offset + ENTRY_COUNT_BYTES,
         table_bytes + NEXT_IFD_OFFSET_BYTES,
     )?
@@ -243,15 +243,15 @@ pub(crate) fn read_directory(
 }
 
 pub(crate) fn blocks_in(
-    dng: &mut (impl Read + Seek),
+    tiff: &mut (impl Read + Seek),
     directory: &FirstDirectory,
-) -> io::Result<DngBlocks> {
-    Ok(DngBlocks {
-        xmp_packet: read_value_of_tag(dng, directory, XMP_TAG)?,
-        iim_block: read_value_of_tag(dng, directory, IPTC_TAG)?,
-        preview_application: read_value_of_tag(dng, directory, PREVIEW_APPLICATION_NAME_TAG)?,
-        preview_settings_digest: read_value_of_tag(dng, directory, PREVIEW_SETTINGS_DIGEST_TAG)?,
-        preview_date_time: read_value_of_tag(dng, directory, PREVIEW_DATE_TIME_TAG)?,
+) -> io::Result<TiffBlocks> {
+    Ok(TiffBlocks {
+        xmp_packet: read_value_of_tag(tiff, directory, XMP_TAG)?,
+        iim_block: read_value_of_tag(tiff, directory, IPTC_TAG)?,
+        preview_application: read_value_of_tag(tiff, directory, PREVIEW_APPLICATION_NAME_TAG)?,
+        preview_settings_digest: read_value_of_tag(tiff, directory, PREVIEW_SETTINGS_DIGEST_TAG)?,
+        preview_date_time: read_value_of_tag(tiff, directory, PREVIEW_DATE_TIME_TAG)?,
         orientation: directory
             .entry(ORIENTATION_TAG)
             .and_then(|entry| inline_orientation(directory.byte_order, entry)),
@@ -266,7 +266,7 @@ fn inline_orientation(byte_order: Endian, entry: &Entry) -> Option<u16> {
 }
 
 fn read_value_of_tag(
-    dng: &mut (impl Read + Seek),
+    tiff: &mut (impl Read + Seek),
     directory: &FirstDirectory,
     tag: u16,
 ) -> io::Result<Option<Vec<u8>>> {
@@ -284,7 +284,7 @@ fn read_value_of_tag(
         return Ok(inline.map(<[u8]>::to_vec));
     }
     match read_u32(entry, byte_order, ENTRY_VALUE_POSITION) {
-        Some(offset) => read_exactly_at(dng, u64::from(offset), length),
+        Some(offset) => read_exactly_at(tiff, u64::from(offset), length),
         None => Ok(None),
     }
 }
@@ -319,16 +319,16 @@ fn value_length(byte_order: Endian, entry: &Entry) -> Option<u64> {
 
 // Allocates only for bytes the file has, so a damaged length costs nothing.
 pub(crate) fn read_exactly_at(
-    dng: &mut (impl Read + Seek),
+    tiff: &mut (impl Read + Seek),
     offset: u64,
     length: u64,
 ) -> io::Result<Option<Vec<u8>>> {
-    dng.seek(SeekFrom::Start(offset))?;
+    tiff.seek(SeekFrom::Start(offset))?;
     let mut bytes = Vec::new();
-    Read::by_ref(dng).take(length).read_to_end(&mut bytes)?;
+    Read::by_ref(tiff).take(length).read_to_end(&mut bytes)?;
     Ok((bytes.len() as u64 == length).then_some(bytes))
 }
 
 #[cfg(test)]
-#[path = "dng_tests.rs"]
+#[path = "tiff_tests.rs"]
 pub(crate) mod tests;
