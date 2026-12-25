@@ -403,11 +403,18 @@ fn a_kept_crop_shows_at_once_in_single_view_the_strip_and_the_grid() {
     let [_, _, window, _] = rect_of(&app, "stage-crop");
     let [_, _, picture, _] = rect_of(&app, "stage-crop-picture");
     assert!(picture > 1.5 * window, "{picture} behind {window}");
-    assert!(app.shows("strip-crop0"));
+    let is_spoken_as_cropped = |app: &Harness| {
+        let elements = app.runtime.elements();
+        (elements.iter()).any(|element| element.label.as_deref() == Some("a.jpg, cropped"))
+    };
+    assert!(app.shows("strip-crop0") && app.shows("strip-crop-mark0"));
+    assert!(is_spoken_as_cropped(&app));
     app.press(Key::Escape);
-    assert!(app.shows("crop0"));
+    assert!(app.shows("crop0") && app.shows("crop-mark0"));
+    assert!(is_spoken_as_cropped(&app));
     app.command_key('z');
-    assert!(!app.shows("crop0"));
+    assert!(!app.shows("crop0") && !app.shows("crop-mark0"));
+    assert!(!is_spoken_as_cropped(&app));
 }
 
 #[test]
