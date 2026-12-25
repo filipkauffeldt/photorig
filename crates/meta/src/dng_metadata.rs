@@ -1,8 +1,8 @@
 //! A DNG's metadata: read from inside it with its sidecar standing over that, and written into
 //! it, after which the sidecar gives up what was written.
 
-use std::fs;
-use std::io::Cursor;
+use std::fs::{self, File};
+use std::io::{Cursor, Read, Seek};
 use std::path::Path;
 
 use photorig_core::{Orientation, Rating};
@@ -10,10 +10,14 @@ use photorig_core::{Orientation, Rating};
 use crate::atomic_replace::replace_file_with_bytes;
 use crate::capture_time::{StoredCaptureDates, states_a_capture_date};
 use crate::change::{MetadataChange, MetadataPart};
+use crate::crop::{Crop, is_already_in_the_pixels};
 use crate::dng::{DngBlocks, blocks_of, read_dng_blocks};
+use crate::dng_crop::{
+    DngCropRefusal, check_that_the_preview_takes_a_crop, state_that_the_preview_is_whole,
+};
 use crate::dng_rewrite::{NewBlocks, rewrite_dng_file, rewritten_dng};
 use crate::error::{MetaError, Result};
-use crate::paths::another_raw_shares_the_sidecar;
+use crate::paths::{another_raw_shares_the_sidecar, is_dng_path, sidecar_path_for};
 use crate::photo::{
     changed_iim_block, fill_fields_missing_in_xmp, merge_change, read_xmp_file_document,
     reject_a_new_unparseable_date,
@@ -38,10 +42,9 @@ struct DngEdit<'a> {
 }
 
 impl DngEdit<'_> {
-    // why: no crop goes into a DNG or its sidecar, whoever asks, until the crop tool offers DNG
     fn of(change: MetadataChange) -> Self {
         Self {
-            change: change.without(MetadataPart::Crop),
+            change,
             capture_dates: None,
         }
     }
@@ -64,11 +67,15 @@ pub fn dng_copy_with_metadata(
     if let Some(sidecar) = &sidecar {
         overlay_sidecar(&mut shown, sidecar);
     }
-    let edit = DngEdit::of(MetadataChange::between(&shown.clone(), &desired(shown)));
+    let change = MetadataChange::between(&shown.clone(), &desired(shown));
+    let edit = DngEdit::of(change.without(MetadataPart::Crop));
     if edit.is_empty() {
         return Ok(DngCopy::default());
     }
-    let file = rewritten_dng(dng, |existing| composed_blocks(existing, &edit))?;
+    let beside = sidecar.clone().unwrap_or_else(new_document);
+    let file = rewritten_dng(dng, |file, existing| {
+        composed_blocks(file, existing, &beside, &edit)
+    })?;
     let card_sidecar = sidecar.and_then(|held| {
         let mut document = held.clone();
         drop_what_the_dng_now_holds(&mut document, &edit);
@@ -86,11 +93,75 @@ pub fn dng_states_a_rating(path: &Path) -> bool {
 }
 
 pub(crate) fn read_dng_metadata(dng: &Path, sidecar: &Path) -> Result<PhotoMetadata> {
-    // why: a save writes the DNG and then the sidecar, so reading the other way round loses nothing
-    let beside = read_xmp_file_document(sidecar)?;
-    let mut metadata = metadata_inside(&read_dng_blocks(dng)?);
-    overlay_sidecar(&mut metadata, &beside);
-    Ok(metadata)
+    let mut stated = StatedOfADng::read(dng, sidecar)?;
+    if stated.metadata.crop.is_some() && stated.crop_refusal(dng).is_some() {
+        stated.metadata.crop = None;
+    }
+    Ok(stated.metadata)
+}
+
+/// Why no crop can be drawn on this DNG, where one cannot; `None` for every other file.
+pub fn dng_crop_refusal(dng: &Path) -> Option<DngCropRefusal> {
+    if !is_dng_path(dng) {
+        return None;
+    }
+    StatedOfADng::read(dng, &sidecar_path_for(dng))
+        .ok()?
+        .crop_refusal(dng)
+}
+
+/// The crop a DNG states but its own preview cannot show, for another picture of the shot.
+pub fn crop_kept_off_the_dng_preview(dng: &Path) -> Option<Crop> {
+    if !is_dng_path(dng) {
+        return None;
+    }
+    let stated = StatedOfADng::read(dng, &sidecar_path_for(dng)).ok()?;
+    stated
+        .metadata
+        .crop
+        .filter(|_| stated.crop_refusal(dng).is_some())
+}
+
+struct StatedOfADng {
+    metadata: PhotoMetadata,
+    blocks: DngBlocks,
+    beside: XmlElement,
+}
+
+impl StatedOfADng {
+    fn read(dng: &Path, sidecar: &Path) -> Result<Self> {
+        // why: a save writes the DNG and then the sidecar, so reading the other way round loses
+        // nothing
+        let beside = read_xmp_file_document(sidecar)?;
+        let blocks = read_dng_blocks(dng)?;
+        let mut metadata = metadata_inside(&blocks);
+        overlay_sidecar(&mut metadata, &beside);
+        Ok(Self {
+            metadata,
+            blocks,
+            beside,
+        })
+    }
+
+    fn crop_refusal(&self, dng: &Path) -> Option<DngCropRefusal> {
+        let Ok(mut file) = File::open(dng) else {
+            return Some(DngCropRefusal::NoWholePreview);
+        };
+        check_the_crop(&mut file, &self.blocks, &self.beside, self.metadata.crop).err()
+    }
+}
+
+fn check_the_crop(
+    dng: &mut (impl Read + Seek),
+    blocks: &DngBlocks,
+    beside: &XmlElement,
+    stated: Option<Crop>,
+) -> std::result::Result<(), DngCropRefusal> {
+    let inside = blocks.xmp_document();
+    if inside.iter().chain([beside]).any(is_already_in_the_pixels) {
+        return Err(DngCropRefusal::CropAlreadyApplied);
+    }
+    check_that_the_preview_takes_a_crop(dng, blocks, stated)
 }
 
 pub(crate) fn change_dng_metadata(
@@ -98,8 +169,16 @@ pub(crate) fn change_dng_metadata(
     sidecar: &Path,
     change: &MetadataChange,
 ) -> Result<()> {
-    let edit = DngEdit::of(change.clone());
-    save_into_dng(dng, sidecar, &edit)
+    match save_into_dng(dng, sidecar, &DngEdit::of(change.clone())) {
+        // why: the save queue puts a failed change in front of every later one of the file, so
+        // what came with the refused crop has to be saved without it
+        Err(MetaError::DngCropRefused(refusal)) => {
+            let rest = change.clone().without(MetadataPart::Crop);
+            save_into_dng(dng, sidecar, &DngEdit::of(rest))?;
+            Err(refusal.into())
+        }
+        saved => saved,
+    }
 }
 
 pub(crate) fn write_dng_metadata(
@@ -108,7 +187,7 @@ pub(crate) fn write_dng_metadata(
     metadata: &PhotoMetadata,
 ) -> Result<()> {
     let change = MetadataChange::between(&read_dng_metadata(dng, sidecar)?, metadata);
-    let edit = DngEdit::of(change);
+    let edit = DngEdit::of(change.without(MetadataPart::Crop));
     save_into_dng(dng, sidecar, &edit)
 }
 
@@ -151,9 +230,6 @@ fn metadata_inside(blocks: &DngBlocks) -> PhotoMetadata {
     // why: as in Adobe's DNG SDK, the first directory stands over the XMP inside the file
     let stated_by_the_first_directory = blocks.orientation.map(Orientation::from_exif);
     metadata.orientation = stated_by_the_first_directory.or(metadata.orientation);
-    if blocks.previews_are_already_cropped() {
-        metadata.crop = None;
-    }
     metadata
 }
 
@@ -164,7 +240,10 @@ fn save_into_dng(dng: &Path, sidecar: &Path, edit: &DngEdit) -> Result<()> {
         return Ok(());
     }
     let sidecar_after = sidecar_after_the_save(dng, sidecar, edit)?;
-    rewrite_dng_file(dng, |existing| composed_blocks(existing, edit))?;
+    let beside = read_xmp_file_document(sidecar)?;
+    rewrite_dng_file(dng, |file, existing| {
+        composed_blocks(file, existing, &beside, edit)
+    })?;
     if let Some(document) = sidecar_after {
         replace_file_with_bytes(sidecar, serialize_packet(&document).as_bytes())?;
     }
@@ -209,7 +288,12 @@ fn update_what_the_sidecar_states(sidecar: &mut XmlElement, edit: &DngEdit) {
     }
 }
 
-fn composed_blocks(existing: &DngBlocks, edit: &DngEdit) -> Result<NewBlocks> {
+fn composed_blocks(
+    dng: &mut (impl Read + Seek),
+    existing: &DngBlocks,
+    beside: &XmlElement,
+    edit: &DngEdit,
+) -> Result<NewBlocks> {
     let held = existing.whole_xmp_document()?.unwrap_or_else(new_document);
     let held_iim = existing
         .iim_block
@@ -219,7 +303,13 @@ fn composed_blocks(existing: &DngBlocks, edit: &DngEdit) -> Result<NewBlocks> {
     let mut after = before.clone();
     edit.change.apply_to(&mut after);
     reject_a_new_unparseable_date(&after.fields, before.fields.date_created.as_deref())?;
-    let document = edited_document(held.clone(), edit);
+    let mut document = edited_document(held.clone(), edit);
+    if edit.change.changes(MetadataPart::Crop) && after.crop.is_some() {
+        let mut shown = before.clone();
+        overlay_sidecar(&mut shown, beside);
+        check_the_crop(dng, existing, beside, shown.crop)?;
+        state_that_the_preview_is_whole(&mut document, existing);
+    }
     let iim_block = match held_iim {
         Some(block) if after.fields != before.fields => {
             let is_blank = block.iter().all(|&byte| byte == 0);

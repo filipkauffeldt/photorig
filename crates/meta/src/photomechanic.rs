@@ -11,7 +11,7 @@ use crate::xmp::{
     property_texts, read_metadata, replace_property, serialize_packet, simple,
 };
 
-const PHOTORIG_NAMESPACE: &str = "http://photorig.app/ns/1.0/";
+pub(crate) const PHOTORIG_NAMESPACE: &str = "http://photorig.app/ns/1.0/";
 const FIELD_MODES_PROPERTY: PropertySpec = simple(PHOTORIG_NAMESPACE, "photorig", "FieldModes");
 const CLEARED_PROPERTY: PropertySpec = simple(PHOTORIG_NAMESPACE, "photorig", "Cleared");
 const LEGACY_CULL_NAMESPACE: &str = "urn:cull:template:1.0/";

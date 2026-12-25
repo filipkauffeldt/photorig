@@ -65,7 +65,7 @@ pub(crate) struct Rewrite {
 
 pub(crate) fn rewrite_dng_file(
     path: &Path,
-    compose: impl FnOnce(&DngBlocks) -> Result<NewBlocks>,
+    compose: impl FnOnce(&mut File, &DngBlocks) -> Result<NewBlocks>,
 ) -> Result<()> {
     // Two writers appending at once would overwrite each other's blocks.
     static ONE_REWRITE_AT_A_TIME: Mutex<()> = Mutex::new(());
@@ -87,7 +87,7 @@ pub(crate) fn rewrite_dng_file(
 /// A rewritten copy of a DNG held in memory, or `None` when the edit changes nothing in it.
 pub(crate) fn rewritten_dng(
     dng: &[u8],
-    compose: impl FnOnce(&DngBlocks) -> Result<NewBlocks>,
+    compose: impl FnOnce(&mut Cursor<Vec<u8>>, &DngBlocks) -> Result<NewBlocks>,
 ) -> Result<Option<Vec<u8>>> {
     let mut copy = Cursor::new(dng.to_vec());
     let Some(rewrite) = plan_rewrite(&mut copy, compose)? else {
@@ -109,9 +109,9 @@ fn open_for_rewriting(path: &Path) -> Result<File> {
     Ok(OpenOptions::new().read(true).write(true).open(path)?)
 }
 
-pub(crate) fn plan_rewrite(
-    dng: &mut (impl Read + Seek),
-    compose: impl FnOnce(&DngBlocks) -> Result<NewBlocks>,
+pub(crate) fn plan_rewrite<Dng: Read + Seek>(
+    dng: &mut Dng,
+    compose: impl FnOnce(&mut Dng, &DngBlocks) -> Result<NewBlocks>,
 ) -> Result<Option<Rewrite>> {
     let old_length = dng.seek(SeekFrom::End(0))?;
     let directory = writable_first_directory(dng)?;
@@ -119,7 +119,7 @@ pub(crate) fn plan_rewrite(
     refuse_a_repeated_tag_we_change(&directory)?;
     let existing = blocks_in(dng, &directory)?;
     refuse_blocks_out_of_reach(&directory, &existing)?;
-    let new = compose(&existing)?;
+    let new = compose(dng, &existing)?;
     if new == NewBlocks::default() {
         return Ok(None);
     }

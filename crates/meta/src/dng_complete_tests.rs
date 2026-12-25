@@ -86,7 +86,7 @@ fn both_blocks_anew() -> NewBlocks {
 
 fn written_into(file: &[u8]) -> (Result<bool>, Vec<u8>) {
     let (_folder, path) = dng_beside(file, None);
-    let written = rewrite_dng_file(&path, |_| Ok(both_blocks_anew()));
+    let written = rewrite_dng_file(&path, |_, _| Ok(both_blocks_anew()));
     (written.map(|_| true), fs::read(&path).unwrap())
 }
 

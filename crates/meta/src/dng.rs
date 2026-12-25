@@ -39,6 +39,9 @@ pub(crate) const ORIENTATION_TAG: u16 = 0x0112;
 const ORIENTATIONS: std::ops::RangeInclusive<u16> = 1..=8;
 // Adobe DNG Specification, "PreviewApplicationName": who rendered the previews.
 const PREVIEW_APPLICATION_NAME_TAG: u16 = 0xC716;
+// The same, "PreviewSettingsDigest" and "PreviewDateTime": with what, and when.
+const PREVIEW_SETTINGS_DIGEST_TAG: u16 = 0xC719;
+const PREVIEW_DATE_TIME_TAG: u16 = 0xC71B;
 const ADOBE_APPLICATION_PREFIX: &[u8] = b"Adobe";
 // Camera Raw packets with masks run to a few megabytes; this bounds what one file makes us hold.
 pub(crate) const LARGEST_BLOCK_BYTES: u64 = 16 * 1024 * 1024;
@@ -74,14 +77,26 @@ pub(crate) struct DngBlocks {
     pub(crate) iim_block: Option<Vec<u8>>,
     pub(crate) orientation: Option<u16>,
     preview_application: Option<Vec<u8>>,
+    preview_settings_digest: Option<Vec<u8>>,
+    preview_date_time: Option<Vec<u8>>,
 }
 
 impl DngBlocks {
-    // why: Adobe software bakes the crop into the previews it renders, which are what we show
-    pub(crate) fn previews_are_already_cropped(&self) -> bool {
+    pub(crate) fn previews_are_adobes(&self) -> bool {
         self.preview_application
             .as_deref()
             .is_some_and(|name| name.starts_with(ADOBE_APPLICATION_PREFIX))
+    }
+
+    /// What tells one rendering of the previews from the next, where the file says.
+    pub(crate) fn preview_rendering(&self) -> Option<String> {
+        let digest = self.preview_settings_digest.as_deref().unwrap_or_default();
+        let date_time = self.preview_date_time.as_deref().unwrap_or_default();
+        let date_time = String::from_utf8_lossy(date_time);
+        let date_time = date_time.trim_matches(['\0', ' ']);
+        let is_told = !digest.is_empty() || !date_time.is_empty();
+        let digest: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+        is_told.then(|| format!("{digest} {date_time}"))
     }
 
     pub(crate) fn xmp_document(&self) -> Option<XmlElement> {
@@ -235,6 +250,8 @@ pub(crate) fn blocks_in(
         xmp_packet: read_value_of_tag(dng, directory, XMP_TAG)?,
         iim_block: read_value_of_tag(dng, directory, IPTC_TAG)?,
         preview_application: read_value_of_tag(dng, directory, PREVIEW_APPLICATION_NAME_TAG)?,
+        preview_settings_digest: read_value_of_tag(dng, directory, PREVIEW_SETTINGS_DIGEST_TAG)?,
+        preview_date_time: read_value_of_tag(dng, directory, PREVIEW_DATE_TIME_TAG)?,
         orientation: directory
             .entry(ORIENTATION_TAG)
             .and_then(|entry| inline_orientation(directory.byte_order, entry)),

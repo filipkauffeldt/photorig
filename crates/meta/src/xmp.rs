@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::change::MetadataPart;
 use crate::contact::{self, contact_members, member_texts, serialize_unshown};
-use crate::crop::{Crop, crop_of, states_a_crop};
+use crate::crop::{Crop, crop_of, remove_crop_statement, states_a_crop};
 use crate::fields::{self, FieldName, FieldValue};
 use crate::namespaces::{declare_namespaces_of, repair_undeclared_prefixes};
 use crate::xml::{XmlAttribute, XmlContent, XmlElement, parse_document, serialize_document};
@@ -390,10 +390,8 @@ pub(crate) fn overlay_sidecar(metadata: &mut PhotoMetadata, sidecar: &XmlElement
 pub(crate) fn states_part(document: &XmlElement, part: MetadataPart) -> bool {
     match spec_of(part) {
         Some(spec) => has_property(document, spec),
-        None => {
-            part == MetadataPart::CreatorContactInfo
-                && contact::unshown_contact_members(document).is_some()
-        }
+        None if part == MetadataPart::Crop => states_a_crop(document),
+        None => contact::unshown_contact_members(document).is_some(),
     }
 }
 
@@ -401,8 +399,9 @@ pub(crate) fn remove_part(document: &mut XmlElement, part: MetadataPart) {
     match spec_of(part) {
         Some(spec) => remove_property(document, spec),
         // why: replacing with nothing rewrites the structure, even where there is nothing to drop
-        None if states_part(document, part) => contact::replace_unshown_members(document, None),
-        None => {}
+        None if !states_part(document, part) => {}
+        None if part == MetadataPart::Crop => remove_crop_statement(document),
+        None => contact::replace_unshown_members(document, None),
     }
 }
 
