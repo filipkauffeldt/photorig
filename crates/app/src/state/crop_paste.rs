@@ -17,6 +17,7 @@ use crate::work_gate::WorkGate;
 
 const READING_JOB_LABEL: &str = "Reading pictures";
 const PASTING_JOB_LABEL: &str = "Pasting crop";
+const COPIED_CROP: &str = "Copied crop";
 const NO_CROP_TO_COPY: &str = "No crop to copy";
 const NO_CROP_COPIED: &str = "No crop copied";
 
@@ -92,6 +93,7 @@ impl State {
         };
         let orientation = self.photos.orientation_of(index);
         let copied = CopiedCrop::new(crop, orientation, record, self.picture_size_reader());
+        self.notices.clear_toast();
         self.cropping.clipboard.copying = Some(copied.clone());
         if self.reads_in_the_background() {
             let post = self.cropping.clipboard.copy_reads.post();
@@ -213,7 +215,13 @@ impl State {
         };
         let copied = clipboard.copying.take();
         match size {
-            Ok(_) => clipboard.copied = copied,
+            Ok(_) => {
+                clipboard.copied = copied;
+                let nothing_newer_was_said = self.notices.toast().is_none();
+                if nothing_newer_was_said {
+                    self.notices.show_notice(COPIED_CROP.to_owned());
+                }
+            }
             Err(why_not) => self.notices.show_message(why_not),
         }
     }

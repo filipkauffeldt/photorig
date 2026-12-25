@@ -81,6 +81,15 @@ fn finish_the_paste(state: &mut State) {
     panic!("the paste never finished");
 }
 
+fn wait_for_a_message(state: &mut State) {
+    let give_up = Instant::now() + Duration::from_secs(30);
+    while message(state).is_empty() {
+        assert!(Instant::now() < give_up, "nothing was said");
+        state.apply_metadata_events(&mut Tx::default());
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
 fn message(state: &State) -> &str {
     state
         .notices
@@ -115,6 +124,10 @@ fn a_paste_to_many_photos_is_one_undo_step_and_says_what_it_skipped() {
     state.metadata.wait_for_saves();
     let written = read_photo_metadata(&folder.path().join("e.dng")).unwrap();
     assert_eq!(written.crop, Some(CROP));
+    state.select(WHOLE_PREVIEW_DNG);
+    state.apply(Action::CopyCrop, &mut Tx::default());
+    wait_for_a_message(&mut state);
+    assert_eq!(message(&state), "Copied crop");
 }
 
 #[test]

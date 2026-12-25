@@ -559,6 +559,9 @@ fn the_bars_copy_takes_the_frame_as_drawn_and_leaves_the_tool_open() {
     draw_a_frame(&mut app);
 
     app.click("crop-copy");
+    app.wait_until("the copy", |state| {
+        (state.notices.toast()).is_some_and(|toast| toast.message == "Copied crop")
+    });
 
     assert!(app.state().crop_tool().is_some());
     assert_eq!(written_crop(&mut app, &folder), None);
