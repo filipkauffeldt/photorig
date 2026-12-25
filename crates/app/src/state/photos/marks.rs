@@ -13,6 +13,12 @@ use crate::metadata::{EditedPhotos, Marks};
 use crate::state::marking::{self, Mark};
 use crate::state::rotation::{self, QuarterTurns, Turn};
 
+#[derive(Debug, Clone, Copy)]
+pub(in crate::state) struct Shown {
+    pub(in crate::state) marks: Marks,
+    pub(in crate::state) stated_crop: CropStatement,
+}
+
 impl Photos {
     pub(crate) fn turns_of(&self, index: usize) -> QuarterTurns {
         let wanted = self.orientations.get(&index);
@@ -58,10 +64,17 @@ impl Photos {
         })
     }
 
-    pub(in crate::state) fn marks_shown_by_path(&self) -> HashMap<PathBuf, Marks> {
+    pub(in crate::state) fn shown_of(&self, index: usize) -> Option<Shown> {
+        Some(Shown {
+            marks: self.marks_shown_of(index)?,
+            stated_crop: self.held_crop_of(index).stated,
+        })
+    }
+
+    pub(in crate::state) fn shown_by_path(&self) -> HashMap<PathBuf, Shown> {
         self.indices_of_listed_photos_by_path()
             .into_iter()
-            .filter_map(|(path, index)| Some((path.to_owned(), self.marks_shown_of(index)?)))
+            .filter_map(|(path, index)| Some((path.to_owned(), self.shown_of(index)?)))
             .collect()
     }
 

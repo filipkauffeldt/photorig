@@ -145,7 +145,7 @@ fn a_selected_photo_changed_from_outside_is_opened_again() {
     write_caption(&folder.path().join("p07.jpg"), "Rewritten");
     let changed = ChangedPhoto {
         index: 7,
-        marks_shown_when_checked: state.photos.marks_shown_of(7).unwrap(),
+        shown_when_checked: state.photos.shown_of(7).unwrap(),
         rescanned: inspect(
             state.loader.items()[7].clone(),
             None,
