@@ -732,6 +732,7 @@ fn a_file_that_names_no_lens_has_none() {
 mod camera_data;
 mod canon_cr3;
 mod formats;
+mod framing;
 mod fujifilm;
 mod heif;
 mod in_camera_rating;

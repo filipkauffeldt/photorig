@@ -16,6 +16,7 @@ use canon_cr3::{is_canon_cr3, read_canon_cr3};
 use capture_time::{has_capture_subseconds, read_capture_offset, read_capture_time};
 use color_space::read_color_space;
 use focus::read_focus_points;
+use framing::read_framing;
 use fujifilm::{is_fujifilm_raf, read_fujifilm_raf};
 use gps::read_gps_fix;
 use heif::{is_heif, read_heif};
@@ -30,6 +31,7 @@ use shooting::read_shooting_data;
 pub use color_space::CameraColorSpace;
 pub use data_end::data_end;
 pub use focus::{FocusArea, FocusPoints};
+pub use framing::Framing;
 pub use in_camera_rating::{CameraRating, read_camera_rating};
 pub use movie::MovieInfo;
 
@@ -39,6 +41,7 @@ mod capture_time;
 mod color_space;
 mod data_end;
 mod focus;
+mod framing;
 mod fujifilm;
 mod gps;
 mod heif;
@@ -106,6 +109,7 @@ mod tag {
     pub(super) const DNG_VERSION: u16 = 0xC612;
     pub(super) const DEFAULT_SCALE: u16 = 0xC61E;
     pub(super) const DEFAULT_CROP_SIZE: u16 = 0xC620;
+    pub(super) const DEFAULT_USER_CROP: u16 = 0xC7B5;
     pub(super) const ACTIVE_AREA: u16 = 0xC68D;
     pub(super) const NIKON_LENS_TYPE: u16 = 0x0083;
     pub(super) const NIKON_LENS_INFO: u16 = 0x0084;
@@ -229,6 +233,7 @@ pub struct RawInfo {
     pub focus: FocusPoints,
     pub in_camera_rating: Option<Rating>,
     pub pixel_size: Option<(u32, u32)>,
+    pub framing: Option<Framing>,
     pub previews: Vec<Preview>,
     /// Set where the file's picture is HEVC, which is not decoded. It then has no previews.
     pub hevc_picture: Option<HevcPicture>,
@@ -514,6 +519,7 @@ fn describe(
         )?,
         in_camera_rating: None,
         pixel_size: read_pixel_size(source, directories, &previews)?,
+        framing: read_framing(source, directories, &previews)?,
         camera_make,
         camera,
         lens,

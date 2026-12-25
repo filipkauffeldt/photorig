@@ -99,6 +99,8 @@ pub(super) fn read_heif(source: &mut impl Source) -> Result<RawInfo> {
         // The picture's own rotation governs how it is shown; Exif repeats it, or says nothing.
         orientation: properties.orientation.unwrap_or(exif.orientation),
         pixel_size: properties.size.or(exif.pixel_size),
+        // why: a HEIF the camera wrote is already cut to what it framed
+        framing: None,
         previews: Vec::new(),
         hevc_picture: Some(HevcPicture { stamp }),
         ..exif
