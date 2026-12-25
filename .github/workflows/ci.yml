@@ -77,4 +77,8 @@ jobs:
       - id: clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - if: success() || steps.clippy.outcome == 'failure'
+        # The tests save more time than our crates take longer to compile. Set here and not for the
+        # workflow, as it would change the cache key.
+        env:
+          CARGO_PROFILE_TEST_OPT_LEVEL: 1
         run: cargo test --workspace --locked --no-fail-fast
