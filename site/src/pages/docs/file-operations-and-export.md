@@ -48,12 +48,13 @@ Press <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="Shif
 | --- | --- |
 | Folder | Destination folder for exported files. |
 | Rename | Optional filename template using [variables](/docs/variables). Defaults to `{filenamebase}`. |
-| Resize | Off by default. When off, PhotoRig copies the original file with its existing extension. When on, PhotoRig writes a resized `.jpg` with embedded metadata up to the target long edge in pixels (maximum 10,000 px). |
-| Convert to sRGB | Offered when Resize is on, and off by default. Converts from Adobe RGB and other RGB color profiles and marks the exported file as sRGB with an embedded profile. A photo whose colors cannot be converted, because its profile is damaged, is neither RGB nor grey, or it is marked uncalibrated and has no profile, stops the export with the reason. A picture with a grey profile is converted whether this is on or not. |
+| Resize | Off by default. When off, PhotoRig copies the original file with its existing extension, unless its crop is applied. When on, PhotoRig writes a resized `.jpg` with embedded metadata up to the target long edge in pixels (maximum 10,000 px). |
+| Apply crop | On each time the dialog opens. A RAW or JPEG photo with a [crop](/docs/browsing-and-culling#crop-and-straighten) is written as a `.jpg` cut to it, straightening included, at full size or at the Resize long edge. The dialog says how many photos this applies to. Videos, HEIF, TIFF, PNG and PSD files are not cut. |
+| Convert to sRGB | Offered when Resize is on or a crop is applied, and off by default. Converts from Adobe RGB and other RGB color profiles and marks the exported file as sRGB with an embedded profile. A photo whose colors cannot be converted, because its profile is damaged, is neither RGB nor grey, or it is marked uncalibrated and has no profile, stops the export with the reason. A picture with a grey profile is converted whether this is on or not. |
 
 A JPEG cannot be made from a HEIF or from a raw shot in HDR PQ, so resizing one fails with that reason. A raw paired with a HEIF is converted from the raw.
 
-Some cameras, such as the Sony α7 III, α9 II and α6400, put only a 1616 px preview in their raw files, so a resized JPEG from such a raw is no larger than that. The Export dialog says how many of the selected photos this applies to. For full size, export from a raw editor.
+Some cameras, such as the Sony α7 III, α9 II and α6400, put only a 1616 px preview in their raw files, so a resized or cropped JPEG from such a raw is no larger than that, and a crop makes it smaller. The Export dialog says how many of the selected photos this applies to. For full size, export from a raw editor.
 
 Export never overwrites existing files in the destination folder. An export that needs the metadata of a photo, to rename or resize it, stops with an error when that metadata cannot be read.
 

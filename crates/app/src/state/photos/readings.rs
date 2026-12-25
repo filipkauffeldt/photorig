@@ -248,7 +248,7 @@ impl Photos {
         };
         self.shooting_info
             .get(&record.id)
-            .is_some_and(|info| info.preview_only_long_edge.is_some())
+            .is_some_and(|info| info.preview_only_size.is_some())
     }
 
     pub(crate) fn focus_points_of(&self, index: usize) -> Option<&FocusPoints> {

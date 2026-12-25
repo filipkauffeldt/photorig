@@ -8,16 +8,17 @@ use rune::Waker;
 
 use super::Photos;
 use crate::inbox::Inbox;
-use crate::shooting_info::read_preview_only_long_edge;
+use crate::shooting_info::read_preview_only_size;
 use crate::work_gate::WorkGate;
 
-type ReadSize = (u64, ImageId, Option<u32>);
+type PreviewOnlySize = Option<(u32, u32)>;
+type ReadSize = (u64, ImageId, PreviewOnlySize);
 
-// For each RAW asked about: the long edge of its preview where that is all there is to make a
+// For each RAW asked about: the size of its preview where that is all there is to make a
 // picture from and it is much smaller than what the camera recorded.
 #[derive(Default)]
 pub(super) struct PreviewSizes {
-    read: HashMap<ImageId, Option<u32>>,
+    read: HashMap<ImageId, PreviewOnlySize>,
     reading: Option<Reading>,
     listing: u64,
     arrivals: Inbox<ReadSize>,
@@ -65,7 +66,7 @@ impl PreviewSizes {
                     if stop_asked.load(Ordering::Relaxed) {
                         return;
                     }
-                    let size = read_preview_only_long_edge(&path);
+                    let size = read_preview_only_size(&path);
                     #[cfg(test)]
                     files_read.fetch_add(1, Ordering::SeqCst);
                     post.send((listing, photo, size));
@@ -80,14 +81,14 @@ impl PreviewSizes {
 
 impl Photos {
     // The outer `None` is a size not yet known.
-    pub(in crate::state) fn preview_only_long_edge(&self, index: usize) -> Option<Option<u32>> {
+    pub(in crate::state) fn preview_only_size(&self, index: usize) -> Option<PreviewOnlySize> {
         let photo = self.records.get(index)?.id;
         let fully_read = self
             .shooting_info
             .get(&photo)
             .filter(|_| !self.partly_known_shooting_info.contains(&photo));
         match fully_read {
-            Some(info) => Some(info.preview_only_long_edge),
+            Some(info) => Some(info.preview_only_size),
             None => self.preview_sizes.read.get(&photo).copied(),
         }
     }
@@ -97,7 +98,7 @@ impl Photos {
         let unknown: Vec<usize> = wanted
             .iter()
             .copied()
-            .filter(|&index| self.preview_only_long_edge(index).is_none())
+            .filter(|&index| self.preview_only_size(index).is_none())
             .collect();
         if unknown.is_empty() {
             self.preview_sizes.reading = None;

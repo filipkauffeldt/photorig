@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use photorig_meta::Crop;
 use photorig_preview::{RgbaImage, encode_jpeg};
 
 use super::*;
@@ -285,20 +286,86 @@ fn closing_the_dialog_drops_the_reading_and_nothing_is_read_twice() {
     assert_eq!(app.state().photos.preview_sizes_read_from_disk(), read);
 }
 
+const QUARTER: Crop = Crop {
+    left: 0.0,
+    top: 0.0,
+    right: 0.5,
+    bottom: 0.5,
+    angle_degrees: 0.0,
+};
+
+fn crop_the_first_photo(app: &mut Harness) {
+    app.wait_for_the_current_fields();
+    app.runtime
+        .update(|state, _| state.crop_photo(0, Some(QUARTER)));
+    app.runtime.state.metadata.wait_for_saves();
+    app.settle();
+}
+
+#[test]
+fn a_cropped_raw_is_exported_from_its_preview_and_the_line_says_how_large() {
+    let folder = folder_of(&[SMALL, SMALL]);
+    let mut app = open(&folder);
+    crop_the_first_photo(&mut app);
+    select_all(&mut app);
+    app.runtime.update(|state, _| {
+        state.open_export_dialog();
+    });
+    app.settle();
+    shows_line(
+        &mut app,
+        "1 photo will be 808 px, made from its RAW preview",
+    );
+
+    app.click("export-resize-toggle");
+    shows_line(
+        &mut app,
+        "2 photos will be 808 to 1616 px, made from their RAW previews",
+    );
+    ask_for_long_edge(&mut app, "1600");
+    shows_line(
+        &mut app,
+        "1 photo will be 808 px, made from its RAW preview",
+    );
+    app.click("export-resize-toggle");
+    app.settle();
+    let destination = tempfile::tempdir().unwrap();
+    let chosen = destination.path().to_owned();
+    app.runtime.update(|state, _| {
+        state.set_export_folder(chosen);
+        state.run_export();
+    });
+    app.wait_until("the export", |state| state.batch_jobs.is_idle());
+
+    let cut = std::fs::read(destination.path().join("IMG_0001.jpg")).unwrap();
+    let decoded = photorig_preview::decode_jpeg(&cut, None).unwrap();
+    assert_eq!((decoded.width, decoded.height), (808, 540));
+    assert!(destination.path().join("IMG_0002.ARW").is_file());
+}
+
 #[test]
 fn the_longest_line_and_every_row_stay_inside_the_export_dialog() {
     let folder = folder_of(&[SMALL, SMALLER]);
     std::fs::write(folder.path().join("MOV_0001.MOV"), videos::movie_of(2)).unwrap();
     let mut app = open_listed_folder(&folder, 3);
+    crop_the_first_photo(&mut app);
     select_all(&mut app);
     open_export_with_resize(&mut app);
     shows_line(
         &mut app,
-        "2 photos will be 1080 to 1616 px, the size of their RAW previews",
+        "2 photos will be 808 to 1080 px, made from their RAW previews",
     );
 
     let [left, top, width, height] = rect_of(&app, "export-dialog");
-    for key in ["export-size", "export-videos", "export-run"] {
+    let rows = [
+        "export-size",
+        "export-crop",
+        "export-cropped",
+        "export-srgb",
+        "export-videos",
+        "export-run",
+    ];
+    for key in rows {
         let [inner_left, inner_top, inner_width, inner_height] = rect_of(&app, key);
         assert!(
             inner_left >= left && inner_left + inner_width <= left + width,

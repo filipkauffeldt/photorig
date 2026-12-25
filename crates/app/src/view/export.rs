@@ -7,13 +7,16 @@ use super::send_options::{labelled_row, size_row, videos_row};
 use super::stops::switch_stop;
 use crate::state::{ExportDialog, State};
 use crate::theme::{colors, kit, size, space, type_};
+use crate::view_text::grouped_thousands;
 
 pub(super) fn export_dialog(
     dialog: &ExportDialog,
     selects_a_video: bool,
+    cropped_count: usize,
     size_line: Option<String>,
 ) -> El {
     let (width, height) = size::EXPORT_DIALOG;
+    let renders_a_photo = dialog.resize.enabled || cropped_count > 0;
     col()
         .key("export-dialog")
         .w(width)
@@ -29,11 +32,11 @@ pub(super) fn export_dialog(
         .child(labelled_row("Rename", rename_field(dialog)))
         .child(labelled_row("Resize", resize_field(dialog)))
         .children(size_line.map(|line| size_row(line, "export-size")))
+        .child(labelled_row("Apply crop", crop_switch(dialog)))
+        .children((cropped_count > 0).then(|| cropped_row(cropped_count)))
+        .children(renders_a_photo.then(|| labelled_row("Convert to sRGB", srgb_switch(dialog))))
         .children(
-            (dialog.resize.enabled).then(|| labelled_row("Convert to sRGB", srgb_switch(dialog))),
-        )
-        .children(
-            (dialog.resize.enabled && selects_a_video)
+            (renders_a_photo && selects_a_video)
                 .then(|| videos_row("Copied unchanged", "export-videos")),
         )
         .child(export_row(dialog))
@@ -85,6 +88,38 @@ fn resize_field(dialog: &ExportDialog) -> El {
         toggle_key: "export-resize-toggle",
         field_key: "export-resize",
     })
+}
+
+fn crop_switch(dialog: &ExportDialog) -> El {
+    let switch = Switch::new(dialog.apply_crop)
+        .label("Apply crop")
+        .hide_label();
+    switch_stop(
+        "export-crop",
+        switch,
+        |state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.toggle_export_crop();
+        },
+    )
+}
+
+fn cropped_row(count: usize) -> El {
+    let line = match count {
+        1 => "1 cropped photo will be saved as a JPEG".to_owned(),
+        _ => format!(
+            "{} cropped photos will be saved as JPEGs",
+            grouped_thousands(count)
+        ),
+    };
+    let line = text(line)
+        .key("export-cropped")
+        .grow(1.0)
+        .min_w(0.0)
+        .wrap()
+        .font(type_::BODY)
+        .color(colors().muted);
+    labelled_row("", line)
 }
 
 fn srgb_switch(dialog: &ExportDialog) -> El {

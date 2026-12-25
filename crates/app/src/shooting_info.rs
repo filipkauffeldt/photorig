@@ -15,7 +15,7 @@ const PREVIEW_TO_RECORDED_LONG_EDGE: f64 = 0.9;
 pub(crate) struct ShootingInfo {
     pub(crate) size: Option<(u32, u32)>,
     // The long edge of a RAW's preview where that is much smaller than what was recorded.
-    pub(crate) preview_only_long_edge: Option<u32>,
+    pub(crate) preview_only_size: Option<(u32, u32)>,
     pub(crate) camera_time: Option<NaiveDateTime>,
     pub(crate) camera: Option<String>,
     pub(crate) shooting: ShootingData,
@@ -112,7 +112,7 @@ fn read_raw_shooting_info(record: &mut ImageRecord) -> ShootingInfo {
     record.camera = raw.info.camera.clone();
     record.shooting = raw.info.shooting.clone();
     let size = raw_picture_size(&raw.info);
-    describe(&raw.info, size, preview_only_long_edge(&raw.info, size))
+    describe(&raw.info, size, preview_only_size(&raw.info, size))
 }
 
 fn read_jpeg_shooting_info(record: &mut ImageRecord) -> ShootingInfo {
@@ -130,19 +130,19 @@ fn read_jpeg_shooting_info(record: &mut ImageRecord) -> ShootingInfo {
     describe(&info, size, None)
 }
 
-pub(crate) fn read_preview_only_long_edge(raw: &std::path::Path) -> Option<u32> {
+pub(crate) fn read_preview_only_size(raw: &std::path::Path) -> Option<(u32, u32)> {
     let file = RawFile::open(raw).ok()?;
-    preview_only_long_edge(&file.info, raw_picture_size(&file.info))
+    preview_only_size(&file.info, raw_picture_size(&file.info))
 }
 
 fn describe(
     info: &RawInfo,
     size: Option<(u32, u32)>,
-    preview_only_long_edge: Option<u32>,
+    preview_only_size: Option<(u32, u32)>,
 ) -> ShootingInfo {
     ShootingInfo {
         size,
-        preview_only_long_edge,
+        preview_only_size,
         camera_time: info.capture_time,
         camera: info.camera.model.clone(),
         shooting: info.shooting.clone(),
@@ -150,13 +150,14 @@ fn describe(
     }
 }
 
-fn preview_only_long_edge(info: &RawInfo, recorded_size: Option<(u32, u32)>) -> Option<u32> {
+fn preview_only_size(info: &RawInfo, recorded_size: Option<(u32, u32)>) -> Option<(u32, u32)> {
     let (width, height) = recorded_size?;
-    let showable_long_edge = info.preview_for(u32::MAX)?.long_edge();
+    let showable = info.preview_for(u32::MAX)?;
+    let showable_long_edge = showable.long_edge();
     let recorded_long_edge = f64::from(width.max(height));
     let is_much_smaller =
         f64::from(showable_long_edge) < recorded_long_edge * PREVIEW_TO_RECORDED_LONG_EDGE;
-    is_much_smaller.then_some(showable_long_edge)
+    is_much_smaller.then_some((showable.width, showable.height))
 }
 
 fn corrected_or_camera_time(
@@ -490,7 +491,7 @@ pub(crate) mod tests {
         ];
         for (recorded_size, preview_size, expected) in cases {
             assert_eq!(
-                preview_only_long_edge(&info(preview_size), Some(recorded_size)).is_some(),
+                preview_only_size(&info(preview_size), Some(recorded_size)).is_some(),
                 expected,
                 "{recorded_size:?} from {preview_size:?}"
             );
