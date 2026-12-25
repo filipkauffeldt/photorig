@@ -8,7 +8,13 @@ Right-click any photo or selection in Grid, Single, or Filmstrip view to manage 
 
 ## Companion files
 
-Rename, copy, move, and delete always act on a photo's complete file set: the primary file, its paired JPEG or HEIF, its `.xmp` sidecar, and any attached `.wav` voice memo. A clip takes its `.THM` picture with it, unless a clip of another type has the same name. The picture is never uploaded or dragged out. A raw and its paired HEIF share the raw's sidecar. A HEIF listed on its own leaves `<name>.xmp` to a raw or JPEG of its name, and uses `<name>.<type>.xmp` (such as `DSC_0001.HIF.xmp`). A video's sidecar is `<name>.xmp`, or `<name>.<type>.xmp` (such as `DSC_0001.MOV.xmp`) when the video already has one or a raw, JPEG or HEIF of the same name sits beside it. Ingest always writes the longer name, while the first edit of a video that stands alone and has no sidecar creates the shorter one. A TIFF, PNG or Photoshop file always writes `<name>.<type>.xmp` (such as `poster.psd.xmp`), so exporting a JPEG beside it leaves its caption with it. A `<name>.xmp` already there is read and kept while no other photo or video of that name sits beside it.
+Rename, copy, move, and delete act on a photo's complete file set: the primary file, its paired JPEG or HEIF, its `.xmp` sidecar, any `.wav` voice memo, and a video clip's `.THM` thumbnail.
+
+| File type | Where metadata is saved |
+| --- | --- |
+| RAW (and paired HEIF) | `<name>.xmp` sidecar |
+| JPEG and DNG | Embedded inside the file |
+| Standalone HEIF, TIFF, PNG, Photoshop, and video | `<name>.<ext>.xmp` (such as `poster.psd.xmp` or `DSC_0001.MOV.xmp`) |
 
 If a target filename already exists on disk, PhotoRig appends a numeric suffix (`_1`, `_2`, and so on) instead of overwriting.
 
@@ -23,11 +29,7 @@ If a target filename already exists on disk, PhotoRig appends a numeric suffix (
 | Reveal in file manager | | Opens the photo's folder in Explorer, Finder, or your file manager. |
 | Copy path | | Copies the selected file path(s) to the clipboard. |
 
-Rename and move update the library in place and support undo with <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="Z" data-mac="Z">Z</kbd>.
-
-Copy, move, rename, delete and capture time shifts run one at a time. You can keep rating and captioning meanwhile: edits to the photos in the operation are written when it ends, wherever their files are by then.
-
-An operation never replaces a file, even one that appears after it has started. If a photo fails and some of its files cannot be put back, the error names them and where they are now.
+Rename and move update the library in place and support undo with <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="Z" data-mac="Z">Z</kbd>. File operations run one at a time without overwriting existing files, and you can keep rating and captioning while they run.
 
 ## Shift capture time
 
@@ -38,7 +40,7 @@ When two camera bodies had out-of-sync clocks or the wrong time zone, you can sh
 3. Pick **+** or **-**, enter hours, minutes, and seconds, and check the **Now** and **After** preview on the active photo.
 4. Click **Shift**.
 
-PhotoRig writes the corrected capture time to the `.xmp` sidecar without modifying RAW files, writes it into DNG files, and embeds it into JPEGs, including companion JPEGs of RAW + JPEG pairs. Shifted photos show their original camera time below **Taken** in the metadata sidebar, sort by the corrected time everywhere, and support undo with <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="Z" data-mac="Z">Z</kbd>. A file that an undo or redo cannot rewrite keeps its time, and the next one tries it again.
+PhotoRig writes the corrected capture time to `.xmp` sidecars without modifying RAW files, writes it inside DNG files, and embeds it into JPEGs, including companion JPEGs of RAW + JPEG pairs. Shifted photos show their original camera time below **Taken** in the metadata sidebar, sort by the corrected time everywhere, and support undo with <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="Z" data-mac="Z">Z</kbd>.
 
 ## Export
 
@@ -48,15 +50,11 @@ Press <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="Shif
 | --- | --- |
 | Folder | Destination folder for exported files. |
 | Rename | Optional filename template using [variables](/docs/variables). Defaults to `{filenamebase}`. |
-| Resize | Off by default. When off, PhotoRig copies the original file with its existing extension, unless its crop is applied. When on, PhotoRig writes a resized `.jpg` with embedded metadata up to the target long edge in pixels (maximum 10,000 px). |
-| Apply crop | On each time the dialog opens. A RAW or JPEG photo with a [crop](/docs/browsing-and-culling#crop-and-straighten) is written as a `.jpg` cut to it, straightening included, at full size or at the Resize long edge. A RAW whose only crop is the [camera's own framing](/docs/browsing-and-culling#crop-and-straighten) is copied unchanged unless Resize is on. The dialog says how many photos this applies to. Videos, HEIF, TIFF, PNG and PSD files are not cut. |
-| Convert to sRGB | Offered when Resize is on or a crop is applied, and off by default. Converts from Adobe RGB and other RGB color profiles and marks the exported file as sRGB with an embedded profile. A photo whose colors cannot be converted, because its profile is damaged, is neither RGB nor grey, or it is marked uncalibrated and has no profile, stops the export with the reason. A picture with a grey profile is converted whether this is on or not. |
+| Resize | Off by default. When off, copies the original file unless **Apply crop** renders a cropped JPEG. When on, writes a resized `.jpg` with embedded metadata up to the target long edge. |
+| Apply crop | On by default. Writes cropped RAW and JPEG photos as `.jpg` files cut to their [crop](/docs/browsing-and-culling#crop-and-straighten) and straightening (RAWs with only in-camera framing copy unchanged unless **Resize** is on). Videos, HEIF, TIFF, PNG, and PSD files are exported uncropped. |
+| Convert to sRGB | Available when resizing or applying crops (off by default). Converts Adobe RGB and other RGB color profiles to sRGB and embeds an sRGB profile. |
 
-A JPEG cannot be made from a HEIF or from a raw shot in HDR PQ, so resizing one fails with that reason. A raw paired with a HEIF is converted from the raw.
-
-Some cameras, such as the Sony α7 III, α9 II and α6400, put only a 1616 px preview in their raw files, so a resized or cropped JPEG from such a raw is no larger than that, and a crop makes it smaller. The Export dialog says how many of the selected photos this applies to. For full size, export from a raw editor.
-
-Export never overwrites existing files in the destination folder. An export that needs the metadata of a photo, to rename or resize it, stops with an error when that metadata cannot be read.
+HEIF files and HDR PQ RAWs cannot be converted to JPEG. On cameras that embed smaller RAW previews (such as the Sony α7 III, α9 II, and α6400), exported JPEGs from RAWs are limited to that preview size, which the Export dialog notes. Export never overwrites existing files.
 
 ## Drag and drop
 

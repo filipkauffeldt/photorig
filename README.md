@@ -8,18 +8,18 @@ Downloads and documentation are on [PhotoRig.app](https://photorig.app). Release
 
 ## Why PhotoRig
 
-- **Multi-card ingest.** Copy multiple memory cards at once to primary and backup drives with checksum verification, incremental ingest, custom renaming, and eject on completion. Start culling as photos land.
-- **Fast RAW culling.** Browse embedded RAW previews at screen resolution across grid, single, and compare views, with star ratings, color labels, tags, filters, and histograms.
-- **No catalog.** Browse folders directly without importing into a database. Captions, ratings, labels, and tags save to XMP sidecars and inside JPEG and DNG files; other RAW files are left untouched.
-- **Works alongside Photo Mechanic.** Compatible with Photo Mechanic `.xmp` IPTC templates, `{variables}`, and tab-delimited `=code=` code replacements, using the same XMP conventions for tags, ratings, and color labels.
-- **Fast captioning.** Expand code replacements as you type, copy and paste metadata onto any selection with undo, repeat the previous photo's metadata, and shift capture times in bulk.
-- **Transmit.** Upload to saved FTP, FTPS, and SFTP presets with a single shortcut or auto-send on tag. Convert to JPEG with a file-size limit, crop, resize, watermark, and rename on upload, with passwords saved in your OS keychain.
+- **Multi-card and live ingest.** Copy multiple memory cards at once to primary and backup drives, or watch folders for incoming tethered and FTP shots, with checksum verification, incremental ingest, custom renaming, and eject on completion. Start culling as photos land.
+- **Fast RAW culling.** Browse embedded RAW previews at screen resolution across grid, single, and compare views, with star ratings, rejection, color labels, tags, focus peaking, non-destructive crop and straighten, filters, and histograms.
+- **No catalog.** Browse folders directly without importing into a database. Captions, crops, ratings, labels, and tags save to XMP sidecars and inside JPEG and DNG files; other RAW files are left untouched.
+- **Works alongside Photo Mechanic.** Compatible with Photo Mechanic `.xmp` IPTC templates, `{variables}`, tab-delimited `=code=` code replacements, and Hot Codes, using the same XMP conventions for tags, ratings, and color labels.
+- **Fast captioning.** Expand code replacements as you type, check spelling in free-text fields, copy and paste metadata onto any selection with undo, repeat the previous photo's metadata, and shift capture times in bulk.
+- **Transmit.** Upload to saved FTP, FTPS, and SFTP presets with a single shortcut or auto-send on tag. Convert to JPEG with a file-size limit, crop, resize, sRGB conversion, watermark, and rename on upload, with passwords saved in your OS keychain.
 - **Built for keyboard speed.** Navigate, cull, caption, open photos in external editors like Photoshop, Lightroom, or darktable, and transmit without leaving the keyboard. Every shortcut is customizable in Settings or `keymap.toml`.
 - **Local and offline.** No accounts, no subscriptions, and no telemetry. Everything stays on your machine, and PhotoRig only uses the network when you choose to transmit or opt in to update checks.
 
 ## Supported formats
 
-Supports NEF, NRW, CR2, CR3, ARW, DNG, ORF, PEF, RAF, RW2, SRW, JPEG, TIFF, PNG, and Photoshop (PSD, PSB) files out of the box, including RAW + JPEG pairs and camera WAV voice memos. Video files are not supported yet.
+Supports NEF, NRW, CR2, CR3, ARW, DNG, ORF, PEF, RAF, RW2, SRW, JPEG, TIFF, PNG, and Photoshop (PSD, PSB) files out of the box, including RAW + JPEG pairs and camera WAV voice memos. HEIF and video files are also listed and can be tagged, rated, captioned, renamed, and uploaded alongside photos, without decoding HEVC or playing video.
 
 ## Install
 

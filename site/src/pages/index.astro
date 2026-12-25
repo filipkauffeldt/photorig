@@ -37,26 +37,26 @@ const structuredData = {
 type Feature = { title: string; detail: string; actions: string[]; leaderLength: number; highlighted?: boolean };
 
 const leftFeatures: Feature[] = [
-  { title: "Ingest", detail: "Copy multiple cards simultaneously to verified primary and backup folders.", actions: ["Ingest"], leaderLength: 38 },
-  { title: "Cull during ingest", detail: "Review embedded RAW previews as files copy, with tags, ratings, and labels.", actions: ["ToggleTag", "Rate5"], leaderLength: 20 },
-  { title: "Filters", detail: "Filter the grid by tag, star rating, color label, or camera body.", actions: ["ShowTaggedOnly"], leaderLength: 60 },
+  { title: "Ingest", detail: "Copy multiple cards at once to verified primary and backup folders, or watch a folder for live ingest.", actions: ["Ingest"], leaderLength: 38 },
+  { title: "Cull during ingest", detail: "Review embedded RAW previews as files copy, with tags, ratings, labels, focus peaking, and crops.", actions: ["ToggleTag", "Rate5"], leaderLength: 20 },
+  { title: "Filters", detail: "Filter the grid by tag, star rating, rejection, color label, camera, lens, ISO, time, caption, or upload status.", actions: ["ShowTaggedOnly"], leaderLength: 60 },
   { title: "Full keyboard control", detail: "Operate the entire interface without leaving the keyboard, with every shortcut customizable in Settings.", actions: ["ShowShortcuts"], leaderLength: 30 },
 ];
 
 const qualities = [
   { title: "Free software", detail: "Licensed under GPL-3.0. Inspect the source, modify it for your workflow, and share changes under the same license." },
   { title: "Local and offline", detail: "No accounts, no subscriptions, and no telemetry. Everything stays on your machine, and PhotoRig only uses the network when you choose to transmit or opt in to update checks." },
-  { title: "Instant and responsive", detail: "PhotoRig launches instantly, decodes embedded RAW previews at screen resolution, and stays responsive without slowing down on large folders." },
-  { title: "Multi-card ingest", detail: "Ingest multiple memory cards at once to primary and backup drives and start culling as photos land, with checksum verification and incremental ingest." },
-  { title: "Built for keyboard speed", detail: "Designed for speed and precision without reaching for the mouse. Navigate, cull, caption, and transmit from the keyboard, with every shortcut remappable." },
-  { title: "No catalog", detail: "Browse folders directly without importing into a database. Captions, ratings, and labels are saved to XMP sidecars, leaving RAW files untouched. DNG files carry them inside, as Lightroom expects." },
-  { title: "Works alongside Photo Mechanic", detail: "Compatible with Photo Mechanic IPTC templates and code replacements, and uses the same XMP conventions for tags, ratings, and color labels." },
+  { title: "Instant and responsive", detail: "Decodes embedded RAW previews at screen resolution, zooms straight to the active focus point, and scrolls smoothly through 10,000-photo folders." },
+  { title: "Multi-card and live ingest", detail: "Ingest multiple memory cards at once to primary and backup drives, or watch a folder for incoming tethered and FTP shots. Start culling as photos land, with checksum verification and incremental ingest." },
+  { title: "Built for keyboard speed", detail: "Navigate, cull, crop, caption with spell check, and transmit without leaving the keyboard. Every shortcut is remappable in Settings or keymap.toml." },
+  { title: "No catalog", detail: "Browse folders directly without importing into a database. Captions, crops, ratings, and labels save to XMP sidecars and inside JPEG and DNG files, leaving other RAW files untouched." },
+  { title: "Works alongside Photo Mechanic", detail: "Compatible with Photo Mechanic IPTC templates, code replacements, and Hot Codes, using the same XMP conventions for tags, ratings, color labels, and Lightroom-compatible crops." },
   { title: "Native on every platform", detail: "Compiled natively for Windows, macOS, and Linux for low memory overhead, crisp rendering, and consistent performance across platforms." },
-  { title: "Broad RAW format support", detail: "Supports NEF, NRW, CR2, CR3, ARW, DNG, ORF, PEF, RAF, RW2, SRW, and JPEG files out of the box, including RAW + JPEG pairs and voice memos." },
+  { title: "Broad format support", detail: "Supports NEF, NRW, CR2, CR3, ARW, DNG, ORF, PEF, RAF, RW2, SRW, JPEG, TIFF, PNG, and Photoshop files out of the box, plus RAW + JPEG pairs, HEIF, video files, and camera voice memos." },
 ];
 
 const rightFeatures: Feature[] = [
-  { title: "IPTC captions", detail: "Compatible with Photo Mechanic IPTC templates and code replacements.", actions: ["FocusCaption"], leaderLength: 150 },
+  { title: "IPTC captions", detail: "Compatible with Photo Mechanic IPTC templates, code replacements, and Hot Codes, with built-in spell checking.", actions: ["FocusCaption"], leaderLength: 150 },
   { title: "External editors", detail: "Send selected photos to Photoshop, Lightroom, darktable, or any other editor.", actions: ["OpenInEditor"], leaderLength: 40, highlighted: true },
   { title: "Copy and paste metadata", detail: "Copy individual fields or full metadata sets onto any selection.", actions: ["CopyMetadataDefault", "PasteMetadata"], leaderLength: 60 },
   { title: "Transmit", detail: "Upload to saved FTP, FTPS, and SFTP presets with a single shortcut.", actions: ["UploadToDefaultDestination"], leaderLength: 90 },
