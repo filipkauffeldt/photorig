@@ -1,4 +1,4 @@
-use rune::{Align, El, Side, Tx, col, el, row, spacer, text};
+use rune::{El, Tx, col, el, row, spacer, text};
 use rune_kit::{
     Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Placement, Progress, popover,
 };
@@ -125,16 +125,12 @@ pub(super) fn batch_jobs_popover(batch_jobs: &BatchJobs) -> El {
             state.close_overlay();
         },
     );
-    popover::anchored(kit(), surface, PROGRESS_PILL, Placement::TopStart, space::S)
-}
-
-pub(super) fn beside_the_popover(notices: El) -> El {
-    notices.anchored(BATCH_JOBS_CORNER, Side::Right, Align::End, space::M)
+    popover::anchored(kit(), surface, PROGRESS_PILL, Placement::TopEnd, space::S)
 }
 
 fn corner_the_notices_sit_beside() -> El {
     el().key(BATCH_JOBS_CORNER)
-        .pin(None, None, Some(0.0), Some(0.0))
+        .pin(Some(0.0), None, None, Some(0.0))
 }
 
 fn jobs_between_hairlines(batch_jobs: &BatchJobs) -> impl Iterator<Item = El> {

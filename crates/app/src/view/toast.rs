@@ -2,7 +2,7 @@ use rune::{Align, El, Side, Tx};
 use rune_kit::{Toast, ToastRegion};
 use rune_theme_opencode::icons;
 
-use super::batch_jobs::beside_the_popover as beside_the_batch_jobs_popover;
+use super::batch_jobs::BATCH_JOBS_CORNER;
 use super::copy_fields::COPY_FIELDS_CORNER;
 use super::folded_filters::FILTER_POPOVER_CORNER;
 use super::metadata::ACTION_ROWS;
@@ -35,7 +35,7 @@ pub(super) fn toast(state: &State) -> Option<El> {
         Overlay::None | Overlay::FindReplace(_) => region,
         Overlay::CopyFields => pressable_left_of(region, COPY_FIELDS_CORNER),
         Overlay::Filters => pressable_left_of(region, FILTER_POPOVER_CORNER),
-        Overlay::BatchJobs => beside_the_batch_jobs_popover(region),
+        Overlay::BatchJobs => pressable_left_of(region, BATCH_JOBS_CORNER),
         _ => pressable_beside_the_dialog(region),
     };
     Some(placed)

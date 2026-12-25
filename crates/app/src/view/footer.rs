@@ -22,7 +22,6 @@ pub(super) fn sheet_footer(state: &State) -> El {
         .gap(space::XL)
         .center_y()
         .children(keymap_error.map(|error| error.color(colors().text)))
-        .children(batch_progress_slot(&state.batch_jobs))
         .child(spacer())
         .child(photo_counts(
             &state.photos,
@@ -30,6 +29,7 @@ pub(super) fn sheet_footer(state: &State) -> El {
             state.folder.members.len(),
         ))
         .children(footer_notice(&state.folder.files_not_shown))
+        .children(batch_progress_slot(&state.batch_jobs))
         .children(
             [
                 auto_advance_toggle(general.auto_advance),
