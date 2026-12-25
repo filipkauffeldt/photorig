@@ -451,9 +451,8 @@ impl State {
                     source: source_for_pair(record, pair_file),
                     record: record.clone(),
                     orientation: self.photos.orientation_of(photo),
-                    crop: apply_crop
-                        .then(|| self.photos.crop_to_export(photo))
-                        .flatten(),
+                    crop: apply_crop.then(|| self.photos.held_crop_of(photo)),
+                    is_scanned: !self.metadata.awaits_a_scan_of(record.id),
                     rename: rename.clone(),
                     codes: codes.clone(),
                     resize,

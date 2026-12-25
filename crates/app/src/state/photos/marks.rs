@@ -1,14 +1,12 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use photorig_core::{
-    ImageId, ImageRecord, Orientation, Rating, is_heif_path, is_picture_path, is_video_path,
-};
+use photorig_core::{ImageId, ImageRecord, Orientation, Rating};
 use photorig_meta::{Crop, CropStatement};
 
 use super::Photos;
 use crate::facts::{CaptureFacts, read_capture_facts};
-use crate::held_crop::HeldCrop;
+use crate::held_crop::{HeldCrop, is_cropped_on_export};
 use crate::metadata::{EditedPhotos, Marks};
 use crate::state::marking::{self, Mark};
 use crate::state::rotation::{self, QuarterTurns, Turn};
@@ -47,11 +45,10 @@ impl Photos {
     }
 
     // The crop an export cuts: none for a video or a format PhotoRig does not crop.
-    pub(crate) fn crop_to_export(&self, index: usize) -> Option<Crop> {
-        let crop = self.crop_of(index)?;
+    pub(crate) fn crop_to_export(&self, index: usize, is_resized: bool) -> Option<Crop> {
+        let crop = self.held_crop_of(index).cut_by_export(is_resized)?;
         let path = &self.records.get(index)?.path;
-        let is_croppable = !(is_video_path(path) || is_heif_path(path) || is_picture_path(path));
-        is_croppable.then_some(crop)
+        is_cropped_on_export(path).then_some(crop)
     }
 
     pub(in crate::state) fn marks_shown_of(&self, index: usize) -> Option<Marks> {
