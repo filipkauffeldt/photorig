@@ -20,8 +20,9 @@ impl State {
         let (raws, long_edge) = self.open_dialogs_raws()?;
         let mut too_small = Vec::new();
         for index in raws {
-            let preview = self.photos.preview_only_long_edge(index)?;
-            too_small.extend(preview.filter(|&edge| long_edge.is_none_or(|asked| asked > edge)));
+            let preview = self.photos.preview_only_size(index)?;
+            let edges = preview.map(|(width, height)| width.max(height));
+            too_small.extend(edges.filter(|&edge| long_edge.is_none_or(|asked| asked > edge)));
         }
         line_about(&too_small)
     }

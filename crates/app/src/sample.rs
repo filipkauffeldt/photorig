@@ -26,7 +26,7 @@ pub(crate) fn shooting_info() -> ShootingInfo {
     let text = |value: &str| Some(value.to_owned());
     ShootingInfo {
         size: Some((6048, 4024)),
-        preview_only_long_edge: None,
+        preview_only_size: None,
         camera_time: None,
         camera: text("NIKON Z 6"),
         shooting: ShootingData {
