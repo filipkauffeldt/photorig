@@ -116,6 +116,12 @@ pub(crate) fn crop_rectangle_in_picture(
     ))
 }
 
+// The long edge, in pixels, of what `crop` keeps of a picture stored with these sides.
+pub(crate) fn cropped_long_edge(crop: Crop, (width, height): (u32, u32)) -> Option<f32> {
+    let kept = crop_rectangle_in_picture(crop, Orientation::Normal, width as f32, height as f32)?;
+    Some(kept.width.max(kept.height))
+}
+
 // The way back from the screen: the crop which `crop_rectangle_in_picture` shows as `rectangle`.
 pub(crate) fn crop_from_rectangle_in_picture(
     rectangle: CropRectangle,

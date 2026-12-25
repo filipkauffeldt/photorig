@@ -437,6 +437,7 @@ impl State {
         let rename = template_of(&dialog.rename.text);
         let resize = dialog.resize.pixels();
         let convert_to_srgb = dialog.convert_to_srgb;
+        let apply_crop = dialog.apply_crop;
         let pair_file = PairFile::default();
         self.reload_code_tables();
         let codes = Arc::new(self.metadata_tools.codes().set().clone());
@@ -450,6 +451,9 @@ impl State {
                     source: source_for_pair(record, pair_file),
                     record: record.clone(),
                     orientation: self.photos.orientation_of(photo),
+                    crop: apply_crop
+                        .then(|| self.photos.crop_to_export(photo))
+                        .flatten(),
                     rename: rename.clone(),
                     codes: codes.clone(),
                     resize,

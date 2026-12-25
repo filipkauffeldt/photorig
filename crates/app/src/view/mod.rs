@@ -161,10 +161,20 @@ fn overlay(state: &State, popups: &mut Vec<El>) -> Option<El> {
         }
         Overlay::UploadDialog(dialog) => upload_dialog::upload_dialog(state, dialog, popups),
         Overlay::Export(dialog) => {
-            let selects_a_video = state
-                .photos
-                .holds_a_video_among(state.browsing.action_targets());
-            export::export_dialog(dialog, selects_a_video, state.small_preview_line())
+            let targets = state.browsing.action_targets();
+            let cropped_count = match dialog.apply_crop {
+                true => (targets.iter())
+                    .filter(|&&photo| state.photos.crop_to_export(photo).is_some())
+                    .count(),
+                false => 0,
+            };
+            let selects_a_video = state.photos.holds_a_video_among(targets);
+            export::export_dialog(
+                dialog,
+                selects_a_video,
+                cropped_count,
+                state.small_preview_line(),
+            )
         }
         Overlay::TemplatePicker => template_picker::template_dialog(&state.metadata_tools),
         Overlay::TemplateEditor(editor) => template_editor::editor_dialog(state, editor, popups),

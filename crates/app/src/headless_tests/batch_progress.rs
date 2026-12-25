@@ -387,6 +387,7 @@ fn photos_to_export(count: usize) -> (TempDir, Vec<ExportEntry>) {
                 source,
                 record: crate::state::tests::record_named("p"),
                 orientation: photorig_core::Orientation::Normal,
+                crop: None,
                 rename: None,
                 codes: std::sync::Arc::new(photorig_meta::CodeReplacementSet::empty(None)),
                 resize: None,

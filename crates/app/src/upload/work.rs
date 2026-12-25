@@ -7,30 +7,27 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
-use photorig_core::{ImageRecord, MetadataFields, Orientation, is_picture_path, is_video_path};
+use photorig_core::{ImageRecord, MetadataFields, Orientation, is_video_path};
 use photorig_meta::{
     CodeReplacementSet, Crop, PhotoMetadata, expand_hot_codes_then_variables, read_photo_metadata,
 };
-use photorig_preview::{RawFile, RgbaImage, decode_jpeg, orient};
 use photorig_transfer::{IfExists, JobId, ResolvedDestination, UploadEvent};
 use rune::Waker;
 
 use crate::contained_panic::{StoppedUnexpectedly, contain_a_panic};
 use crate::durable_copy;
-use crate::facts::is_jpeg;
 use crate::library;
 use crate::metadata::{Marks, SaveCheck, expansion_context};
-use crate::picture_file;
 use crate::send::{
-    PlannedFile, PreparedFile, SendOptions, SendRequest, convert_to_srgb, copy_folder_for,
-    discard_prepared_file, embed_in_upright_jpeg, has_grey_profile, name_with_extension,
-    plan_files, prepare_file, read_source_facts, save_copy,
+    PlannedFile, PreparedFile, RenderSpec, SendOptions, SendRequest, copy_folder_for,
+    discard_prepared_file, metadata_to_transmit, name_with_extension, plan_files, prepare_file,
+    render_jpeg_from_a_reduced_decode, save_copy,
 };
 use crate::state::BatchJobHandle;
 use crate::upload::connection_test::TestOutcome;
 use crate::view_text::{counted, counted_noun};
 
-const RESIZED_JPEG_QUALITY: u8 = 90;
+const RENDERED_JPEG_QUALITY: u8 = 90;
 const WORKERS_STOPPED: &str = "the preparation workers stopped";
 const FEWEST_PREPARE_WORKERS: usize = 2;
 // each worker holds a decoded photo while it renders, so more workers would spike memory
@@ -254,6 +251,8 @@ pub(crate) struct ExportEntry {
     pub(crate) source: PathBuf,
     pub(crate) record: ImageRecord,
     pub(crate) orientation: Orientation,
+    // The crop to cut, where the export applies one to this photo.
+    pub(crate) crop: Option<Crop>,
     pub(crate) rename: Option<String>,
     pub(crate) codes: Arc<CodeReplacementSet>,
     pub(crate) resize: Option<u32>,
@@ -617,9 +616,9 @@ fn export_each_entry(
 
 fn export_entry(entry: &ExportEntry, folder: &Path) -> Result<(), String> {
     let wanted_name = exported_name(entry)?;
-    match long_edge_to_resize_to(entry) {
-        Some(long_edge) => {
-            let jpeg = resized_jpeg_with_metadata(entry, long_edge)?;
+    match rendering_of(entry) {
+        Some(spec) => {
+            let jpeg = rendered_jpeg(entry, &spec)?;
             durable_copy::write_to_free_name(folder, &wanted_name, |file| file.write_all(&jpeg))
                 .map(drop)
                 .map_err(|failure| failure.to_string())
@@ -634,9 +633,18 @@ fn export_entry(entry: &ExportEntry, folder: &Path) -> Result<(), String> {
     }
 }
 
-// A video has no picture to resize, and is copied as it is.
-fn long_edge_to_resize_to(entry: &ExportEntry) -> Option<u32> {
-    entry.resize.filter(|_| !is_video_path(&entry.source))
+// Whether an entry is rendered, and how, or copied as it is. A video has no picture to render.
+fn rendering_of(entry: &ExportEntry) -> Option<RenderSpec> {
+    let asks_for_another_picture = entry.resize.is_some() || entry.crop.is_some();
+    (asks_for_another_picture && !is_video_path(&entry.source)).then_some(RenderSpec {
+        quality: RENDERED_JPEG_QUALITY,
+        size_limit_bytes: None,
+        crop: entry.crop,
+        long_edge: entry.resize,
+        convert_to_srgb: entry.convert_to_srgb,
+        watermark: None,
+        orientation: entry.orientation,
+    })
 }
 
 fn exported_name(entry: &ExportEntry) -> Result<String, String> {
@@ -656,7 +664,7 @@ fn exported_name(entry: &ExportEntry) -> Result<String, String> {
         None => library::file_name(&entry.source),
     };
     let extension = source_extension(&entry.source);
-    let output_extension = match long_edge_to_resize_to(entry) {
+    let output_extension = match rendering_of(entry) {
         Some(_) => "jpg",
         None => &extension,
     };
@@ -703,73 +711,11 @@ fn fields_of(source: &Path) -> Result<MetadataFields, String> {
     metadata_of(source).map(|metadata| metadata.fields)
 }
 
-fn resized_jpeg_with_metadata(entry: &ExportEntry, long_edge: u32) -> Result<Vec<u8>, String> {
-    let source = entry.source.as_path();
-    let metadata = metadata_of(source)?;
-    let mut pixels = upright_pixels(source, entry.orientation, long_edge)?;
-    let mut source_facts = read_source_facts(source).map_err(|failure| failure.to_string())?;
-    if entry.convert_to_srgb || has_grey_profile(&source_facts) {
-        source_facts = convert_to_srgb(source, source_facts, &mut pixels.pixels)
-            .map_err(|failure| failure.to_string())?;
-    }
-    let encoded =
-        photorig_preview::encode_jpeg(&pixels, RESIZED_JPEG_QUALITY).map_err(|failure| {
-            format!(
-                "cannot encode {}: {failure}",
-                photorig_core::path::display_path(source)
-            )
-        })?;
-    embed_in_upright_jpeg(&encoded, &metadata, &source_facts)
-        .map_err(|failure| format!("cannot embed metadata: {failure}"))
-}
-
-fn upright_pixels(
-    source: &Path,
-    orientation: Orientation,
-    long_edge: u32,
-) -> Result<RgbaImage, String> {
-    let stored = stored_pixels(source, long_edge)?;
-    Ok(orient(stored, orientation))
-}
-
-fn stored_pixels(source: &Path, long_edge: u32) -> Result<RgbaImage, String> {
-    if is_jpeg(source) {
-        let bytes =
-            std::fs::read(source).map_err(|failure| read_failure(source, failure.to_string()))?;
-        return decode_jpeg(&bytes, Some(long_edge))
-            .map_err(|failure| read_failure(source, failure.to_string()));
-    }
-    if is_picture_path(source) {
-        return picture_file::decode_while_wanted(source, Some(long_edge), &|| true)
-            .map(|picture| picture.pixels)
-            .map_err(|failure| read_failure(source, failure.to_string()));
-    }
-    let mut file =
-        RawFile::open(source).map_err(|failure| read_failure(source, failure.to_string()))?;
-    let preferred = *file
-        .info
-        .require_preview_for(long_edge)
-        .map_err(|failure| read_failure(source, failure.to_string()))?;
-    let mut candidates = vec![preferred];
-    candidates.extend(
-        file.info
-            .previews
-            .iter()
-            .rev()
-            .filter(|fallback| **fallback != preferred)
-            .copied(),
-    );
-    let mut last_failure = String::new();
-    for preview in candidates {
-        let decoded = file
-            .read(&preview)
-            .and_then(|bytes| preview.decode(&bytes, Some(long_edge)));
-        match decoded {
-            Ok(stored) => return Ok(stored),
-            Err(failure) => last_failure = failure.to_string(),
-        }
-    }
-    Err(read_failure(source, last_failure))
+fn rendered_jpeg(entry: &ExportEntry, spec: &RenderSpec) -> Result<Vec<u8>, String> {
+    let metadata =
+        metadata_to_transmit(&entry.source, None).map_err(|failure| failure.to_string())?;
+    render_jpeg_from_a_reduced_decode(&entry.source, spec, &metadata)
+        .map_err(|failure| failure.to_string())
 }
 
 fn read_failure(path: &Path, message: String) -> String {
@@ -817,6 +763,8 @@ pub(crate) fn save_copy_in_background(copy: PendingCopy, sink: NoticeSink) {
 
 #[cfg(test)]
 mod tests {
+    use photorig_preview::decode_jpeg;
+
     use super::*;
     use crate::display_color::tests::{assert_color_at, assert_says_srgb, grey_gamma_2_2_profile};
     use crate::picture_file::tests::png_of;
@@ -1145,6 +1093,7 @@ mod tests {
                 source: source.to_owned(),
                 record: crate::state::tests::record_named("a"),
                 orientation: Orientation::Normal,
+                crop: None,
                 rename: rename.map(str::to_owned),
                 codes: Arc::new(CodeReplacementSet::empty(None)),
                 resize,
@@ -1178,6 +1127,7 @@ mod tests {
                     source: source.clone(),
                     record: crate::state::tests::record_named("a"),
                     orientation: Orientation::Normal,
+                    crop: None,
                     rename: Some("{filenamebase}-copy".into()),
                     codes: Arc::new(CodeReplacementSet::empty(None)),
                     resize: None,
@@ -1187,6 +1137,7 @@ mod tests {
                     source: source.clone(),
                     record: crate::state::tests::record_named("a"),
                     orientation: Orientation::Normal,
+                    crop: None,
                     rename: None,
                     codes: Arc::new(CodeReplacementSet::empty(None)),
                     resize: Some(24),
@@ -1287,6 +1238,7 @@ mod tests {
             source: source.to_owned(),
             record: crate::state::tests::record_named("a"),
             orientation: Orientation::Normal,
+            crop: None,
             rename: None,
             codes: Arc::new(CodeReplacementSet::empty(None)),
             resize: None,
@@ -1309,7 +1261,7 @@ mod tests {
         assert_eq!(
             failure,
             format!(
-                "cannot read {}: its picture is HEVC (HEIF), which PhotoRig can't open",
+                "cannot decode {}: its picture is HEVC (HEIF), which PhotoRig can't open",
                 photorig_core::path::display_path(&source)
             )
         );
@@ -1478,6 +1430,147 @@ mod tests {
         };
         export_everything(&request);
         std::fs::read(request.folder.join("a.jpg")).unwrap()
+    }
+
+    const QUADRANT_COLORS: [[u8; 3]; 4] = [[220, 0, 0], [0, 220, 0], [0, 0, 220], [220, 220, 220]];
+
+    fn jpeg_of_four_colored_quarters(folder: &Path) -> PathBuf {
+        let (width, height) = (640, 480);
+        let pixels = (0..height)
+            .flat_map(|row| (0..width).map(move |column| (row, column)))
+            .flat_map(|(row, column)| {
+                let quarter = 2 * usize::from(row >= height / 2) + usize::from(column >= width / 2);
+                let [red, green, blue] = QUADRANT_COLORS[quarter];
+                [red, green, blue, 255]
+            })
+            .collect();
+        let picture = photorig_preview::RgbaImage {
+            width,
+            height,
+            pixels,
+        };
+        let source = folder.join("a.jpg");
+        std::fs::write(
+            &source,
+            photorig_preview::encode_jpeg(&picture, 95).unwrap(),
+        )
+        .unwrap();
+        source
+    }
+
+    fn cropped_entry(source: &Path, edges: [f32; 4], resize: Option<u32>) -> ExportEntry {
+        let [left, top, right, bottom] = edges;
+        ExportEntry {
+            crop: Some(Crop {
+                left,
+                top,
+                right,
+                bottom,
+                angle_degrees: 0.0,
+            }),
+            resize,
+            ..copy_entry(source)
+        }
+    }
+
+    fn exported(entry: ExportEntry) -> photorig_preview::RgbaImage {
+        let out = tempfile::tempdir().unwrap();
+        export_entry(&entry, out.path()).unwrap();
+        let written = std::fs::read_dir(out.path()).unwrap().next().unwrap();
+        let written = written.unwrap().path();
+        assert_eq!(written.extension().unwrap(), "jpg");
+        decode_jpeg(&std::fs::read(written).unwrap(), None).unwrap()
+    }
+
+    #[test]
+    fn a_cropped_export_is_the_cropped_part_at_the_asked_size_as_the_photo_is_turned() {
+        const RED: usize = 0;
+        const BLUE: usize = 2;
+        let folder = tempfile::tempdir().unwrap();
+        let source = jpeg_of_four_colored_quarters(folder.path());
+        let left_half = [0.0, 0.0, 0.5, 1.0];
+        let top_left_sixteenth = [0.0, 0.0, 0.25, 0.25];
+        // Orientation, crop, resize, size, and the colors expected near two opposite corners.
+        let cases = [
+            (
+                Orientation::Normal,
+                left_half,
+                None,
+                (320, 480),
+                [RED, BLUE],
+            ),
+            (
+                Orientation::Rotate90,
+                left_half,
+                None,
+                (480, 320),
+                [BLUE, RED],
+            ),
+            (
+                Orientation::Rotate90,
+                left_half,
+                Some(240),
+                (240, 160),
+                [BLUE, RED],
+            ),
+            (
+                Orientation::Normal,
+                top_left_sixteenth,
+                Some(100),
+                (100, 75),
+                [RED, RED],
+            ),
+        ];
+
+        for (orientation, edges, resize, size, colors) in cases {
+            let entry = ExportEntry {
+                orientation,
+                ..cropped_entry(&source, edges, resize)
+            };
+
+            let picture = exported(entry);
+
+            assert_eq!(
+                (picture.width, picture.height),
+                size,
+                "{orientation:?} {resize:?}"
+            );
+            let corners = [(4, 4), (size.0 - 5, size.1 - 5)];
+            for ((column, row), color) in corners.into_iter().zip(colors) {
+                let offset = ((row * size.0 + column) * 4) as usize;
+                for (channel, &wanted) in QUADRANT_COLORS[color].iter().enumerate() {
+                    let written = picture.pixels[offset + channel];
+                    assert!(
+                        written.abs_diff(wanted) < 40,
+                        "{orientation:?} {column},{row}"
+                    );
+                }
+            }
+        }
+    }
+
+    // The smallest preview of a NEF is a letterboxed thumbnail, which a crop must not be cut from.
+    #[test]
+    fn a_cropped_raw_sample_is_cut_from_a_preview_of_the_whole_frame() {
+        let Some(samples) = std::env::var_os("PHOTORIG_RAW_SAMPLES") else {
+            return;
+        };
+        for sample in std::fs::read_dir(Path::new(&samples).join("nef")).unwrap() {
+            let source = sample.unwrap().path();
+            let file = photorig_preview::RawFile::open(&source).unwrap();
+            let whole = file.info.full_jpeg().unwrap();
+            let (width, height) = (whole.width, whole.height);
+            let top_half = [0.0, 0.0, 1.0, 0.5];
+
+            let full = exported(cropped_entry(&source, top_half, None));
+            let small = exported(cropped_entry(&source, top_half, Some(150)));
+
+            assert_eq!(full.width, width, "{source:?}");
+            assert!(full.height.abs_diff(height / 2) <= 1, "{source:?}");
+            let expected_height = (150 * height).div_ceil(2 * width);
+            assert_eq!(small.width, 150, "{source:?}");
+            assert!(small.height.abs_diff(expected_height) <= 1, "{source:?}");
+        }
     }
 
     fn orientation_written_in(jpeg: &[u8]) -> Option<Orientation> {

@@ -421,6 +421,7 @@ pub(crate) struct ExportDialog {
     pub(crate) folder: Option<std::path::PathBuf>,
     pub(crate) rename: TextEdit,
     pub(crate) resize: ResizeChoice,
+    pub(crate) apply_crop: bool,
     pub(crate) convert_to_srgb: bool,
 }
 
@@ -430,6 +431,7 @@ impl Default for ExportDialog {
             folder: None,
             rename: TextEdit::new(""),
             resize: ResizeChoice::off(),
+            apply_crop: true,
             convert_to_srgb: false,
         }
     }
@@ -501,6 +503,12 @@ impl State {
         match &mut self.overlay.top {
             Overlay::Export(dialog) => Some(&mut dialog.rename),
             _ => None,
+        }
+    }
+
+    pub(crate) fn toggle_export_crop(&mut self) {
+        if let Overlay::Export(dialog) = &mut self.overlay.top {
+            dialog.apply_crop = !dialog.apply_crop;
         }
     }
 

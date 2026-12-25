@@ -1,7 +1,9 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use photorig_core::{ImageId, ImageRecord, Orientation, Rating};
+use photorig_core::{
+    ImageId, ImageRecord, Orientation, Rating, is_heif_path, is_picture_path, is_video_path,
+};
 use photorig_meta::Crop;
 
 use super::Photos;
@@ -31,6 +33,14 @@ impl Photos {
     pub(crate) fn crop_of(&self, index: usize) -> Option<Crop> {
         let record = self.records.get(index)?;
         self.crops.get(&record.id).copied()
+    }
+
+    // The crop an export cuts: none for a video or a format PhotoRig does not crop.
+    pub(crate) fn crop_to_export(&self, index: usize) -> Option<Crop> {
+        let crop = self.crop_of(index)?;
+        let path = &self.records.get(index)?.path;
+        let is_croppable = !(is_video_path(path) || is_heif_path(path) || is_picture_path(path));
+        is_croppable.then_some(crop)
     }
 
     pub(in crate::state) fn marks_shown_of(&self, index: usize) -> Option<Marks> {
