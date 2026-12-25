@@ -265,7 +265,8 @@ impl State {
 fn leaves_the_tool_open(action: Action) -> bool {
     matches!(
         action,
-        Action::ToggleTag
+        Action::CopyCrop
+            | Action::ToggleTag
             | Action::SetTag
             | Action::Rate0
             | Action::Rate1

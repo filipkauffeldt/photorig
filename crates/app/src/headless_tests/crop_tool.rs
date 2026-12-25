@@ -87,7 +87,9 @@ fn alt_c_opens_the_tool_from_a_caption_where_plain_c_is_typed() {
     let mut app = open(&folder);
     app.command_key('i');
     app.type_text("c");
+    type_shifted(&mut app, "C");
     assert!(app.state().crop_tool().is_none());
+    assert!(!app.shows_text("No crop to copy"));
 
     app.key_with(
         Key::Text("c".into()),
@@ -100,7 +102,7 @@ fn alt_c_opens_the_tool_from_a_caption_where_plain_c_is_typed() {
 
     assert_eq!(app.state().focused_field(), None);
     app.wait_for_the_current_fields();
-    assert_eq!(caption(&app), "c");
+    assert_eq!(caption(&app), "cC");
     app.press(Key::Escape);
     assert!(app.state().crop_tool().is_none());
 }
@@ -534,27 +536,75 @@ fn done_keeps_an_angle_which_is_still_being_typed() {
     assert_eq!(crop.angle_degrees.abs(), 7.0);
 }
 
+fn type_shifted(app: &mut Harness, letter: &str) {
+    let shift = Mods {
+        shift: true,
+        ..Mods::default()
+    };
+    app.key_with(Key::Text(letter.into()), shift);
+}
+
+fn leave_the_tool_and_paste_on_the_next_photo(app: &mut Harness) -> Crop {
+    app.press(Key::Escape);
+    app.press(Key::Right);
+    type_shifted(app, "V");
+    app.wait_until("the paste", |state| state.photos.crop_of(1).is_some());
+    app.state().photos.crop_of(1).expect("a crop was pasted")
+}
+
 #[test]
-fn a_crop_copied_with_the_tool_open_is_kept_and_pasted_from_the_photo_menu() {
-    let folder = photo_folder(&[
-        ("a.jpg", "NIKON Z 6", "2026:12:01 10:00:00"),
-        ("b.jpg", "NIKON Z 6", "2026:12:01 10:00:01"),
-    ]);
+fn the_bars_copy_takes_the_frame_as_drawn_and_leaves_the_tool_open() {
+    let folder = two_jpegs();
     let mut app = open_the_tool(&folder);
     draw_a_frame(&mut app);
 
-    app.runtime.update(|state, transaction| {
-        state.apply(Action::CopyCrop, transaction);
-    });
-    app.type_text("g");
-    app.command_key('a');
-    let photo = app.position("c1");
-    app.runtime.secondary_down(photo.0, photo.1);
-    app.runtime.secondary_up(photo.0, photo.1);
-    app.settle();
-    app.click("menu-paste-crop");
-    app.wait_until("the paste", |state| state.photos.crop_of(1).is_some());
+    app.click("crop-copy");
 
-    assert_eq!(app.state().photos.crop_of(1), app.state().photos.crop_of(0));
-    assert!(app.shows_text("Pasted crop to 2 photos"));
+    assert!(app.state().crop_tool().is_some());
+    assert_eq!(written_crop(&mut app, &folder), None);
+    let pasted = leave_the_tool_and_paste_on_the_next_photo(&mut app);
+    assert!((pasted.left - 0.5).abs() < 0.02 && (pasted.top - 0.5).abs() < 0.02);
+    assert_eq!(app.state().photos.crop_of(0), None);
+}
+
+#[test]
+fn shift_c_in_the_tool_finds_no_crop_in_the_whole_picture_until_it_is_straightened() {
+    let folder = two_jpegs();
+    let mut app = open_the_tool(&folder);
+
+    type_shifted(&mut app, "C");
+    assert!(app.shows_text("No crop to copy"));
+    app.click("crop-angle-field");
+    app.command_key('a');
+    app.type_text("7");
+    app.press(Key::Enter);
+    type_shifted(&mut app, "C");
+
+    assert!(app.state().crop_tool().is_some());
+    let pasted = leave_the_tool_and_paste_on_the_next_photo(&mut app);
+    assert_eq!(pasted.angle_degrees.abs(), 7.0);
+}
+
+#[test]
+fn paste_in_the_tool_keeps_the_drawn_frame_as_its_own_step_and_pastes_over_it() {
+    let folder = two_jpegs();
+    let mut app = open_the_tool(&folder);
+    draw_a_frame(&mut app);
+    type_shifted(&mut app, "C");
+    app.press(Key::Escape);
+    app.press(Key::Right);
+    app.type_text("c");
+    app.wait_until("the crop tool", |state| state.crop_tool().is_some());
+    let middle = app.position("crop-frame");
+    drag_from(&mut app, middle, [-120.0, -80.0]);
+
+    type_shifted(&mut app, "V");
+    app.wait_until("the paste", |state| {
+        state.photos.crop_of(1).is_some_and(|crop| crop.left > 0.4)
+    });
+
+    assert!(app.state().crop_tool().is_none());
+    app.command_key('z');
+    let drawn = app.state().photos.crop_of(1).expect("the drawn frame");
+    assert!(drawn.right < 0.6, "{drawn:?}");
 }

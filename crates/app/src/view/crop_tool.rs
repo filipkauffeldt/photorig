@@ -216,7 +216,10 @@ pub(super) fn crop_bar(
         .center_y()
         .child(shapes)
         .children(is_saved.then(remove_ratio));
-    let shape = group("crop-shaping").child(picked).child(swap());
+    let shape = group("crop-shaping")
+        .child(picked)
+        .child(swap())
+        .child(copy());
     let finish = group("crop-finishing").child(reset()).child(done());
     let rows = match width {
         width if width >= size::CROP_ONE_ROW => vec![
@@ -420,7 +423,7 @@ fn cut_size(tool: &CropTool) -> El {
 }
 
 fn swap() -> El {
-    quiet_button("Swap", "crop-swap", |state| {
+    quiet_button("Swap", "crop-swap", |state, _| {
         state.change_crop_shape(|tool, _| {
             tool.swap();
             true
@@ -428,19 +431,27 @@ fn swap() -> El {
     })
 }
 
+fn copy() -> El {
+    quiet_button("Copy", "crop-copy", |state, transaction| {
+        // why: Rune moves a removed button's focus to the caption, where Shift+V would be typed.
+        transaction.blur();
+        state.copy_crop();
+    })
+}
+
 fn reset() -> El {
-    quiet_button("Reset", "crop-reset", |state| {
+    quiet_button("Reset", "crop-reset", |state, _| {
         on_tool(state, CropTool::reset)
     })
 }
 
-fn quiet_button(label: &str, key: &str, press: fn(&mut State)) -> El {
+fn quiet_button(label: &str, key: &str, press: fn(&mut State, &mut Tx)) -> El {
     Button::new(label)
         .variant(ButtonVariant::Ghost)
         .control_size(ControlSize::Small)
         .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
-            press(state);
+            press(state, transaction);
         })
         .build(kit())
         .key(key.to_owned())

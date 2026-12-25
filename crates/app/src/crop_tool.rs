@@ -170,6 +170,10 @@ impl CropTool {
         (!are_the_same(crop, self.opened_with)).then_some(crop)
     }
 
+    pub(crate) fn drawn_crop(&self) -> Option<Crop> {
+        self.changed_crop().unwrap_or(self.opened_with)
+    }
+
     pub(crate) fn pick(&mut self, shape: CropShape) {
         if let CropShape::Custom(_) = shape {
             self.swapped = false;

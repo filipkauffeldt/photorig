@@ -10,6 +10,7 @@ use crate::crop_clipboard::{
     read_targets_in_background,
 };
 use crate::crop_picture::read_picture_to_crop;
+use crate::crop_tool::CropTool;
 use crate::inbox::Inbox;
 use crate::library;
 use crate::work_gate::WorkGate;
@@ -66,7 +67,7 @@ impl CropClipboard {
 }
 
 impl State {
-    pub(super) fn copy_crop(&mut self) {
+    pub(crate) fn copy_crop(&mut self) {
         let Some(index) = self.browsing.focused_index() else {
             return;
         };
@@ -81,7 +82,11 @@ impl State {
         let Some(record) = self.photos.record(index).cloned() else {
             return;
         };
-        let Some(crop) = self.metadata.crop(photo).flatten() else {
+        let applied = self.metadata.crop(photo).flatten();
+        let as_drawn = (self.cropping.tool())
+            .filter(|tool| tool.photo == photo)
+            .map(CropTool::drawn_crop);
+        let Some(crop) = as_drawn.unwrap_or(applied) else {
             self.notices.show_message(NO_CROP_TO_COPY.to_owned());
             return;
         };
