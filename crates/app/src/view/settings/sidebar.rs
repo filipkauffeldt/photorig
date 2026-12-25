@@ -8,16 +8,12 @@ use rune_theme_opencode::icons;
 use super::display::section;
 use crate::saved_filters::{SavedFilter, SentFilter};
 use crate::settings::Settings;
-use crate::state::{
-    LabelOption, MarkFilter, Photos, SettingsWindow, State, TagOption, filterable_ratings,
-};
+use crate::state::{Photos, SettingsWindow, State};
 use crate::theme::{self, colors, kit, size, space, type_};
 use crate::view::glyphs;
-use crate::view::mark_filters::{
-    label_key_and_name, label_mark, rating_key_and_name, rating_option_mark,
-};
-use crate::view::marks::{grouped_thousands, tag_flag};
-use crate::view::stops::{ringed, segment_stops, switch_stop, typing_stop};
+use crate::view::mark_filters::MarkCells;
+use crate::view::marks::grouped_thousands;
+use crate::view::stops::{segment_stops, switch_stop, typing_stop};
 
 const PREVIEW_ROWS_SHOWN: usize = 3;
 const ANY_CAMERA: &str = "Any";
@@ -244,6 +240,7 @@ fn filter_editor(photos: &Photos, window: &SettingsWindow, popups: &mut Vec<El>)
     if !window.saved_filter_editor.open {
         return None;
     }
+    let cells = MarkCells::of_a_draft(&window.saved_filter_editor.draft.marks);
     Some(
         col()
             .key("saved-filter-editor")
@@ -255,9 +252,9 @@ fn filter_editor(photos: &Photos, window: &SettingsWindow, popups: &mut Vec<El>)
             .border(size::HAIRLINE, colors().line_strong)
             .radius(size::INFO_PREVIEW_RADIUS)
             .child(editor_row("Name", name_field(window)))
-            .child(editor_row("Tags", draft_tag_options(window)))
-            .child(editor_row("Stars", draft_star_options(window)))
-            .child(editor_row("Labels", draft_label_options(window)))
+            .child(editor_row("Flags", cells.flags()))
+            .child(editor_row("Stars", cells.ratings()))
+            .child(editor_row("Labels", cells.labels()))
             .child(editor_row("Sent", sent_choice(window)))
             .child(editor_row("Camera", camera_choice(photos, window, popups)))
             .child(editor_row("Search", search_field(window)))
@@ -369,146 +366,6 @@ fn camera_choice(photos: &Photos, window: &SettingsWindow, popups: &mut Vec<El>)
             state.set_saved_filter_draft_camera(camera);
         })
         .build(kit(), popups)
-}
-
-fn draft_tag_options(window: &SettingsWindow) -> El {
-    let marks = &window.saved_filter_editor.draft.marks;
-    let options = [
-        (TagOption::Tagged, "Tagged"),
-        (TagOption::Untagged, "Untagged"),
-    ]
-    .map(|(option, name)| {
-        let key = format!("saved-filter-{}", name.to_lowercase());
-        let content = tag_flag(option == TagOption::Tagged, size::FLAG);
-        draft_option_cell(&key, content, marks.is_tag_checked(option), name).on_press(
-            move |state: &mut State, transaction: &mut Tx| {
-                transaction.instant();
-                state.change_saved_filter_draft_marks(|marks| marks.toggle_tag(option));
-            },
-        )
-    });
-    draft_mark_group(
-        "saved-filter-tags",
-        "Tag filter",
-        &glyphs::TAG,
-        marks.tags.enabled,
-        options,
-        |marks| marks.tags.toggle_group(),
-    )
-}
-
-fn draft_star_options(window: &SettingsWindow) -> El {
-    let group = &window.saved_filter_editor.draft.marks.stars;
-    let options = filterable_ratings().map(|rating| {
-        let (key, name) = rating_key_and_name(rating);
-        draft_option_cell(
-            &format!("saved-{key}"),
-            rating_option_mark(rating),
-            window
-                .saved_filter_editor
-                .draft
-                .marks
-                .is_rating_checked(rating),
-            &name,
-        )
-        .on_press(move |state: &mut State, transaction: &mut Tx| {
-            transaction.instant();
-            state.change_saved_filter_draft_marks(|marks| marks.toggle_rating(rating));
-        })
-    });
-    draft_mark_group(
-        "saved-filter-stars",
-        "Star filter",
-        &glyphs::STAR,
-        group.enabled,
-        options,
-        |marks| marks.stars.toggle_group(),
-    )
-}
-
-fn draft_label_options(window: &SettingsWindow) -> El {
-    let marks = &window.saved_filter_editor.draft.marks;
-    let options = LabelOption::ALL.into_iter().map(|option| {
-        let (key, name) = label_key_and_name(option);
-        draft_option_cell(
-            &format!("saved-{key}"),
-            label_mark(option),
-            marks.is_label_checked(option),
-            name,
-        )
-        .on_press(move |state: &mut State, transaction: &mut Tx| {
-            transaction.instant();
-            state.change_saved_filter_draft_marks(|marks| marks.toggle_label(option));
-        })
-    });
-    draft_mark_group(
-        "saved-filter-labels",
-        "Label filter",
-        &glyphs::CIRCLE,
-        marks.labels.enabled,
-        options,
-        |marks| marks.labels.toggle_group(),
-    )
-}
-
-fn draft_mark_group(
-    key: &'static str,
-    name: &'static str,
-    glyph: &'static Icon,
-    enabled: bool,
-    options: impl IntoIterator<Item = El>,
-    toggle: fn(&mut MarkFilter),
-) -> El {
-    let ink = match enabled {
-        true => colors().text,
-        false => colors().line_dim,
-    };
-    let toggle_icon = ringed(
-        el().size(size::FILTER_CELL, size::FILTER_CELL)
-            .radius(size::CHIP_RADIUS)
-            .center()
-            .child(icon(glyph, size::ICON).color(ink))
-            .role("switch")
-            .checked(enabled)
-            .label(name)
-            .hover_fill(colors().raised)
-            .focusable(true)
-            .keyboard_focus_only()
-            .on_press(move |state: &mut State, transaction: &mut Tx| {
-                transaction.instant();
-                state.change_saved_filter_draft_marks(toggle);
-            }),
-    )
-    .key(key);
-    let dimmed_when_off = match enabled {
-        true => 1.0,
-        false => size::DISABLED,
-    };
-    row()
-        .center_y()
-        .gap(space::S)
-        .child(toggle_icon)
-        .child(row().center_y().opacity(dimmed_when_off).children(options))
-}
-
-fn draft_option_cell(key: &str, content: El, checked: bool, name: &str) -> El {
-    let shown = match checked {
-        true => 1.0,
-        false => size::UNCHECKED,
-    };
-    ringed(
-        el().size(size::FILTER_CELL, size::FILTER_CELL)
-            .radius(size::CHIP_RADIUS)
-            .center()
-            .child(content.opacity(shown))
-            .role("checkbox")
-            .checked(checked)
-            .label(name.to_owned())
-            .hover_fill(colors().raised)
-            .focusable(true)
-            .keyboard_focus_only(),
-    )
-    .key(key.to_owned())
 }
 
 fn draft_details(window: &SettingsWindow) -> Option<El> {

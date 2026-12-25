@@ -3,7 +3,7 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::saved_filters::{SavedFilter, SentFilter};
-use crate::state::{Filter, SettingsTab, TagOption, UploadMark};
+use crate::state::{Filter, SettingsTab, UploadMark};
 
 pub(super) fn open_display_tab(app: &mut Harness) {
     app.command_key(',');
@@ -132,7 +132,7 @@ fn creating_editing_and_removing_a_saved_filter_updates_the_sidebar_and_persists
     click_in_display_settings(&mut app, "saved-filter-add");
     click_in_display_settings(&mut app, "saved-filter-name");
     app.type_text("To send");
-    click_in_display_settings(&mut app, "saved-filter-untagged");
+    click_in_display_settings(&mut app, "saved-filter-tagged");
     click_in_display_settings(&mut app, "saved-filter-sent-segment2");
     click_in_display_settings(&mut app, "saved-filter-save");
     app.click("close-settings");
@@ -167,7 +167,7 @@ fn creating_editing_and_removing_a_saved_filter_updates_the_sidebar_and_persists
 fn clicking_a_saved_filter_replaces_active_filters_and_clicking_again_clears() {
     let (_folder, mut app) = folder_with_cameras_and_marks();
     let mut to_send = Filter::default();
-    to_send.marks.toggle_tag(TagOption::Untagged);
+    to_send.marks.toggle_tagged_only();
     to_send.sent = SentFilter::Unsent;
     let failed = Filter {
         sent: SentFilter::Failed,
@@ -184,13 +184,13 @@ fn clicking_a_saved_filter_replaces_active_filters_and_clicking_again_clears() {
     app.settle();
 
     app.click("camera0");
-    app.click("filter-star-0");
+    app.click("filter-star-1");
     assert_eq!(app.state().browsing.order().visible(), [0]);
 
     app.click("saved-filter0");
     assert_eq!(app.state().browsing.filter().camera, None);
     assert_eq!(app.state().browsing.filter().sent, SentFilter::Unsent);
-    assert!(!app.state().browsing.filter().marks.stars.hides_something());
+    assert!(app.state().browsing.filter().marks.ratings.is_unused());
     assert!(app.shows("filter-sent"));
     assert_eq!(app.state().browsing.order().visible(), [2]);
 
@@ -209,7 +209,7 @@ fn clicking_a_saved_filter_replaces_active_filters_and_clicking_again_clears() {
 fn clicking_the_sent_chip_clears_only_the_sent_filter() {
     let (_folder, mut app) = folder_with_cameras_and_marks();
     let mut to_send = Filter::default();
-    to_send.marks.toggle_tag(TagOption::Untagged);
+    to_send.marks.toggle_tagged_only();
     to_send.sent = SentFilter::Unsent;
     app.runtime.update(move |state, _| {
         state.settings.general.show_filters_in_sidebar = true;

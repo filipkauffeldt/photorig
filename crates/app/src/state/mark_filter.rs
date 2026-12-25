@@ -3,12 +3,13 @@ use photorig_core::{ColorLabel, ImageRecord, Rating};
 pub(crate) const MOST_STARS: usize = 5;
 pub(crate) const STAR_OPTIONS: usize = MOST_STARS + 2;
 pub(crate) const LABEL_OPTIONS: usize = 6;
-pub(crate) const TAG_OPTIONS: usize = 2;
+pub(crate) const FLAG_OPTIONS: usize = 3;
+pub(crate) const RATING_OPTIONS: usize = MOST_STARS + 1;
 const REJECTED: usize = 0;
 const UNRATED: usize = 1;
 
-pub(crate) fn filterable_ratings() -> impl Iterator<Item = Rating> {
-    std::iter::once(Rating::REJECTED).chain((0..=MOST_STARS as u8).filter_map(Rating::new))
+pub(crate) fn unrejected_ratings() -> impl Iterator<Item = Rating> {
+    (0..=MOST_STARS as u8).filter_map(Rating::new)
 }
 
 pub(crate) fn rating_position(rating: Rating) -> usize {
@@ -47,316 +48,410 @@ impl LabelOption {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TagOption {
+pub(crate) enum FlagOption {
     Tagged,
     Untagged,
+    Rejected,
 }
 
-impl TagOption {
-    pub(crate) fn of(is_tagged: bool) -> Self {
+impl FlagOption {
+    pub(crate) const ALL: [FlagOption; FLAG_OPTIONS] = [
+        FlagOption::Tagged,
+        FlagOption::Untagged,
+        FlagOption::Rejected,
+    ];
+
+    fn of_tag(is_tagged: bool) -> Self {
         match is_tagged {
-            true => TagOption::Tagged,
-            false => TagOption::Untagged,
+            true => FlagOption::Tagged,
+            false => FlagOption::Untagged,
         }
     }
 
-    fn position(self) -> usize {
-        match self {
-            TagOption::Tagged => 0,
-            TagOption::Untagged => 1,
-        }
+    pub(crate) fn position(self) -> usize {
+        self as usize
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct CheckGroup<const OPTIONS: usize> {
-    pub(crate) enabled: bool,
-    checked: [bool; OPTIONS],
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MarkOption {
+    Flag(FlagOption),
+    Rating(Rating),
+    Label(LabelOption),
 }
 
-impl<const OPTIONS: usize> Default for CheckGroup<OPTIONS> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Choice {
+    Pick,
+    AddToPicks,
+    Hide,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Standing {
+    Shown,
+    Picked,
+    PassedOver,
+    Hidden,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Picks<const OPTIONS: usize> {
+    Only([bool; OPTIONS]),
+    AllExcept([bool; OPTIONS]),
+}
+
+impl<const OPTIONS: usize> Default for Picks<OPTIONS> {
     fn default() -> Self {
-        Self {
-            enabled: true,
-            checked: [true; OPTIONS],
-        }
+        Picks::AllExcept([false; OPTIONS])
     }
 }
 
-impl<const OPTIONS: usize> CheckGroup<OPTIONS> {
-    pub(crate) fn is_checked(&self, option: usize) -> bool {
-        self.checked.get(option).copied().unwrap_or(false)
-    }
-
-    pub(crate) fn checked_options(&self) -> &[bool] {
-        &self.checked
-    }
-
-    pub(crate) fn restored(enabled: bool, checked: &[bool]) -> Self {
-        match <[bool; OPTIONS]>::try_from(checked) {
-            Ok(checked) => Self { enabled, checked },
-            Err(_) => Self::default(),
+impl<const OPTIONS: usize> Picks<OPTIONS> {
+    pub(crate) fn only(picked: [bool; OPTIONS]) -> Self {
+        let narrows = picked.contains(&true) && picked.contains(&false);
+        match narrows {
+            true => Picks::Only(picked),
+            false => Self::default(),
         }
     }
 
-    pub(crate) fn toggle(&mut self, option: usize) {
-        if let Some(checked) = self.checked.get_mut(option) {
-            *checked = !*checked;
-        }
+    pub(crate) fn is_unused(&self) -> bool {
+        *self == Self::default()
     }
 
-    pub(crate) fn toggle_group(&mut self) {
-        self.enabled = !self.enabled;
-    }
-
-    fn set_checked(&mut self, option: usize, checked: bool) {
-        if let Some(slot) = self.checked.get_mut(option) {
-            *slot = checked;
+    pub(crate) fn standing(&self, option: usize) -> Standing {
+        match self {
+            Picks::Only(picked) if picked[option] => Standing::Picked,
+            Picks::Only(_) => Standing::PassedOver,
+            Picks::AllExcept(hidden) if hidden[option] => Standing::Hidden,
+            Picks::AllExcept(_) => Standing::Shown,
         }
     }
 
     fn shows(&self, option: usize) -> bool {
-        !self.enabled || self.is_checked(option)
+        matches!(self.standing(option), Standing::Shown | Standing::Picked)
     }
 
-    fn hides(&self, option: usize) -> bool {
-        !self.shows(option)
+    fn picks_something(&self) -> bool {
+        matches!(self, Picks::Only(_))
     }
 
-    pub(crate) fn hides_something(&self) -> bool {
-        self.enabled && self.checked.iter().any(|&checked| !checked)
+    fn choose(&mut self, option: usize, choice: Choice) {
+        let only_this = Self::only(std::array::from_fn(|position| position == option));
+        *self = match (*self, choice) {
+            (Picks::Only(_), Choice::Hide) => Self::default().with_toggled(option),
+            (Picks::AllExcept(_), Choice::Hide) => self.with_toggled(option),
+            _ if self.standing(option) == Standing::Hidden => self.with_toggled(option),
+            (Picks::Only(_), Choice::AddToPicks) => self.with_toggled(option),
+            _ => toggled_to(*self, only_this),
+        };
     }
 
-    pub(crate) fn same_effect(&self, other: &Self) -> bool {
-        match (self.hides_something(), other.hides_something()) {
-            (false, false) => true,
-            (true, true) => self.checked == other.checked,
-            _ => false,
+    fn with_toggled(self, option: usize) -> Self {
+        let toggled = |mut options: [bool; OPTIONS]| {
+            options[option] = !options[option];
+            options
+        };
+        match self {
+            Picks::Only(picked) => Self::only(toggled(picked)),
+            Picks::AllExcept(hidden) => Picks::AllExcept(toggled(hidden)),
         }
     }
 }
 
-impl CheckGroup<STAR_OPTIONS> {
-    // Six boxes were saved before photos could be rejected, when a rejected one counted as unrated.
-    pub(crate) fn restored_stars(enabled: bool, checked: &[bool]) -> Self {
-        match checked.first() {
-            Some(&unrated) if checked.len() == STAR_OPTIONS - 1 => {
-                Self::restored(enabled, &[&[unrated], checked].concat())
-            }
-            _ => Self::restored(enabled, checked),
-        }
+fn toggled_to<const OPTIONS: usize>(
+    current: Picks<OPTIONS>,
+    wanted: Picks<OPTIONS>,
+) -> Picks<OPTIONS> {
+    match current == wanted {
+        true => Picks::default(),
+        false => wanted,
     }
+}
+
+fn at_least(stars: u8) -> Picks<RATING_OPTIONS> {
+    Picks::only(std::array::from_fn(|position| {
+        position >= usize::from(stars)
+    }))
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct MarkFilter {
-    pub(crate) tags: CheckGroup<TAG_OPTIONS>,
-    pub(crate) stars: CheckGroup<STAR_OPTIONS>,
-    pub(crate) labels: CheckGroup<LABEL_OPTIONS>,
+    pub(crate) flags: Picks<FLAG_OPTIONS>,
+    pub(crate) ratings: Picks<RATING_OPTIONS>,
+    pub(crate) labels: Picks<LABEL_OPTIONS>,
 }
 
 impl MarkFilter {
     pub(crate) fn shows(&self, record: &ImageRecord) -> bool {
-        self.tags.shows(TagOption::of(record.tagged).position())
-            && self.stars.shows(rating_position(record.rating))
+        self.shows_flag_and_rating(record.tagged, record.rating)
             && self.labels.shows(LabelOption::of(record.label).position())
     }
 
-    pub(crate) fn hides_something(&self) -> bool {
-        self.groups_hiding_something() > 0
-    }
-
-    pub(crate) fn groups_hiding_something(&self) -> usize {
-        [
-            self.tags.hides_something(),
-            self.stars.hides_something(),
-            self.labels.hides_something(),
-        ]
-        .into_iter()
-        .filter(|&hides| hides)
-        .count()
-    }
-
-    pub(crate) fn toggle_tag(&mut self, option: TagOption) {
-        self.tags.toggle(option.position());
-    }
-
-    pub(crate) fn is_tag_checked(&self, option: TagOption) -> bool {
-        self.tags.is_checked(option.position())
-    }
-
-    pub(crate) fn toggle_tagged_only(&mut self) {
-        let untagged = TagOption::Untagged.position();
-        match self.tags.hides(untagged) {
-            true => self.tags.set_checked(untagged, true),
+    fn shows_flag_and_rating(&self, tagged: bool, rating: Rating) -> bool {
+        let tag = FlagOption::of_tag(tagged).position();
+        let rejected = FlagOption::Rejected.position();
+        match rating.is_rejected() {
+            true => {
+                self.flags.standing(rejected) == Standing::Picked
+                    || (self.flags.shows(tag)
+                        && self.flags.standing(rejected) != Standing::Hidden
+                        && !self.ratings.picks_something())
+            }
             false => {
-                self.tags.enabled = true;
-                self.tags.set_checked(untagged, false);
-                self.tags.set_checked(TagOption::Tagged.position(), true);
+                (self.flags.shows(tag) || self.adds_rejected_to_picked_ratings())
+                    && self.ratings.shows(usize::from(rating.stars()))
             }
         }
     }
 
+    fn adds_rejected_to_picked_ratings(&self) -> bool {
+        self.flags == Picks::only([false, false, true]) && self.ratings.picks_something()
+    }
+
+    pub(crate) fn hides_something(&self) -> bool {
+        self.groups_in_use() > 0
+    }
+
+    pub(crate) fn groups_in_use(&self) -> usize {
+        [
+            self.flags.is_unused(),
+            self.ratings.is_unused(),
+            self.labels.is_unused(),
+        ]
+        .into_iter()
+        .filter(|&unused| !unused)
+        .count()
+    }
+
+    pub(crate) fn choose(&mut self, option: MarkOption, choice: Choice) {
+        match option {
+            MarkOption::Flag(flag) => self.flags.choose(flag.position(), choice),
+            MarkOption::Rating(rating) => {
+                self.ratings.choose(usize::from(rating.stars()), choice);
+            }
+            MarkOption::Label(label) => self.labels.choose(label.position(), choice),
+        }
+    }
+
+    pub(crate) fn standing(&self, option: MarkOption) -> Standing {
+        match option {
+            MarkOption::Flag(flag) => self.flags.standing(flag.position()),
+            MarkOption::Rating(rating) => self.ratings.standing(usize::from(rating.stars())),
+            MarkOption::Label(label) => self.labels.standing(label.position()),
+        }
+    }
+
+    pub(crate) fn toggle_at_least(&mut self, stars: u8) {
+        self.ratings = toggled_to(self.ratings, at_least(stars));
+    }
+
+    pub(crate) fn lowest_rating(&self) -> Option<u8> {
+        (1..=MOST_STARS as u8).find(|&stars| self.ratings == at_least(stars))
+    }
+
+    pub(crate) fn toggle_tagged_only(&mut self) {
+        self.choose(MarkOption::Flag(FlagOption::Tagged), Choice::Pick);
+    }
+
     pub(crate) fn toggle_rated_only(&mut self) {
-        let shows_rated_only = self.stars.hides(UNRATED) && self.stars.hides(REJECTED);
-        self.stars.enabled |= !shows_rated_only;
-        self.stars.set_checked(UNRATED, shows_rated_only);
-        self.stars.set_checked(REJECTED, shows_rated_only);
-    }
-
-    pub(crate) fn toggle_rating(&mut self, rating: Rating) {
-        self.stars.toggle(rating_position(rating));
-    }
-
-    pub(crate) fn is_rating_checked(&self, rating: Rating) -> bool {
-        self.stars.is_checked(rating_position(rating))
-    }
-
-    pub(crate) fn toggle_label(&mut self, option: LabelOption) {
-        self.labels.toggle(option.position());
-    }
-
-    pub(crate) fn is_label_checked(&self, option: LabelOption) -> bool {
-        self.labels.is_checked(option.position())
+        self.toggle_at_least(1);
     }
 
     pub(crate) fn same_effect(&self, other: &Self) -> bool {
-        self.tags.same_effect(&other.tags)
-            && self.stars.same_effect(&other.stars)
-            && self.labels.same_effect(&other.labels)
+        let same_labels = (0..LABEL_OPTIONS)
+            .all(|position| self.labels.shows(position) == other.labels.shows(position));
+        same_labels
+            && [true, false].into_iter().all(|tagged| {
+                unrejected_ratings()
+                    .chain([Rating::REJECTED])
+                    .all(|rating| {
+                        self.shows_flag_and_rating(tagged, rating)
+                            == other.shows_flag_and_rating(tagged, rating)
+                    })
+            })
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use photorig_core::Rating;
-
+    use super::Choice::{AddToPicks, Hide, Pick};
     use super::*;
     use crate::state::tests::record_named;
 
-    fn photo(rating: u8, label: Option<ColorLabel>, tagged: bool) -> ImageRecord {
+    const TAGGED: MarkOption = MarkOption::Flag(FlagOption::Tagged);
+    const UNTAGGED: MarkOption = MarkOption::Flag(FlagOption::Untagged);
+    const REJECTED_FLAG: MarkOption = MarkOption::Flag(FlagOption::Rejected);
+    const RED: MarkOption = MarkOption::Label(LabelOption::Label(ColorLabel::Red));
+    const BLUE: MarkOption = MarkOption::Label(LabelOption::Label(ColorLabel::Blue));
+    const NO_LABEL: MarkOption = MarkOption::Label(LabelOption::NoLabel);
+
+    fn photo(rating: Rating, label: Option<ColorLabel>, tagged: bool) -> ImageRecord {
         let mut record = record_named("a.NEF");
-        record.rating = Rating::new(rating).unwrap();
+        record.rating = rating;
         record.label = label;
         record.tagged = tagged;
         record
     }
 
+    fn stars(count: u8) -> Rating {
+        Rating::new(count).unwrap()
+    }
+
+    fn filter_after(choices: &[(MarkOption, Choice)]) -> MarkFilter {
+        let mut filter = MarkFilter::default();
+        for &(option, choice) in choices {
+            filter.choose(option, choice);
+        }
+        filter
+    }
+
+    fn shown_labels(filter: &MarkFilter) -> Vec<LabelOption> {
+        LabelOption::ALL
+            .into_iter()
+            .filter(|label| filter.labels.shows(label.position()))
+            .collect()
+    }
+
     #[test]
-    fn everything_is_checked_at_first_so_every_photo_shows() {
+    fn shows_every_photo_until_something_is_chosen() {
         let filter = MarkFilter::default();
 
         assert!(!filter.hides_something());
-        assert!(filter.shows(&photo(0, None, false)));
-        assert!(filter.shows(&photo(5, Some(ColorLabel::Purple), true)));
+        assert!(filter.shows(&photo(stars(0), None, false)));
+        assert!(filter.shows(&photo(Rating::REJECTED, Some(ColorLabel::Purple), true)));
     }
 
     #[test]
-    fn unchecking_a_colour_shows_everything_but_that_colour() {
-        let mut filter = MarkFilter::default();
+    fn a_pick_replaces_the_one_before_and_picking_it_again_clears_it() {
+        let blue = filter_after(&[(RED, Pick), (BLUE, Pick)]);
+        assert_eq!(shown_labels(&blue), [LabelOption::Label(ColorLabel::Blue)]);
 
-        filter.toggle_label(LabelOption::Label(ColorLabel::Red));
-
-        assert!(!filter.shows(&photo(0, Some(ColorLabel::Red), false)));
-        assert!(filter.shows(&photo(0, Some(ColorLabel::Blue), false)));
-        assert!(filter.shows(&photo(0, None, false)));
+        let cleared = filter_after(&[(BLUE, Pick), (BLUE, Pick)]);
+        assert_eq!(cleared, MarkFilter::default());
     }
 
     #[test]
-    fn unchecking_no_label_shows_only_labelled_photos() {
-        let mut filter = MarkFilter::default();
+    fn adding_to_the_picks_shows_either_and_adding_again_takes_one_out() {
+        let either = filter_after(&[(RED, Pick), (NO_LABEL, AddToPicks)]);
+        assert_eq!(
+            shown_labels(&either),
+            [LabelOption::Label(ColorLabel::Red), LabelOption::NoLabel]
+        );
 
-        filter.toggle_label(LabelOption::NoLabel);
-
-        assert!(!filter.shows(&photo(3, None, true)));
-        assert!(filter.shows(&photo(3, Some(ColorLabel::Green), true)));
+        let only_red = filter_after(&[(RED, Pick), (BLUE, AddToPicks), (BLUE, AddToPicks)]);
+        assert_eq!(only_red, filter_after(&[(RED, Pick)]));
     }
 
     #[test]
-    fn unchecking_zero_stars_hides_unrated_photos_but_not_rejected_ones() {
-        let mut filter = MarkFilter::default();
-        let mut rejected = photo(0, None, false);
-        rejected.rating = Rating::REJECTED;
+    fn hiding_shows_everything_else_and_any_choice_of_a_hidden_option_shows_it_again() {
+        let not_red = filter_after(&[(RED, Hide)]);
+        assert!(!not_red.shows(&photo(stars(0), Some(ColorLabel::Red), false)));
+        assert_eq!(shown_labels(&not_red).len(), LABEL_OPTIONS - 1);
 
-        filter.toggle_rating(Rating::default());
-
-        assert!(!filter.shows(&photo(0, None, false)));
-        assert!(filter.shows(&rejected));
-        assert!((1..=5).all(|stars| filter.shows(&photo(stars, None, false))));
+        for choice in [Pick, AddToPicks, Hide] {
+            let shown_again = filter_after(&[(RED, Hide), (BLUE, Hide), (RED, choice)]);
+            assert_eq!(shown_again, filter_after(&[(BLUE, Hide)]), "{choice:?}");
+        }
     }
 
     #[test]
-    fn unchecking_untagged_shows_only_tagged_photos() {
-        let mut filter = MarkFilter::default();
-
-        filter.toggle_tag(TagOption::Untagged);
-
-        assert!(filter.shows(&photo(0, None, true)));
-        assert!(!filter.shows(&photo(0, None, false)));
+    fn picking_and_hiding_replace_each_other_within_a_group() {
+        assert_eq!(
+            filter_after(&[(RED, Hide), (BLUE, Pick)]),
+            filter_after(&[(BLUE, Pick)])
+        );
+        assert_eq!(
+            filter_after(&[(RED, Pick), (BLUE, Hide)]),
+            filter_after(&[(BLUE, Hide)])
+        );
     }
 
     #[test]
-    fn groups_combine_with_and() {
-        let mut filter = MarkFilter::default();
-        filter.toggle_rating(Rating::default());
-        filter.toggle_label(LabelOption::Label(ColorLabel::Red));
+    fn picking_every_option_of_a_group_is_no_filter() {
+        let every_flag = [
+            (TAGGED, Pick),
+            (UNTAGGED, AddToPicks),
+            (REJECTED_FLAG, AddToPicks),
+        ];
 
-        assert!(filter.shows(&photo(2, Some(ColorLabel::Blue), false)));
-        assert!(!filter.shows(&photo(2, Some(ColorLabel::Red), false)));
-        assert!(!filter.shows(&photo(0, Some(ColorLabel::Blue), false)));
+        assert_eq!(filter_after(&every_flag), MarkFilter::default());
     }
 
     #[test]
-    fn a_group_switched_off_shows_everything_and_remembers_its_boxes() {
-        let mut filter = MarkFilter::default();
-        filter.toggle_rating(Rating::default());
+    fn tagged_and_rejected_show_photos_with_either_flag() {
+        let filter = filter_after(&[(TAGGED, Pick), (REJECTED_FLAG, AddToPicks)]);
 
-        filter.stars.toggle_group();
-
-        assert!(!filter.hides_something());
-        assert!(filter.shows(&photo(0, None, false)));
-        filter.stars.toggle_group();
-        assert!(filter.hides_something());
-        assert!(!filter.shows(&photo(0, None, false)));
-        assert!(!filter.is_rating_checked(Rating::default()));
-        assert!(filter.is_rating_checked(Rating::REJECTED));
+        assert!(filter.shows(&photo(stars(0), None, true)));
+        assert!(filter.shows(&photo(Rating::REJECTED, None, false)));
+        assert!(!filter.shows(&photo(stars(5), None, false)));
     }
 
     #[test]
-    fn tagged_only_shows_tagged_photos_even_when_both_boxes_were_unchecked() {
+    fn hiding_rejected_leaves_every_other_photo() {
+        let filter = filter_after(&[(REJECTED_FLAG, Hide)]);
+
+        assert!(!filter.shows(&photo(Rating::REJECTED, None, true)));
+        assert!(filter.shows(&photo(stars(0), None, false)));
+    }
+
+    #[test]
+    fn a_lowest_rating_leaves_rejected_photos_out_unless_rejected_is_picked() {
         let mut filter = MarkFilter::default();
-        filter.toggle_tag(TagOption::Tagged);
-        filter.toggle_tag(TagOption::Untagged);
-        filter.tags.toggle_group();
+        filter.toggle_at_least(3);
+        assert!(filter.shows(&photo(stars(3), None, false)));
+        assert!(!filter.shows(&photo(stars(2), None, false)));
+        assert!(!filter.shows(&photo(Rating::REJECTED, None, false)));
+
+        filter.choose(REJECTED_FLAG, Pick);
+
+        assert!(filter.shows(&photo(Rating::REJECTED, None, false)));
+        assert!(filter.shows(&photo(stars(3), None, false)));
+        assert!(!filter.shows(&photo(stars(2), None, false)));
+    }
+
+    #[test]
+    fn hiding_a_rating_says_nothing_about_rejected_photos() {
+        let filter = filter_after(&[(MarkOption::Rating(stars(0)), Hide)]);
+
+        assert!(!filter.shows(&photo(stars(0), None, false)));
+        assert!(filter.shows(&photo(Rating::REJECTED, None, false)));
+    }
+
+    #[test]
+    fn groups_combine() {
+        let mut filter = filter_after(&[(TAGGED, Pick), (RED, Hide)]);
+        filter.toggle_at_least(1);
+
+        assert!(filter.shows(&photo(stars(2), None, true)));
+        assert!(!filter.shows(&photo(stars(2), None, false)));
+        assert!(!filter.shows(&photo(stars(2), Some(ColorLabel::Red), true)));
+        assert!(!filter.shows(&photo(stars(0), None, true)));
+        assert_eq!(filter.groups_in_use(), 3);
+    }
+
+    #[test]
+    fn tagged_only_and_rated_only_switch_on_and_off() {
+        let mut filter = MarkFilter::default();
+        filter.toggle_tagged_only();
+        filter.toggle_rated_only();
+        assert!(filter.shows(&photo(stars(1), None, true)));
+        assert!(!filter.shows(&photo(stars(1), None, false)));
+        assert!(!filter.shows(&photo(stars(0), None, true)));
 
         filter.toggle_tagged_only();
+        filter.toggle_rated_only();
 
-        assert!(filter.shows(&photo(0, None, true)));
-        assert!(!filter.shows(&photo(0, None, false)));
-        filter.toggle_tagged_only();
-        assert!(filter.shows(&photo(0, None, false)));
+        assert_eq!(filter, MarkFilter::default());
     }
 
     #[test]
-    fn rated_only_leaves_the_other_star_boxes_as_they_were() {
-        let mut filter = MarkFilter::default();
-        filter.toggle_rating(Rating::new(3).unwrap());
+    fn hiding_untagged_has_the_same_effect_as_picking_tagged() {
+        let picked = filter_after(&[(TAGGED, Pick)]);
 
-        filter.toggle_rated_only();
-
-        assert!(!filter.shows(&photo(0, None, false)));
-        assert!(!filter.shows(&photo(3, None, false)));
-        assert!(filter.shows(&photo(4, None, false)));
-        filter.toggle_rated_only();
-        assert!(filter.shows(&photo(0, None, false)));
-        assert!(!filter.shows(&photo(3, None, false)));
-    }
-
-    #[test]
-    fn nothing_checked_in_a_group_shows_nothing() {
-        let mut filter = MarkFilter::default();
-        filterable_ratings().for_each(|rating| filter.toggle_rating(rating));
-
-        assert!((0..=5).all(|stars| !filter.shows(&photo(stars, None, false))));
+        assert!(filter_after(&[(UNTAGGED, Hide)]).same_effect(&picked));
+        assert!(!filter_after(&[(REJECTED_FLAG, Hide)]).same_effect(&picked));
+        assert!(!MarkFilter::default().same_effect(&picked));
     }
 }

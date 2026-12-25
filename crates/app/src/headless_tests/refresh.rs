@@ -225,7 +225,7 @@ fn refreshing_keeps_the_selection_the_cursor_and_the_filters() {
     app.click("c1");
     app.click_holding("c3", command());
     app.type_text("t");
-    app.click("filter-untagged");
+    app.click("filter-tagged");
     let before = (
         app.visible_names(),
         selected_names(&app),
@@ -285,7 +285,7 @@ fn refreshing_keeps_a_filter_that_shows_what_another_program_marked() {
     let mut app = open(&folder);
     app.click("c1");
     app.type_text("t");
-    app.click("filter-untagged");
+    app.click("filter-tagged");
     assert_eq!(app.visible_names(), ["b.jpg"]);
 
     let tagged_elsewhere = PhotoMetadata {

@@ -413,7 +413,6 @@ mod tests {
 
     use super::*;
     use crate::metadata::MemoryStore;
-    use crate::state::TagOption;
     use crate::state::tests::record_named;
 
     fn no_metadata() -> EditedPhotos {
@@ -755,7 +754,7 @@ mod tests {
         records[1].tagged = false;
         records[3].tagged = false;
         let mut tagged = Filter::default();
-        tagged.marks.toggle_tag(TagOption::Untagged);
+        tagged.marks.toggle_tagged_only();
 
         let remaining = Order::of(
             &records,

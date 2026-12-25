@@ -30,9 +30,9 @@ use crate::release_notes::readable_release_notes;
 use crate::saved_filters::{SavedFilter, SentFilter};
 use crate::settings::{SortOrder, SwitcherLimit};
 use crate::state::{
-    BatchJobHandle, EditorStep, Filter, JobProgress, LabelOption, MarkFilter, Overlay,
-    ProblemSource, SettingsTab, ShownLicence, State, SwitcherStep, TagOption, TemplateChoice,
-    TemplateSource, UpdateStatus, UploadJobView, UploadMark, UploadPhase, filterable_ratings,
+    BatchJobHandle, Choice, EditorStep, Filter, JobProgress, LabelOption, MarkOption, Overlay,
+    ProblemSource, SettingsTab, ShownLicence, State, SwitcherStep, TemplateChoice, TemplateSource,
+    UpdateStatus, UploadJobView, UploadMark, UploadPhase,
 };
 use crate::template_draft::EditorTab;
 use crate::update_source::{Installed, UpdateOffer, UpdateProblem, UpdateSource};
@@ -242,13 +242,13 @@ fn sample_saved_filters(state: &mut State) {
         }
     }
     let mut picks = Filter::default();
-    picks.marks.toggle_tag(TagOption::Untagged);
-    toggle_up_to_three_stars(&mut picks.marks);
+    picks.marks.toggle_tagged_only();
+    picks.marks.toggle_at_least(4);
     let mut to_send = Filter::default();
-    to_send.marks.toggle_tag(TagOption::Untagged);
+    to_send.marks.toggle_tagged_only();
     to_send.sent = SentFilter::Unsent;
     let mut z6_keepers = Filter::default();
-    toggle_up_to_three_stars(&mut z6_keepers.marks);
+    z6_keepers.marks.toggle_at_least(4);
     z6_keepers.camera = Some("NIKON Z 6".to_owned());
     state.settings.saved_filters = vec![
         SavedFilter::from_filter("Picks".to_owned(), &picks),
@@ -388,12 +388,6 @@ fn straightened_crop(left: f32, top: f32, right: f32, bottom: f32, angle_degrees
     }
 }
 
-fn toggle_up_to_three_stars(marks: &mut MarkFilter) {
-    filterable_ratings()
-        .filter(|rating| rating.stars() <= 3)
-        .for_each(|rating| marks.toggle_rating(rating));
-}
-
 fn mark_the_portrait_photos(state: &mut State) {
     let marks = [
         (3, 5, ColorLabel::Red, true),
@@ -440,21 +434,17 @@ fn show_zoomed_single_view(state: &mut State) {
 
 fn show_filtered_grid(state: &mut State) {
     mark_the_first_photos(state);
-    state.change_mark_filter(
-        |marks| {
-            filterable_ratings()
-                .filter(|rating| rating.stars() <= 2)
-                .for_each(|rating| marks.toggle_rating(rating));
-        },
-        &mut Tx::default(),
-    );
+    state.change_mark_filter(|marks| marks.toggle_at_least(3), &mut Tx::default());
     state.select(state.browsing.order().first().unwrap_or(0));
 }
 
 fn show_filter_popover(state: &mut State) {
     show_filtered_grid(state);
     state.change_mark_filter(
-        |marks| marks.toggle_label(LabelOption::Label(ColorLabel::Red)),
+        |marks| {
+            let red = MarkOption::Label(LabelOption::Label(ColorLabel::Red));
+            marks.choose(red, Choice::Hide);
+        },
         &mut Tx::default(),
     );
     state.open_filter_popover();

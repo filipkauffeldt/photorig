@@ -202,7 +202,7 @@ fn the_wheel_stays_inside_the_filter_and_saves_the_open_field() {
         app.click(&format!("c{tagged}"));
         app.type_text("t");
     }
-    app.click("filter-untagged");
+    app.click("filter-tagged");
     app.click("c2");
     app.type_text("e");
     app.command_key('i');

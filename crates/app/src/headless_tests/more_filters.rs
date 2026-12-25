@@ -245,7 +245,7 @@ fn clear_and_filters_off_take_the_four_filters_with_the_marks() {
 fn clear_in_the_popover_empties_the_four_and_leaves_the_marks() {
     let folder = shot_folder();
     let mut app = open(&folder);
-    app.click("filter-red");
+    app.right_click("filter-red");
     open_more_filters(&mut app);
     assert!(!app.shows("detail-filter-clear"));
     type_bound(&mut app, "filter-iso-from", "1000");
@@ -331,7 +331,7 @@ fn the_count_beside_a_saved_filter_follows_a_new_caption() {
 fn files_written_without_the_four_filters_do_not_mention_them() {
     let folder = shot_folder();
     let mut app = open(&folder);
-    app.click("filter-red");
+    app.right_click("filter-red");
     open_display_tab(&mut app);
     click_in_display_settings(&mut app, "filters-switch");
     click_in_display_settings(&mut app, "saved-filter-add");

@@ -1,13 +1,15 @@
-use super::mark_filter::{LABEL_OPTIONS, STAR_OPTIONS, TAG_OPTIONS};
+use super::mark_filter::{FLAG_OPTIONS, LABEL_OPTIONS, MOST_STARS};
 use super::{Overlay, State};
 use crate::theme::{size, space};
 
-const FILTER_GROUPS: usize = 3;
-const FILTER_BOXES: usize = FILTER_GROUPS + TAG_OPTIONS + STAR_OPTIONS + LABEL_OPTIONS;
-const WRITTEN_OUT_FILTERS: f32 = FILTER_BOXES as f32 * size::FILTER_CELL
-    + FILTER_GROUPS as f32 * (space::S + space::L)
+const FILTER_CELLS: usize = FLAG_OPTIONS + LABEL_OPTIONS;
+const FILTER_DIVIDERS: usize = 3;
+const GAPS_BETWEEN_FILTER_PARTS: usize = 7;
+const WRITTEN_OUT_FILTERS: f32 = FILTER_CELLS as f32 * size::FILTER_CELL
+    + MOST_STARS as f32 * size::FILTER_STAR
+    + FILTER_DIVIDERS as f32 * size::HAIRLINE
+    + GAPS_BETWEEN_FILTER_PARTS as f32 * space::M
     + size::DOT_BUTTON
-    + space::L
     + size::FILTER_CLEAR;
 const TITLE_ROOM: f32 = size::BREADCRUMB_MIN + 2.0 * space::M + size::CAMERA_CHIP_MIN;
 

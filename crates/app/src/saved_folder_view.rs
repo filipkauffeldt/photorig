@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::folder_identity::{FolderSet, ViewedFolders};
 use crate::saved_filters::SentFilter;
+use crate::saved_marks::{SavedChecks, SavedMarks};
 use crate::state::DetailFilters;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -28,11 +29,13 @@ pub(crate) struct SavedFolderView {
     pub(crate) photos_around_the_cursor: Vec<String>,
     #[serde(default)]
     pub(crate) compare_panes: Vec<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) marks: Option<SavedMarks>,
+    #[serde(default, skip_serializing)]
     pub(crate) tags: SavedChecks,
-    #[serde(default)]
+    #[serde(default, skip_serializing)]
     pub(crate) stars: SavedChecks,
-    #[serde(default)]
+    #[serde(default, skip_serializing)]
     pub(crate) labels: SavedChecks,
     #[serde(default, skip_serializing_if = "SentFilter::is_any")]
     pub(crate) sent: SentFilter,
@@ -60,21 +63,6 @@ impl SavedFolderView {
 
 fn is_unset(path: &Path) -> bool {
     path.as_os_str().is_empty()
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct SavedChecks {
-    pub(crate) enabled: bool,
-    pub(crate) checked: Vec<bool>,
-}
-
-impl Default for SavedChecks {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            checked: Vec::new(),
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

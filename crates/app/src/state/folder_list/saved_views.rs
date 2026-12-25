@@ -3,13 +3,13 @@ use std::time::Duration;
 
 use rune::Tx;
 
-use super::super::mark_filter::{CheckGroup, MarkFilter};
 use super::super::{Filter, State};
 use super::FolderList;
 use super::memory::{RememberedPlace, RememberedView};
 use crate::folder_history::FolderHistory;
 use crate::folder_identity::ViewedFolders;
-use crate::saved_folder_view::{SavedChecks, SavedFolderView, SavedPlace};
+use crate::saved_folder_view::{SavedFolderView, SavedPlace};
+use crate::saved_marks::{self, SavedChecks, SavedMarks};
 use crate::saved_state::Change;
 
 const SECONDS_BETWEEN_SAVES: f64 = 1.0;
@@ -130,9 +130,10 @@ fn saved_view_of(view: &RememberedView) -> SavedFolderView {
             .filter_map(name_of)
             .collect(),
         compare_panes: view.compare_panes.iter().filter_map(name_of).collect(),
-        tags: saved_checks_of(&view.filter.marks.tags),
-        stars: saved_checks_of(&view.filter.marks.stars),
-        labels: saved_checks_of(&view.filter.marks.labels),
+        marks: Some(SavedMarks::of(&view.filter.marks)),
+        tags: SavedChecks::default(),
+        stars: SavedChecks::default(),
+        labels: SavedChecks::default(),
         sent: view.filter.sent,
         camera: view.filter.camera.clone(),
         search_text: view.filter.search_text.clone(),
@@ -159,11 +160,10 @@ fn restored_view_of(saved: SavedFolderView) -> RememberedView {
             .collect(),
         compare_panes: saved.compare_panes.iter().map(photo_named).collect(),
         filter: Filter {
-            marks: MarkFilter {
-                tags: restored_checks_of(&saved.tags),
-                stars: CheckGroup::restored_stars(saved.stars.enabled, &saved.stars.checked),
-                labels: restored_checks_of(&saved.labels),
-            },
+            marks: saved_marks::restored(
+                saved.marks.as_ref(),
+                [&saved.tags, &saved.stars, &saved.labels],
+            ),
             sent: saved.sent,
             camera: saved.camera.clone(),
             search_text: saved.search_text.clone(),
@@ -176,17 +176,6 @@ fn restored_view_of(saved: SavedFolderView) -> RememberedView {
         }),
         folders,
     }
-}
-
-fn saved_checks_of<const OPTIONS: usize>(group: &CheckGroup<OPTIONS>) -> SavedChecks {
-    SavedChecks {
-        enabled: group.enabled,
-        checked: group.checked_options().to_vec(),
-    }
-}
-
-fn restored_checks_of<const OPTIONS: usize>(saved: &SavedChecks) -> CheckGroup<OPTIONS> {
-    CheckGroup::restored(saved.enabled, &saved.checked)
 }
 
 fn name_in_folder(folder: &Path, photo: &Path) -> Option<String> {
