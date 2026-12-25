@@ -17,6 +17,7 @@ use super::history::{
 };
 use super::store::{MemoryStore, MetadataStore, SaveFence, SaveWave, TurnedFile};
 use super::unsaved::{SaveCheck, UnsavedChanges};
+use crate::crop_picture::framing_cut_into;
 use crate::inbox::Inbox;
 use crate::latest_request_worker::LatestRequestWorker;
 use crate::work_gate::WorkGate;
@@ -80,19 +81,30 @@ impl MarkEdit {
 pub(super) struct Companion {
     pub(super) path: PathBuf,
     pub(super) metadata: PhotoMetadata,
+    pub(super) is_cut_by_the_camera: bool,
 }
 
 impl Companion {
     // An unreadable JPEG is taken to hold what its raw holds, so an edit still tries to reach it.
     pub(super) fn read(
         jpeg: PathBuf,
+        raw_path: &Path,
         raw: &PhotoMetadata,
         read: impl FnOnce(&Path) -> photorig_meta::Result<PhotoMetadata>,
     ) -> Self {
         let metadata = read(&jpeg).unwrap_or_else(|_| raw.clone());
         Self {
+            is_cut_by_the_camera: framing_cut_into(&jpeg, raw_path).is_some(),
             path: jpeg,
             metadata,
+        }
+    }
+
+    // why: a crop is a part of the raw's frame, which a JPEG the camera cut does not show
+    fn part_it_takes(&self, change: MetadataChange) -> MetadataChange {
+        match self.is_cut_by_the_camera {
+            true => change.without(MetadataPart::Crop),
+            false => change,
         }
     }
 }
@@ -247,8 +259,11 @@ impl EditedPhotos {
                 path: path.to_owned(),
                 source,
             })?;
-        let companion = companion
-            .map(|jpeg| Companion::read(jpeg.to_owned(), &metadata, |jpeg| self.store.load(jpeg)));
+        let companion = companion.map(|jpeg| {
+            Companion::read(jpeg.to_owned(), path, &metadata, |jpeg| {
+                self.store.load(jpeg)
+            })
+        });
         self.adopt(photo, path.to_owned(), companion, metadata);
         Ok(())
     }
@@ -411,6 +426,10 @@ impl EditedPhotos {
         if was_the_raw_alone {
             carried = carried.without(MetadataPart::Orientation);
         }
+        // Neither way: each half's crop is a part of its own picture.
+        if read.jpeg_is_cut_by_the_camera {
+            carried = carried.without(MetadataPart::Crop);
+        }
         let mut written = found;
         carried.apply_to(&mut written);
         save_if_changed(self.store.as_mut(), newcomer, carried);
@@ -423,7 +442,8 @@ impl EditedPhotos {
         };
         self.history.give_to_both_halves(photo, was_the_raw_alone);
         if self.open.contains_key(&photo) {
-            self.show_as_a_pair(photo, pair, partner, written);
+            let is_cut = read.jpeg_is_cut_by_the_camera;
+            self.show_as_a_pair(photo, pair, partner, written, is_cut);
             return Ok(None);
         }
         self.follow_the_join_of_a_closed_photo(photo, pair);
@@ -444,6 +464,7 @@ impl EditedPhotos {
         pair: &ImageRecord,
         partner: &Path,
         of_the_newcomer: PhotoMetadata,
+        is_cut_by_the_camera: bool,
     ) {
         let Some(open) = self.open.get_mut(&photo) else {
             return;
@@ -457,12 +478,14 @@ impl EditedPhotos {
             open.companion = Some(Companion {
                 path: companion.to_owned(),
                 metadata: of_the_newcomer,
+                is_cut_by_the_camera,
             });
             return;
         }
         open.companion = Some(Companion {
             path: partner.to_owned(),
             metadata: open.committed(),
+            is_cut_by_the_camera,
         });
         open.path.clone_from(&pair.path);
         open.show_over(of_the_newcomer);
@@ -992,6 +1015,7 @@ impl EditedPhotos {
         let for_companion = change.clone().without(MetadataPart::Orientation);
         save_if_changed(self.store.as_mut(), &open.path, change);
         let companion = open.companion.as_mut().map(|companion| {
+            let for_companion = companion.part_it_takes(for_companion);
             let file = FileChange::applying(&for_companion, &mut companion.metadata);
             save_if_changed(self.store.as_mut(), &companion.path, for_companion);
             file
@@ -1070,7 +1094,10 @@ mod tests {
     use photorig_meta::{read_photo_metadata, write_metadata_change};
 
     use super::*;
-    use crate::facts::tests::{dng_stating_only_its_orientation, jpeg_taken_with};
+    use crate::crop_picture::tests::framed_pair;
+    use crate::facts::tests::{
+        FRAMED_IN_THE_MIDDLE, dng_stating_only_its_orientation, jpeg_taken_with,
+    };
     use crate::metadata::ReadMetadata;
     use crate::metadata::history::KEPT_UNDO_STEPS;
     use crate::metadata::store::{MemoryStore, SidecarStore};
@@ -1140,6 +1167,30 @@ mod tests {
         assert!(read_photo_metadata(&dng).unwrap().tagged);
         assert_ne!(written_once, held_before);
         assert_eq!(std::fs::read(&dng).unwrap(), written_once);
+    }
+
+    #[test]
+    fn a_join_carries_no_crop_between_a_raw_and_the_jpeg_the_camera_cut() {
+        let folder = tempfile::tempdir().unwrap();
+        let [raw, jpeg] = framed_pair(folder.path());
+        let cropped = PhotoMetadata {
+            crop: CropStatement::Cropped(FRAMED_IN_THE_MIDDLE),
+            ..PhotoMetadata::default()
+        };
+        let crop = MetadataChange::between(&PhotoMetadata::default(), &cropped);
+        write_metadata_change(&raw, &crop).unwrap();
+        let pair = ImageRecord {
+            companion: Some(jpeg.clone()),
+            ..crate::state::tests::record_named(&raw.to_string_lossy())
+        };
+        let mut photos = EditedPhotos::new(SidecarStore::new());
+        let read = HalvesRead::of(&raw, false, &pair, &photos.join_reader());
+
+        photos.join_halves(None, &raw, &pair, read).unwrap();
+        photos.wait_for_saves();
+
+        let of_the_jpeg = read_photo_metadata(&jpeg).unwrap().crop;
+        assert_eq!(of_the_jpeg, CropStatement::Unstated);
     }
 
     fn three_photos() -> EditedPhotos {

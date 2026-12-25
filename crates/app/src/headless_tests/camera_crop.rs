@@ -3,6 +3,7 @@ use photorig_meta::{CropStatement, PhotoMetadata, read_photo_metadata, write_pho
 use tempfile::TempDir;
 
 use super::*;
+use crate::crop_picture::tests::framed_pair;
 use crate::facts::tests::{FRAMED_IN_THE_MIDDLE, dng_framed_in_the_middle};
 
 fn framed_shot(orientation: u16) -> TempDir {
@@ -115,4 +116,36 @@ fn another_programs_statement_wins_and_the_framing_returns_when_it_goes() {
         let shown = shown(&app).map(|crop| (crop.left, crop.right));
         assert_eq!(shown, left_and_right, "{written_elsewhere}");
     }
+}
+
+#[test]
+fn a_crop_of_a_pair_is_never_written_into_the_jpeg_the_camera_cut() {
+    let folder = photo_folder(&[]);
+    let [_, jpeg] = framed_pair(folder.path());
+    let mut app = open_listed_folder(&folder, 1);
+    app.wait_for_the_current_fields();
+
+    open_the_tool(&mut app);
+    app.click("crop-reset");
+    app.click("crop-done");
+
+    assert_eq!(saved(&mut app, &folder).crop, CropStatement::NoCrop);
+    let of_the_jpeg = read_photo_metadata(&jpeg).unwrap().crop;
+    assert_eq!(of_the_jpeg, CropStatement::Unstated);
+}
+
+#[test]
+fn a_pasted_crop_is_stated_even_where_it_is_the_framing_already_shown() {
+    let folder = framed_shot(1);
+    let mut app = opened(&folder);
+
+    apply(&mut app, Action::CopyCrop);
+    app.wait_until("the copy", |state| state.cropping.clipboard.holds_a_crop());
+    apply(&mut app, Action::PasteCrop);
+    app.wait_until("the paste", |state| state.batch_jobs.is_idle());
+
+    assert_eq!(
+        saved(&mut app, &folder).crop,
+        CropStatement::Cropped(FRAMED_IN_THE_MIDDLE)
+    );
 }
