@@ -21,7 +21,7 @@ pub(super) fn sheet_footer(state: &State) -> El {
         .w_full()
         .h(size::FOOTER)
         .px(size::SHEET_PAD)
-        .gap(space::XL)
+        .gap(space::L)
         .center_y()
         .children(keymap_error.map(|error| error.color(colors().text)))
         .child(photo_counts(
@@ -32,19 +32,20 @@ pub(super) fn sheet_footer(state: &State) -> El {
         .children(footer_notice(&state.folder.files_not_shown))
         .child(spacer())
         .children(batch_progress_slot(&state.batch_jobs))
-        .children(
-            [
-                auto_advance_toggle(general.auto_advance),
-                view_control(
-                    &state.browsing,
-                    state.browsing.grid().thumbnails_per_row(),
-                    state
-                        .photos
-                        .shows_only_a_preview_of(state.browsing.cursor()),
-                ),
-            ]
-            .map(|control| greyed_out_without_photos(control, &state.photos)),
-        )
+        .child(greyed_out_without_photos(
+            auto_advance_toggle(general.auto_advance),
+            &state.photos,
+        ))
+        .child(greyed_out_without_photos(
+            view_control(
+                &state.browsing,
+                state.browsing.grid().thumbnails_per_row(),
+                state
+                    .photos
+                    .shows_only_a_preview_of(state.browsing.cursor()),
+            ),
+            &state.photos,
+        ))
 }
 
 fn footer_text(content: String) -> El {
@@ -81,16 +82,23 @@ fn view_control(
     thumbnails_per_row: ThumbnailsPerRow,
     shows_only_a_preview: bool,
 ) -> El {
-    let slider =
-        (browsing.view_mode() == ViewMode::Grid).then(|| thumbnail_size_slider(thumbnails_per_row));
+    let control = match browsing.view_mode() {
+        ViewMode::Grid => Some(thumbnail_size_slider(thumbnails_per_row)),
+        _ => zoom_level(browsing.zoomed_level(), shows_only_a_preview),
+    };
     row()
         .key("view-control")
-        .w(size::SLIDER)
+        .w(size::VIEW_CONTROL)
         .h(size::ICON)
         .center_y()
-        .justify_end()
-        .children(slider)
-        .children(zoom_level(browsing.zoomed_level(), shows_only_a_preview))
+        .children(control.map(|control| {
+            row()
+                .w_full()
+                .center_y()
+                .child(divider())
+                .child(spacer())
+                .child(control)
+        }))
 }
 
 fn thumbnail_size_slider(thumbnails_per_row: ThumbnailsPerRow) -> El {
@@ -107,7 +115,13 @@ fn thumbnail_size_slider(thumbnails_per_row: ThumbnailsPerRow) -> El {
             state.resize_thumbnails(per_row, None, transaction);
         })
         .build(kit());
-    el().child(slider)
+    let end = |glyph| icon(glyph, size::SLIDER_ICON).color(colors().line_dim);
+    row()
+        .gap(space::S)
+        .center_y()
+        .child(end(&glyphs::SMALL_THUMBNAILS))
+        .child(slider)
+        .child(end(&glyphs::LARGE_THUMBNAILS))
 }
 
 fn zoom_level(zoomed_level: Option<f32>, shows_only_a_preview: bool) -> Option<El> {
@@ -118,7 +132,13 @@ fn zoom_level(zoomed_level: Option<f32>, shows_only_a_preview: bool) -> Option<E
         false => percent,
     };
     let shown = text(label).font(type_::SECONDARY).color(colors().dim);
-    Some(row().key("zoom-level").w_full().justify_end().child(shown))
+    Some(
+        row()
+            .key("zoom-level")
+            .w(size::ZOOM_LEVEL)
+            .justify_end()
+            .child(shown),
+    )
 }
 
 fn photo_counts(photos: &Photos, browsing: &Browsing, folder_count: usize) -> El {

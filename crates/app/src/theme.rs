@@ -422,6 +422,10 @@ pub(crate) mod size {
     pub(crate) const SORT_ICON_BUTTON: f32 = 24.0;
     pub(crate) const SORT_ARROW: f32 = 14.0;
     pub(crate) const SLIDER: f32 = 96.0;
+    pub(crate) const SLIDER_ICON: f32 = 14.0;
+    pub(crate) const ZOOM_LEVEL: f32 = 96.0;
+    pub(crate) const VIEW_CONTROL: f32 =
+        SLIDER + 2.0 * (SLIDER_ICON + super::space::S) + HAIRLINE + super::space::L;
     pub(crate) const DIALOG: (f32, f32) = (760.0, 540.0);
     pub(crate) const CONFIRM_DIALOG: f32 = 320.0;
     pub(crate) const SHIFT_DIALOG: f32 = 520.0;

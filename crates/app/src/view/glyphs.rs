@@ -72,6 +72,18 @@ pub(super) static AUTO_ADVANCE: Icon = Icon {
     body: r#"<path d="M3 3.5L9 8L3 12.5ZM12.5 3.5V12.5" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor"/>"#,
 };
 
+pub(super) static SMALL_THUMBNAILS: Icon = Icon {
+    name: "small-thumbnails",
+    view: 16.0,
+    body: r#"<path d="M2.5 2.5h2.5v2.5h-2.5ZM6.75 2.5h2.5v2.5h-2.5ZM11 2.5h2.5v2.5h-2.5ZM2.5 6.75h2.5v2.5h-2.5ZM6.75 6.75h2.5v2.5h-2.5ZM11 6.75h2.5v2.5h-2.5ZM2.5 11h2.5v2.5h-2.5ZM6.75 11h2.5v2.5h-2.5ZM11 11h2.5v2.5h-2.5Z" stroke-linejoin="round" stroke="currentColor"/>"#,
+};
+
+pub(super) static LARGE_THUMBNAILS: Icon = Icon {
+    name: "large-thumbnails",
+    view: 16.0,
+    body: r#"<path d="M2.5 2.5H13.5V13.5H2.5Z" stroke-linejoin="round" stroke="currentColor"/>"#,
+};
+
 pub(super) static SORT: Icon = Icon {
     name: "sort",
     view: 16.0,
