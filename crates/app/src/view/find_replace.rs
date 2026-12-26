@@ -123,7 +123,7 @@ fn scope_line(overview: &FindOverview) -> El {
 
 fn current_match(preview: &FindPreview) -> El {
     let heading = row()
-        .gap(space::S)
+        .gap(space::XL)
         .center_y()
         .child(
             text(preview.file_name.clone())
@@ -131,7 +131,7 @@ fn current_match(preview: &FindPreview) -> El {
                 .color(colors().text),
         )
         .child(
-            text(format!("· match {} of {}", preview.number, preview.total))
+            text(format!("{} of {}", preview.number, preview.total))
                 .font(type_::MONO)
                 .color(colors().muted),
         );

@@ -516,24 +516,33 @@ impl State {
 
     fn scope_line(&self, find: &FindReplace, report: &FindReport) -> String {
         let noun = self.photos.counts().noun();
-        let scope = match report.targets {
-            FindTargets::Selected(count) => counted(count, &format!("selected {noun}")),
-            FindTargets::WholeFolder => "Whole folder".to_owned(),
+        let selected = match report.targets {
+            FindTargets::Selected(count) => Some(counted(count, &format!("selected {noun}"))),
+            FindTargets::WholeFolder => None,
         };
         if find.find.text.is_empty() {
-            return scope;
+            return selected.unwrap_or_else(|| "Whole folder".to_owned());
         }
-        let found = match report.matches.len() {
+        let matches = match report.matches.len() {
             0 => "No matches".to_owned(),
-            1 => format!("1 match in 1 {noun}"),
-            count => format!(
-                "{count} matches in {}",
-                counted(report.photos_with_matches, noun)
-            ),
+            1 => "1 match".to_owned(),
+            count => format!("{count} matches"),
+        };
+        let found = match selected {
+            Some(selected) if report.matches.is_empty() => format!("{matches} in {selected}"),
+            Some(selected) => {
+                let with_matches = report.photos_with_matches;
+                format!("{matches} in {with_matches} of {selected}")
+            }
+            None if report.matches.is_empty() => format!("Whole folder: {matches}"),
+            None => {
+                let photos = counted(report.photos_with_matches, noun);
+                format!("Whole folder: {matches} in {photos}")
+            }
         };
         match self.find_is_reading() {
-            true => format!("{scope} · {found} · reading"),
-            false => format!("{scope} · {found}"),
+            true => format!("{found}, reading"),
+            false => found,
         }
     }
 
@@ -599,7 +608,7 @@ mod tests {
 
         assert_eq!(
             state.find_overview().scope_line,
-            "Whole folder · 3 matches in 2 photos"
+            "Whole folder: 3 matches in 2 photos"
         );
     }
 
@@ -613,7 +622,7 @@ mod tests {
 
         assert_eq!(
             state.find_overview().scope_line,
-            "2 selected photos · 2 matches in 2 photos"
+            "2 matches in 2 of 2 selected photos"
         );
     }
 
