@@ -153,7 +153,7 @@ fn a_total_larger_than_the_free_space_is_warned_about_and_can_still_be_ingested(
 
     assert_eq!(
         text_of(&app, "destination-space"),
-        "1.0 MB free · not enough"
+        "1.0 MB free, not enough"
     );
     assert_eq!(text_of(&app, "backup-space"), "200 MB free");
     assert!(app.state().ingest.can_start(None, &[]));
