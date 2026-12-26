@@ -138,7 +138,7 @@ fn uploads_row(uploads: &Uploads, panel_is_open: bool, file_names: NameTruncatio
         .w_full()
         .gap(space::XXS)
         .child(highlighted(uploads_entry, panel_is_open));
-    let entry = match sending_fraction(uploads) {
+    let entry = match sending_fraction(uploads).filter(|_| !panel_is_open) {
         Some(fraction) => entry.child(
             row()
                 .w_full()

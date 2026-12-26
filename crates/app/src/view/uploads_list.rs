@@ -1,12 +1,14 @@
 use std::borrow::Cow;
 
 use photorig_transfer::JobId;
-use rune::{El, GrowthSpec, ScrollSpec, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize};
+use rune::{Color, El, GrowthSpec, Icon, ScrollSpec, Tx, col, el, icon, row, text};
+use rune_kit::{IconButton, IconButtonVariant};
+use rune_theme_opencode::icons;
 
 use super::cards::progress_line;
 use super::name_cut::cut_to;
 use super::problem::details_button;
+use super::stops::ringed;
 use crate::settings::NameTruncation;
 use crate::state::{ProblemSource, State, UploadJobView, UploadPhase, Uploads};
 use crate::theme::{colors, kit, size, space, type_};
@@ -20,12 +22,18 @@ pub(super) fn uploads_list(
     let list = col()
         .key("uploads-panel")
         .w_full()
-        .px(space::L)
+        .pt(space::M)
         .gap(space::S)
-        .child(job_rows(uploads, file_names))
+        .child(
+            col()
+                .w_full()
+                .px(space::L)
+                .child(job_rows(uploads, file_names)),
+        )
         .child(
             row()
                 .w_full()
+                .px(space::L - space::S)
                 .gap(space::S)
                 .children(retry_all_button(uploads))
                 .child(choose_destination_button()),
@@ -86,19 +94,27 @@ fn job_row(job: &UploadJobView, has_lost_its_file: bool, file_names: NameTruncat
         .child(
             row()
                 .w_full()
+                .h(size::UPLOAD_JOB_ROW)
                 .gap(space::S)
                 .center_y()
                 .child(
                     cut_to(text(job.file_name.clone()).grow(1.0).min_w(0.0), file_names)
                         .font(type_::SMALL)
-                        .color(colors().text),
+                        .color(name_ink(job.phase)),
                 )
                 .children(job_state(job))
                 .children(job_failure_details(job))
                 .children(job_controls(job, has_lost_its_file)),
         )
         .children(job_explanation(job))
-        .child(job_progress(job))
+        .children(job_progress(job))
+}
+
+fn name_ink(phase: UploadPhase) -> Color {
+    match phase {
+        UploadPhase::Succeeded => colors().dim,
+        _ => colors().text,
+    }
 }
 
 fn job_state(job: &UploadJobView) -> Option<El> {
@@ -109,7 +125,7 @@ fn job_state(job: &UploadJobView) -> Option<El> {
         UploadPhase::Retrying(attempt) => format!("retry {attempt}"),
         // Too long to share the line with the name: `job_explanation` says it below.
         UploadPhase::Waiting => return None,
-        UploadPhase::Succeeded => "sent".to_owned(),
+        UploadPhase::Succeeded => return Some(sent_check(job.job)),
         UploadPhase::Skipped => "skipped".to_owned(),
         UploadPhase::Canceled => "canceled".to_owned(),
         UploadPhase::Failed | UploadPhase::Unsendable => "failed".to_owned(),
@@ -119,6 +135,15 @@ fn job_state(job: &UploadJobView) -> Option<El> {
         _ => colors().dim,
     };
     Some(text(shown).font(type_::SMALL).color(ink))
+}
+
+fn sent_check(job: JobId) -> El {
+    el().key(format!("job{}-sent", job.0))
+        .size(size::UPLOAD_JOB_ROW, size::UPLOAD_JOB_ROW)
+        .center()
+        .child(icon(&icons::CHECK_SMALL, size::ICON).color(colors().dim))
+        .role("img")
+        .label("Sent")
 }
 
 fn job_explanation(job: &UploadJobView) -> Option<El> {
@@ -147,12 +172,9 @@ fn job_failure_details(job: &UploadJobView) -> Option<El> {
     failed.then(|| details_button(ProblemSource::UploadJob(job.job)))
 }
 
-fn job_progress(job: &UploadJobView) -> El {
-    let filled = match job.phase {
-        UploadPhase::Succeeded | UploadPhase::Skipped => 1.0,
-        _ => job.fraction(),
-    };
-    progress_line(filled).key(format!("job{}-bar", job.job.0))
+fn job_progress(job: &UploadJobView) -> Option<El> {
+    let being_sent = matches!(job.phase, UploadPhase::Sending | UploadPhase::Retrying(_));
+    being_sent.then(|| progress_line(job.fraction()).key(format!("job{}-bar", job.job.0)))
 }
 
 fn job_controls(job: &UploadJobView, has_lost_its_file: bool) -> impl Iterator<Item = El> {
@@ -167,9 +189,7 @@ fn job_controls(job: &UploadJobView, has_lost_its_file: bool) -> impl Iterator<I
 }
 
 fn cancel_button(job: JobId) -> El {
-    Button::new("Cancel")
-        .variant(ButtonVariant::Ghost)
-        .control_size(ControlSize::Mini)
+    job_button(&icons::CLOSE_SMALL, "Cancel")
         .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.cancel_upload_job(job);
@@ -179,9 +199,7 @@ fn cancel_button(job: JobId) -> El {
 }
 
 fn retry_button(job: JobId) -> El {
-    Button::new("Retry")
-        .variant(ButtonVariant::Ghost)
-        .control_size(ControlSize::Mini)
+    job_button(&icons::REFRESH, "Retry")
         .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.retry_upload_job(job);
@@ -190,29 +208,45 @@ fn retry_button(job: JobId) -> El {
         .key(format!("job{}-retry", job.0))
 }
 
+fn job_button(glyph: &'static Icon, name: &'static str) -> IconButton {
+    IconButton::new(glyph)
+        .variant(IconButtonVariant::GhostMuted)
+        .label(name)
+        .help(name)
+        .side(size::UPLOAD_JOB_ROW)
+}
+
 fn retry_all_button(uploads: &Uploads) -> Option<El> {
     let several_failed = uploads.failed_jobs().nth(1).is_some();
     several_failed.then(|| {
-        Button::new("Retry all")
-            .variant(ButtonVariant::Ghost)
-            .control_size(ControlSize::Mini)
+        quiet_text_button("Retry all")
             .on_press(|state: &mut State, transaction: &mut Tx| {
                 transaction.instant();
                 state.retry_failed_uploads();
             })
-            .build(kit())
             .key("panel-retry-all")
     })
 }
 
 fn choose_destination_button() -> El {
-    Button::new("Other destination…")
-        .variant(ButtonVariant::Ghost)
-        .control_size(ControlSize::Mini)
+    quiet_text_button("Other destination…")
         .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.open_upload_dialog();
         })
-        .build(kit())
         .key("panel-upload")
+}
+
+fn quiet_text_button(label: &'static str) -> El {
+    ringed(el())
+        .h(size::UPLOAD_JOB_ROW)
+        .px(space::S)
+        .radius(size::CHIP_RADIUS)
+        .center()
+        .role("button")
+        .label(label)
+        .focusable(true)
+        .keyboard_focus_only()
+        .hover_fill(colors().hover)
+        .child(text(label).font(type_::SMALL).color(colors().muted))
 }

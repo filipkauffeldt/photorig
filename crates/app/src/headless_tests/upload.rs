@@ -263,7 +263,9 @@ fn the_uploads_panel_follows_queue_events() {
 
     app.click("nav-uploads");
     assert!(app.shows("uploads-panel"));
-    assert!(app.shows_text("sent"));
+    for job in app.state().uploads.jobs() {
+        assert!(app.shows(&format!("job{}-sent", job.job.0)));
+    }
 
     let refusing_root = tempfile::tempdir().unwrap();
     let refusing = super::ftp_server::ScriptedFtpServer::spawn(
@@ -310,7 +312,27 @@ fn the_uploads_panel_follows_queue_events() {
         "{:?}",
         failed.failure
     );
-    assert!(app.shows_text("Retry"));
+    let failed_job = (app.state().uploads.jobs().iter())
+        .find(|job| job.phase == UploadPhase::Failed)
+        .map(|job| job.job.0)
+        .expect("waited for a failed job above");
+    assert!(app.shows(&format!("job{failed_job}-retry")));
+}
+
+#[test]
+fn only_the_photo_being_sent_has_a_progress_line() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut app = open(&folder);
+    queue_of_queued_jobs(&mut app, 2);
+    app.runtime.update(|state, _| {
+        let mut jobs = state.uploads.jobs().to_vec();
+        jobs[0].phase = UploadPhase::Sending;
+        state.uploads.replace_jobs(jobs);
+    });
+    app.click("nav-uploads");
+
+    assert!(app.shows("job0-bar"));
+    assert!(!app.shows("job1-bar"));
 }
 
 const QUEUED_JOBS: u64 = 3_000;
