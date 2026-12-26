@@ -2275,6 +2275,7 @@ version = "0.0.0-dev"
 dependencies = [
  "chrono",
  "encoding_rs",
+ "fs4",
  "photorig-core",
  "photorig-preview",
  "quick-xml",

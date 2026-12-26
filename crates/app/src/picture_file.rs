@@ -131,6 +131,28 @@ pub(crate) mod tests {
         bytes
     }
 
+    // Grayscale, with no layers and its merged picture stored as it is.
+    pub(crate) fn grey_psd_of(width: u32, height: u32, grey: u8, exif: Option<&[u8]>) -> Vec<u8> {
+        let mut resources = Vec::new();
+        if let Some(exif) = exif {
+            // Adobe Photoshop File Formats: "Image Resource Blocks"; 1058 is the EXIF data.
+            resources.extend(b"8BIM\x04\x22\0\0");
+            resources.extend((exif.len() as u32).to_be_bytes());
+            resources.extend(exif);
+            resources.resize(resources.len().next_multiple_of(2), 0);
+        }
+        let mut bytes = b"8BPS\0\x01\0\0\0\0\0\0\0\x01".to_vec();
+        bytes.extend(height.to_be_bytes());
+        bytes.extend(width.to_be_bytes());
+        bytes.extend([0, 8, 0, 1]);
+        bytes.extend([0; 4]);
+        bytes.extend((resources.len() as u32).to_be_bytes());
+        bytes.extend(resources);
+        bytes.extend([0; 6]);
+        bytes.resize(bytes.len() + (width * height) as usize, grey);
+        bytes
+    }
+
     // No pixels follow: enough to be listed, sized and refused.
     pub(crate) fn psd_without_pixels(width: u32, height: u32, mode: u16) -> Vec<u8> {
         let channels: u16 = if mode == PSD_CMYK { 4 } else { 3 };

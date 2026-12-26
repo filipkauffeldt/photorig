@@ -9,14 +9,14 @@ const MAKER_NOTE: &[u8] = b"a maker note that nothing may move or touch";
 
 // Fails once its budget of written bytes, syncs and truncations is spent. A write of four bytes
 // or fewer happens whole or not at all, as within one disk sector.
-struct FailingStorage {
-    file: Cursor<Vec<u8>>,
-    units_left: Option<usize>,
-    units_spent: usize,
-    stays_dead: bool,
+pub(crate) struct FailingStorage<Backing = Cursor<Vec<u8>>> {
+    pub(crate) file: Backing,
+    pub(crate) units_left: Option<usize>,
+    pub(crate) units_spent: usize,
+    pub(crate) stays_dead: bool,
 }
 
-impl FailingStorage {
+impl<Backing> FailingStorage<Backing> {
     fn spend(&mut self, wanted: usize, at_least: usize) -> io::Result<usize> {
         let granted = match self.units_left {
             None => wanted,
@@ -39,20 +39,20 @@ impl FailingStorage {
     }
 }
 
-impl Read for FailingStorage {
+impl<Backing: Read> Read for FailingStorage<Backing> {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         self.is_dead()?;
         self.file.read(buffer)
     }
 }
 
-impl Seek for FailingStorage {
+impl<Backing: Seek> Seek for FailingStorage<Backing> {
     fn seek(&mut self, position: SeekFrom) -> io::Result<u64> {
         self.file.seek(position)
     }
 }
 
-impl Write for FailingStorage {
+impl<Backing: Write> Write for FailingStorage<Backing> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         let at_least = if bytes.len() <= 4 { bytes.len() } else { 1 };
         let granted = self.spend(bytes.len(), at_least)?;
@@ -64,7 +64,7 @@ impl Write for FailingStorage {
     }
 }
 
-impl TiffStorage for FailingStorage {
+impl<Backing: Storage> Storage for FailingStorage<Backing> {
     fn sync(&mut self) -> io::Result<()> {
         self.spend(1, 1).map(drop)
     }

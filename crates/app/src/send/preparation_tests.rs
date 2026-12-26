@@ -13,6 +13,7 @@ use super::plan::{Content, PlannedFile};
 use super::prepare::{discard_prepared_file, prepare_file};
 use super::render::RenderSpec;
 use crate::facts::tests::dng_stating_only_its_orientation;
+use crate::picture_file::tests::grey_psd_of;
 
 fn template_setting_the_creator(folder: &Path) -> TemplateUse {
     template_setting(folder, FieldMode::Replace)
@@ -303,17 +304,18 @@ fn a_jpeg_without_a_raw_keeps_sending_the_metadata_embedded_in_it() {
 }
 
 #[test]
-fn the_template_goes_into_a_copy_of_a_dng_or_tiff_turned_as_its_sidecar_says() {
-    for name in ["a.DNG", "a.tif"] {
-        the_template_goes_into_a_turned_copy_of(name);
+fn the_template_goes_into_a_copy_of_a_dng_tiff_or_psd_turned_as_its_sidecar_says() {
+    let dng = dng_stating_only_its_orientation(1);
+    let psd = grey_psd_of(4, 4, 0, Some(&dng));
+    for (name, original) in [("a.DNG", &dng), ("a.tif", &dng), ("a.psd", &psd)] {
+        the_template_goes_into_a_turned_copy_of(name, original);
     }
 }
 
-fn the_template_goes_into_a_turned_copy_of(name: &str) {
+fn the_template_goes_into_a_turned_copy_of(name: &str, bytes: &[u8]) {
     let folder = tempfile::tempdir().unwrap();
     let original = folder.path().join(name);
-    let dng = dng_stating_only_its_orientation(1);
-    std::fs::write(&original, &dng).unwrap();
+    std::fs::write(&original, bytes).unwrap();
     std::fs::write(
         folder.path().join("a.xmp"),
         r#"<x:xmpmeta xmlns:x="adobe:ns:meta/" xmlns:tiff="http://ns.adobe.com/tiff/1.0/"><tiff:Orientation>6</tiff:Orientation></x:xmpmeta>"#,
@@ -334,7 +336,7 @@ fn the_template_goes_into_a_turned_copy_of(name: &str) {
     let sent = read_photo_metadata(&prepared.local_path).unwrap();
     assert_eq!(sent.fields.creator.as_deref(), Some("Jane Doe"));
     assert_eq!(sent.orientation, Some(Orientation::Rotate90));
-    assert_eq!(std::fs::read(&original).unwrap(), dng);
+    assert_eq!(std::fs::read(&original).unwrap(), bytes);
     discard_prepared_file(&prepared);
 }
 

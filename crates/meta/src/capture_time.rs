@@ -6,6 +6,9 @@ use photorig_core::Rating;
 
 use crate::atomic_replace::{replace_file_with, replace_file_with_bytes};
 use crate::change::MetadataChange;
+use crate::embedded_metadata::{
+    embedded_capture_dates, read_held_blocks, write_embedded_capture_dates,
+};
 use crate::error::Result;
 use crate::jpeg::{
     self, APP1_MARKER, EOI_MARKER, JpegMetadataEmbed, MARKER_PREFIX, SEGMENT_LENGTH_FIELD_BYTES,
@@ -15,8 +18,7 @@ use crate::paths::{
     MetadataTarget, existing_sidecar_of, is_jpeg_path, metadata_target, sidecar_path_for,
 };
 use crate::photo::{read_photo_metadata, write_metadata_change};
-use crate::tiff::{TiffKind, read_tiff_blocks};
-use crate::tiff_metadata::{tiff_capture_dates, write_tiff_capture_dates};
+use crate::tiff::FileKind;
 use crate::xml::XmlElement;
 use crate::xmp::{
     EXIF_NAMESPACE, PHOTOSHOP_NAMESPACE, XMP_NAMESPACE, carries_no_properties, has_property,
@@ -82,8 +84,8 @@ impl CaptureTimeShift {
     /// Rates a sidecar this shift created, so that undoing the shift still removes it and
     /// redoing the shift rates it again.
     pub fn rate_the_new_sidecar(&mut self, path: &Path, rating: Rating) -> Result<()> {
-        // A DNG or TIFF takes the dates inside, and what rated it is in there already.
-        if self.sidecar_before.is_none() && TiffKind::of(path).is_none() {
+        // A file written into takes the dates inside, and what rated it is in there already.
+        if self.sidecar_before.is_none() && FileKind::of(path).is_none() {
             write_metadata_change(path, &MetadataChange::of_rating(rating))?;
             self.sidecar_after = read_sidecar_text(path);
             self.new_sidecar_rating = Some(rating);
@@ -113,7 +115,7 @@ const MARKER_BYTES: usize = 2;
 pub fn xmp_capture_time(path: &Path) -> Option<NaiveDateTime> {
     let date = match read_sidecar_stating_a_capture_date(path) {
         Some(sidecar) => first_capture_date(&sidecar),
-        None => first_capture_date(&read_tiff_blocks(path).ok()?.xmp_document()?),
+        None => first_capture_date(&read_held_blocks(path).ok()?.xmp_document()?),
     };
     date?.parse::<NaiveDateTime>().ok()
 }
@@ -149,7 +151,7 @@ pub fn shift_capture_time(
 }
 
 pub fn undo_capture_time_shift(path: &Path, shift: &CaptureTimeShift) -> Result<()> {
-    if TiffKind::of(path).is_some() {
+    if FileKind::of(path).is_some() {
         // why: a save inside the file makes no sidecar, so one the shift made means the file
         // refused it and holds nothing to undo
         if shift.sidecar_before.is_none() && sidecar_is_as_the_shift_left_it(path, shift) {
@@ -180,9 +182,9 @@ pub fn redo_capture_time_shift(path: &Path, shift: &CaptureTimeShift) -> Result<
 }
 
 fn read_previous_dates(path: &Path) -> Result<StoredCaptureDates> {
-    match (is_jpeg_path(path), TiffKind::of(path)) {
+    match (is_jpeg_path(path), FileKind::of(path)) {
         (true, _) => read_embedded_dates(path),
-        (_, Some(kind)) => tiff_capture_dates(path, kind),
+        (_, Some(kind)) => embedded_capture_dates(path, kind),
         _ => read_sidecar_dates(&sidecar_of(path)),
     }
 }
@@ -230,9 +232,9 @@ fn write_capture_time(
     clock_time: NaiveDateTime,
     dates: &StoredCaptureDates,
 ) -> Result<()> {
-    match (is_jpeg_path(path), TiffKind::of(path)) {
+    match (is_jpeg_path(path), FileKind::of(path)) {
         (true, _) => write_dates_in_jpeg(path, clock_time, dates),
-        (_, Some(kind)) => write_dates_in_tiff(path, kind, dates),
+        (_, Some(kind)) => write_dates_inside(path, kind, dates),
         _ => write_dates_in_sidecar(path, dates),
     }
 }
@@ -254,9 +256,9 @@ fn write_dates_in_sidecar(path: &Path, dates: &StoredCaptureDates) -> Result<()>
     replace_file_with_bytes(&sidecar, serialize_packet(&document).as_bytes())
 }
 
-fn write_dates_in_tiff(path: &Path, kind: TiffKind, dates: &StoredCaptureDates) -> Result<()> {
+fn write_dates_inside(path: &Path, kind: FileKind, dates: &StoredCaptureDates) -> Result<()> {
     let modified = fs::metadata(path)?.modified()?;
-    write_tiff_capture_dates(path, &sidecar_of(path), kind, dates)?;
+    write_embedded_capture_dates(path, &sidecar_of(path), kind, dates)?;
     restore_modified_time(path, modified);
     Ok(())
 }

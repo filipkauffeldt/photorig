@@ -7,6 +7,9 @@ use photorig_core::MetadataFields;
 use crate::atomic_replace::{replace_file_with, replace_file_with_bytes};
 use crate::change::MetadataChange;
 use crate::crop::write_crop;
+use crate::embedded_metadata::{
+    change_embedded_metadata, read_embedded_metadata, write_embedded_metadata,
+};
 use crate::error::{MetaError, Result};
 use crate::fields::{self, FieldName};
 use crate::iim::{decode_iim, encode_iim, encode_iim_merged, iptc_resources, split_date_created};
@@ -15,8 +18,7 @@ use crate::paths::{
     MetadataTarget, existing_sidecar_of, is_jpeg_path, is_xmp_path, metadata_target,
     sidecar_path_for,
 };
-use crate::tiff::TiffKind;
-use crate::tiff_metadata::{change_tiff_metadata, read_tiff_metadata, write_tiff_metadata};
+use crate::tiff::FileKind;
 use crate::xml::XmlElement;
 use crate::xmp::{
     PhotoMetadata, merge_metadata, new_document, parse_xmp, read_metadata, serialize_packet,
@@ -31,8 +33,8 @@ pub fn read_photo_metadata(path: &Path) -> Result<PhotoMetadata> {
     if is_xmp_path(path) {
         return read_xmp_file_metadata(path);
     }
-    if let Some(kind) = TiffKind::of(path) {
-        return read_tiff_metadata(path, &sidecar_path_for(path), kind);
+    if let Some(kind) = FileKind::of(path) {
+        return read_embedded_metadata(path, &sidecar_path_for(path), kind);
     }
     match existing_sidecar_of(path) {
         Some(sidecar) => read_xmp_file_metadata(&sidecar),
@@ -44,8 +46,8 @@ pub fn write_photo_metadata(path: &Path, metadata: &PhotoMetadata) -> Result<()>
     match metadata_target(path) {
         MetadataTarget::Embedded if is_jpeg_path(path) => write_jpeg_metadata(path, metadata),
         MetadataTarget::Embedded => write_xmp_file_metadata(path, metadata),
-        MetadataTarget::Sidecar(sidecar) => match TiffKind::of(path) {
-            Some(kind) => write_tiff_metadata(path, &sidecar, kind, metadata),
+        MetadataTarget::Sidecar(sidecar) => match FileKind::of(path) {
+            Some(kind) => write_embedded_metadata(path, &sidecar, kind, metadata),
             None => write_xmp_file_metadata(&sidecar, metadata),
         },
     }
@@ -59,8 +61,8 @@ pub fn write_metadata_change(path: &Path, change: &MetadataChange) -> Result<()>
     match metadata_target(path) {
         MetadataTarget::Embedded if is_jpeg_path(path) => change_jpeg_metadata(path, change),
         MetadataTarget::Embedded => change_xmp_file_metadata(path, change),
-        MetadataTarget::Sidecar(sidecar) => match TiffKind::of(path) {
-            Some(kind) => change_tiff_metadata(path, &sidecar, kind, change),
+        MetadataTarget::Sidecar(sidecar) => match FileKind::of(path) {
+            Some(kind) => change_embedded_metadata(path, &sidecar, kind, change),
             None => change_xmp_file_metadata(&sidecar, change),
         },
     }

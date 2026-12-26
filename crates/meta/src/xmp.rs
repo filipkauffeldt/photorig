@@ -21,8 +21,12 @@ pub const XMP_RIGHTS_NAMESPACE: &str = "http://ns.adobe.com/xap/1.0/rights/";
 
 const XPACKET_HEADER: &str = "<?xpacket begin=\"\u{feff}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n";
 const XPACKET_FOOTER: &str = "<?xpacket end=\"w\"?>\n";
+// XMP Specification Part 1, "Packet Padding": 2 to 4 KB of blanks, broken into lines.
+const PACKET_PADDING_BYTES: usize = 2048;
+const PADDING_LINE_BYTES: usize = 100;
 const LOWEST_TIFF_ORIENTATION: u16 = 1;
 const HIGHEST_TIFF_ORIENTATION: u16 = 8;
+const XPACKET_TRAILER_START: &[u8] = b"<?xpacket end=";
 const DEFAULT_LANGUAGE: &str = "x-default";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -302,6 +306,40 @@ pub fn serialize_packet(document: &XmlElement) -> String {
         "{XPACKET_HEADER}{}{XPACKET_FOOTER}",
         serialize_document(document)
     )
+}
+
+/// The packet made `length` bytes long with blanks before its trailer, or `None` when it is
+/// longer than that already.
+pub(crate) fn packet_padded_to(packet: &[u8], length: usize) -> Option<Vec<u8>> {
+    let body = packet.strip_suffix(XPACKET_FOOTER.as_bytes())?;
+    let padding = (0..length.checked_sub(packet.len())?).map(|position| {
+        match position % PADDING_LINE_BYTES == PADDING_LINE_BYTES - 1 {
+            true => b'\n',
+            false => b' ',
+        }
+    });
+    Some(
+        body.iter()
+            .copied()
+            .chain(padding)
+            .chain(XPACKET_FOOTER.bytes())
+            .collect(),
+    )
+}
+
+/// The length to write `packet` at where `room` bytes held the last one: the same, unless that
+/// leaves a later save too little to write over.
+pub(crate) fn length_with_padding(packet: &[u8], room: usize) -> usize {
+    room.max(packet.len() + PACKET_PADDING_BYTES)
+}
+
+/// Whether a packet lets a program write another over it.
+pub(crate) fn is_marked_writable(packet: &[u8]) -> bool {
+    let trailer = packet
+        .windows(XPACKET_TRAILER_START.len())
+        .rposition(|window| window == XPACKET_TRAILER_START)
+        .and_then(|start| packet.get(start + XPACKET_TRAILER_START.len()..));
+    trailer.is_some_and(|rest| rest.starts_with(b"\"w\"") || rest.starts_with(b"'w'"))
 }
 
 pub fn new_document() -> XmlElement {

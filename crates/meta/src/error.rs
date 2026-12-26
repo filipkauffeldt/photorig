@@ -50,6 +50,10 @@ pub enum MetaError {
     BigTiff,
     #[error("the file would grow too large to write")]
     TooLargeForTiff,
+    #[error("cannot read the Photoshop file")]
+    PsdUnreadable,
+    #[error("the Photoshop resources would grow too large to write")]
+    PsdTooLarge,
     #[error("cannot read the file's tag directory")]
     TiffDirectoryDamaged,
     #[error("the file is incomplete: it ends before its own data does")]
@@ -81,6 +85,8 @@ impl MetaError {
             Self::ReadOnly
             | Self::BigTiff
             | Self::TooLargeForTiff
+            | Self::PsdUnreadable
+            | Self::PsdTooLarge
             | Self::TiffDirectoryDamaged
             | Self::FileIncomplete
             | Self::BlockUnreadable { .. }
