@@ -46,21 +46,39 @@ In Dokploy, create an application from this repository with build type Dockerfil
 ## Link previews
 
 Every page carries Open Graph and Twitter card tags with its own title and description, and
-shares `public/og.png` (1200 × 630). That image and the PNG icons (`favicon-32.png`,
-`apple-touch-icon.png`) are rendered from `scripts/share-image.html` and `public/favicon.svg`:
+shares `public/og.png` (1200 × 630). That image, the compressed `public/screenshot.webp` used on
+the homepage, and the PNG icons (`favicon-32.png`, `apple-touch-icon.png`) are rendered from
+`scripts/share-image.html`, `public/screenshot.png`, and `public/favicon.svg`:
 
 ```sh
 pnpm exec playwright-core install chromium   # once per machine
 pnpm share-images
 ```
 
-Run it again after changing the screenshot, the tagline or the icon, and commit the PNGs.
+Run it again after changing the screenshot, the tagline or the icon, and commit the generated
+images.
 
 ## Screenshot
 
-`public/screenshot.png` uses the app's synthetic photos:
+`public/screenshot.png` (2880 × 1800, 1440 × 900 at 2× scale) is used on the homepage, in the
+repository `README.md`, and inside `public/og.png`.
+
+From a folder of real photos on Windows (PowerShell):
+
+```powershell
+$photos = "C:\path\to\photos"
+cargo build -p photorig-app --release
+$snapConfig = New-Item -ItemType Directory -Path "$env:TEMP\photorig-snap-$([guid]::NewGuid())"
+& .\target\release\photorig.exe --folder $photos --config $snapConfig.FullName --settle --snap site\public\screenshot.png | Out-Null
+Remove-Item -Recurse -Force $snapConfig
+cd site
+pnpm share-images
+```
+
+On Linux or macOS, pass `--folder /path/to/photos` (or `--synthetic 60` for synthetic photos):
 
 ```sh
-cargo build -p photorig-app
-./target/debug/photorig --synthetic 60 --config "$(mktemp -d)" --settle --snap site/public/screenshot.png
+cargo build -p photorig-app --release
+./target/release/photorig --folder /path/to/photos --config "$(mktemp -d)" --settle --snap site/public/screenshot.png
+cd site && pnpm share-images
 ```

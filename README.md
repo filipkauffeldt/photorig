@@ -1,6 +1,6 @@
 # PhotoRig
 
-Fast photo ingest, culling, captioning, and delivery for Windows, macOS, and Linux.
+Fast photo ingest with keyboard-driven culling, captioning, and delivery for Windows, macOS, and Linux.
 
 Downloads and documentation are on [PhotoRig.app](https://photorig.app). Release packages are on [GitHub Releases](https://github.com/filipkauffeldt/photorig/releases/latest).
 

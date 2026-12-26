@@ -10,7 +10,7 @@ The metadata sidebar on the right shows camera info, a histogram, and editable I
 
 At the top of the panel, info rows show File, Size, Taken, Camera, Lens, Exposure, Focal, Rating, and a histogram with highlight and shadow clipping marks. You can hide individual rows in **Settings → Display → Info**.
 
-The **Caption** group (Caption, Keywords, Headline, and Object name) stays open. The other groups start folded; click a header to expand or collapse one. A folded header shows its populated values. When several photos are selected, fields show their shared value or **Differs**.
+The **Caption** group (Caption, Keywords, Headline, and Object name) stays open. The other groups start folded; click a header to expand or collapse one. A folded header shows its populated values. When several photos are selected, info rows show a dash (`–`) where values differ, and text fields and keywords show **Differs**.
 
 | Group | Fields |
 | --- | --- |
@@ -60,13 +60,13 @@ Press <kbd data-windows="Ctrl" data-mac="⌃">Ctrl</kbd> <kbd data-windows="Spac
 
 ## Copy, paste, and templates
 
-The bar pinned to the bottom of the metadata sidebar propagates IPTC fields across your selection. Copy and paste never touch capture times, EXIF camera data, filenames, ratings, labels, or tags.
+The action row pinned to the bottom of the metadata sidebar holds the template picker, **Apply**, and icon buttons for copying, choosing copy fields, pasting, and repeating the previous photo's metadata. Copy and paste never touch capture times, EXIF camera data, filenames, ratings, labels, or tags.
 
 | Action | Shortcut | Behavior |
 | --- | --- | --- |
-| Copy | <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="Shift" data-mac="⇧">Shift</kbd> <kbd data-windows="C" data-mac="C">C</kbd> | Copies the selected IPTC field set from the active photo. Click the **⋯** half of **Copy** to choose which fields to copy. |
+| Copy | <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="Shift" data-mac="⇧">Shift</kbd> <kbd data-windows="C" data-mac="C">C</kbd> | Copies the selected IPTC field set from the active photo. Click the **Copy fields** icon beside it to choose which fields to copy. |
 | Paste | <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="Shift" data-mac="⇧">Shift</kbd> <kbd data-windows="V" data-mac="V">V</kbd> | Writes the copied fields onto every selected photo. |
-| Previous | <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="Alt" data-mac="⌥">Alt</kbd> <kbd data-windows="V" data-mac="V">V</kbd> | Applies the chosen field set from the photo immediately before the selection in the current sort order. |
+| Same as previous | <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="Alt" data-mac="⌥">Alt</kbd> <kbd data-windows="V" data-mac="V">V</kbd> | Applies the chosen field set from the photo immediately before the selection in the current sort order. |
 | Apply template | <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="T" data-mac="T">T</kbd> | Applies the active [IPTC template](/docs/templates-and-codes) to every selected photo, expanding codes and variables per photo. Click the template name to switch templates without applying. |
 
 Every paste, **Same as previous**, and template apply is a single undo step (<kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="Z" data-mac="Z">Z</kbd>) across all photos it touched.
