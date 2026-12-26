@@ -329,7 +329,7 @@ fn save_before_closing(state: &mut State, transaction: &mut Tx) {
 
 fn name_the_window_after_a_nested_folder(state: &State, transaction: &mut Tx) {
     match state.nested_name_of_the_open_folder() {
-        Some(name) => transaction.set_title(format!("{name} — {}", state.window.app_title)),
+        Some(name) => transaction.set_title(format!("{name} - {}", state.window.app_title)),
         None => transaction.set_title(state.window.app_title.clone()),
     }
 }

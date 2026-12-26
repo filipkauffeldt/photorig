@@ -376,7 +376,7 @@ fn a_long_chain_cuts_the_ancestors_and_keeps_the_folder_name_and_header_controls
 fn the_window_title_names_a_nested_folder_with_its_parent() {
     let (shoot, mut app) = degerfors_with_export_open();
 
-    assert_eq!(app.window_title(), "20261129 Degerfors / Export — PhotoRig");
+    assert_eq!(app.window_title(), "20261129 Degerfors / Export - PhotoRig");
 
     app.open_path(&shoot.path(PARENT));
 
@@ -447,7 +447,7 @@ fn nesting_is_shown_again_after_a_restart() {
 
     assert_eq!(app.folder_labels(), [PARENT, "Export"]);
     assert_eq!(app.indent_steps(), [0.0, 1.0]);
-    assert_eq!(app.window_title(), "20261129 Degerfors / Export — PhotoRig");
+    assert_eq!(app.window_title(), "20261129 Degerfors / Export - PhotoRig");
 }
 
 const LONG_NAME: &str = "the final client selection from the second round of the evening";

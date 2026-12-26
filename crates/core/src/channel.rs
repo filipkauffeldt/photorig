@@ -111,7 +111,7 @@ impl Channel {
     pub fn window_title(self, branch: &str) -> String {
         match self {
             Channel::Release | Channel::Dev => self.app_name().to_owned(),
-            Channel::Local => format!("{} · {}", self.app_name(), without_its_kind(branch)),
+            Channel::Local => format!("{} ({})", self.app_name(), without_its_kind(branch)),
         }
     }
 }
@@ -203,7 +203,7 @@ mod tests {
                 "photorig-local",
                 "photorig-local-uploads",
                 "photorig-local/main-1f5962a2ce9803c8",
-                "PhotoRig Local · crop-tool",
+                "PhotoRig Local (crop-tool)",
             ]
         );
     }
