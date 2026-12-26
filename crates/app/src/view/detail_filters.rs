@@ -4,7 +4,7 @@ use rune_kit::{Checkbox, IconButton, IconButtonVariant, TextInput};
 use super::glyphs;
 use super::mark_filters::MarkCells;
 use super::marks::grouped_thousands;
-use super::overlay_scroll::overlay_scrolled;
+use super::overlay_scroll::scrolled_into_margin;
 use super::stops::ringed;
 use crate::state::{Filter, MarkFilter, Overlay, Photos, RangeBound, RangeInputs, State};
 use crate::theme::{colors, kit, size, space, type_};
@@ -147,7 +147,6 @@ fn lens_list(photos: &Photos, filter: &Filter) -> Option<El> {
         .map(|(position, (lens, count))| lens_row(position, lens, count, chosen == Some(lens)));
     let list = col()
         .key("lens-list")
-        .w_full()
         .max_h(LENS_ROWS_SHOWN as f32 * size::LENS_ROW)
         .scroll(ScrollSpec {
             stick_bottom: false,
@@ -159,7 +158,7 @@ fn lens_list(photos: &Photos, filter: &Filter) -> Option<El> {
             .w_full()
             .gap(space::XS)
             .child(title)
-            .child(overlay_scrolled(list)),
+            .child(scrolled_into_margin(list)),
     )
 }
 
