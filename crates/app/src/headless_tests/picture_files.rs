@@ -31,6 +31,6 @@ fn a_cmyk_file_stands_as_a_tile_that_says_why_and_a_damaged_one_as_unreadable() 
     app.settle();
     assert_eq!(
         label_of(&app, "stage-unreadable").as_deref(),
-        Some("PSD · it is CMYK, which PhotoRig can't open")
+        Some("PSD: it is CMYK, which PhotoRig can't open")
     );
 }

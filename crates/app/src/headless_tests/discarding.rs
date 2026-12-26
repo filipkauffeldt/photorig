@@ -358,7 +358,7 @@ fn a_video_is_discarded_and_counted_beside_the_photo_of_its_name() {
     });
     app.settle();
     let tile = format!("unreadable{video}");
-    assert_eq!(label_of(&app, &tile).as_deref(), Some("MOV · 1:15"));
+    assert_eq!(label_of(&app, &tile).as_deref(), Some("MOV, 1:15"));
 }
 
 #[test]

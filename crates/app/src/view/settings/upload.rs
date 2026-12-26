@@ -11,6 +11,7 @@ use crate::state::{
     ConnectionTest, DraftSlot, ProblemSource, SettingsWindow, SignInChoice, State, UploadsUi,
 };
 use crate::theme::{self, colors, kit, size, space, type_};
+use crate::view::chips::chip;
 use crate::view::overlay_scroll::overlay_scrolled;
 use crate::view::problem::problem_line;
 use crate::view::send_options::{group_title, if_exists_row, operations_rows, transmit_rows};
@@ -98,16 +99,34 @@ fn preset_row(window: &SettingsWindow, position: usize, preset: &DestinationPres
                 .font(type_::BODY)
                 .color(colors().text),
         )
-        .child(
-            text(preset_address(preset))
-                .grow(1.0)
-                .min_w(0.0)
-                .truncate()
-                .font(type_::MONO)
-                .color(ink),
-        )
+        .child(address_with_badges(preset, ink))
         .child(edit)
         .child(remove)
+}
+
+fn address_with_badges(preset: &DestinationPreset, ink: Color) -> El {
+    let address = text(preset_address(preset))
+        .shrink()
+        .min_w(0.0)
+        .truncate()
+        .font(type_::MONO)
+        .color(ink);
+    let badges = [
+        (preset.default_destination, "Default"),
+        (preset.auto_send_tagged, "Auto"),
+        (preset.include_xmp_sidecar, "XMP"),
+    ];
+    let badges = badges
+        .into_iter()
+        .filter(|(shown, _)| *shown)
+        .map(|(_, name)| chip(name, Vec::new()));
+    row()
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(space::S)
+        .center_y()
+        .child(address)
+        .children(badges)
 }
 
 fn preset_address(preset: &DestinationPreset) -> String {
@@ -116,17 +135,7 @@ fn preset_address(preset: &DestinationPreset) -> String {
         Protocol::Ftps => "ftps",
         Protocol::Sftp => "sftp",
     };
-    let mut address = format!("{protocol}://{}", preset.host);
-    if preset.default_destination {
-        address.push_str(" · default");
-    }
-    if preset.auto_send_tagged {
-        address.push_str(" · auto");
-    }
-    if preset.include_xmp_sidecar {
-        address.push_str(" · xmp");
-    }
-    address
+    format!("{protocol}://{}", preset.host)
 }
 
 fn editor(window: &SettingsWindow) -> Option<El> {

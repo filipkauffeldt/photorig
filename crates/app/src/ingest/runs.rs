@@ -201,7 +201,7 @@ impl CardRun {
             .non_zero()
             .map(|(number, what)| format!("{number} {what}"))
             .collect::<Vec<_>>()
-            .join(" · ")
+            .join(", ")
     }
 
     fn counts_its_failures(&self) -> bool {
@@ -209,7 +209,12 @@ impl CardRun {
     }
 }
 
-pub(crate) fn summary_of(runs: &[CardRun]) -> String {
+pub(crate) struct IngestSummary {
+    pub(crate) outcome: String,
+    pub(crate) cards: String,
+}
+
+pub(crate) fn summary_of(runs: &[CardRun]) -> IngestSummary {
     let count =
         |wanted: fn(&CardStatus) -> bool| runs.iter().filter(|run| wanted(&run.status)).count();
     let files = runs
@@ -227,12 +232,9 @@ pub(crate) fn summary_of(runs: &[CardRun]) -> String {
         ),
     ];
     let failed_cards = count(|status| matches!(status, CardStatus::Failed(_)));
-    std::iter::once(counted(runs.len(), "card"))
-        .chain(
-            files
-                .non_zero()
-                .map(|(number, what)| format!("{} {what}", grouped_thousands(number as usize))),
-        )
+    let outcome = files
+        .non_zero()
+        .map(|(number, what)| format!("{} {what}", grouped_thousands(number as usize)))
         .chain(
             cards_with_problems
                 .into_iter()
@@ -241,7 +243,11 @@ pub(crate) fn summary_of(runs: &[CardRun]) -> String {
         )
         .chain((failed_cards > 0).then(|| counted(failed_cards, "failed card")))
         .collect::<Vec<_>>()
-        .join(" · ")
+        .join(", ");
+    IngestSummary {
+        outcome,
+        cards: counted(runs.len(), "card"),
+    }
 }
 
 pub(crate) fn problem_details_of(runs: &[CardRun]) -> Option<String> {
@@ -380,9 +386,12 @@ mod tests {
         pulled.record_progress(40, 90, 1, 2, there_already);
         pulled.status = CardStatus::Removed;
 
+        let summary = summary_of(&[copied, pulled]);
+
         assert_eq!(
-            summary_of(&[copied, pulled]),
-            "2 cards · 1,199 copied · 40 already there · 1 failed · 3 verified from cache · 1 removed"
+            summary.outcome,
+            "1,199 copied, 40 already there, 1 failed, 3 verified from cache, 1 removed"
         );
+        assert_eq!(summary.cards, "2 cards");
     }
 }

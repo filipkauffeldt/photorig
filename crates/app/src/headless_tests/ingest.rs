@@ -222,7 +222,7 @@ fn placeholders_appear_at_once_and_fill_in_filename_order_per_card() {
         names_still_copying(app.state()),
         ["a2.NEF", "a3.NEF", "b2.NEF", "b3.NEF"]
     );
-    assert!(app.shows_text("1 / 3"));
+    assert!(app.shows_text("1 of 3"));
 
     gate.release(&["a2.NEF"]);
     wait_for_photos(&mut app, 3);
@@ -241,7 +241,8 @@ fn placeholders_appear_at_once_and_fill_in_filename_order_per_card() {
             .path
             .starts_with(crate::state::canonical(&shoot.destination()))
     );
-    assert!(app.shows_text("2 cards · 6 copied"));
+    assert!(app.shows_text("6 copied"));
+    assert!(app.shows_text("2 cards"));
     app.click("ingest-summary");
     assert!(!app.shows_text("Cards"));
 }
@@ -674,7 +675,7 @@ fn another_folder_can_be_opened_while_the_cards_keep_copying() {
     app.command_key('o');
     app.answer_folder_dialog(Some(elsewhere.path()), false);
     assert_eq!(app.visible_names(), ["x.jpg"]);
-    assert!(app.shows_text("1 / 3"));
+    assert!(app.shows_text("1 of 3"));
     gate.release(&["a2.NEF"]);
     app.wait_until("the second photo", |state| {
         state.ingest.runs[0]
@@ -1184,7 +1185,8 @@ fn a_video_on_the_card_lands_with_its_picture_and_the_template_in_its_own_sideca
 
     assert_eq!(app.visible_names(), ["a1.NEF", "a2.MOV"]);
     assert!(app.shows(&format!("video{video}-length")));
-    assert!(app.shows_text("1 card · 2 copied"));
+    assert!(app.shows_text("2 copied"));
+    assert!(app.shows_text("1 card"));
     let path = app.state().photos.records()[video].path.clone();
     assert!(path.with_extension("MOV.xmp").is_file());
     let written = read_photo_metadata(&path).unwrap();
@@ -1574,7 +1576,8 @@ fn the_summary_reads_the_count_and_keeps_each_failed_file_and_its_reason_behind_
     wait_until_idle(&mut app);
     app.settle();
 
-    assert!(app.shows_text("1 card · 1 copied · 2 failed"));
+    assert!(app.shows_text("1 copied, 2 failed"));
+    assert!(app.shows_text("1 card"));
     assert_eq!(shown_details(&app), None);
     app.click("ingest-summary-details");
 

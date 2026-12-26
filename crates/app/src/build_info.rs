@@ -24,7 +24,7 @@ fn source_code_url_at(commit: &str) -> String {
 }
 
 pub(crate) fn version_with_commit() -> String {
-    format!("{VERSION} · {COMMIT}")
+    format!("{VERSION} ({COMMIT})")
 }
 
 #[cfg(test)]
@@ -33,7 +33,7 @@ mod tests {
 
     #[test]
     fn the_version_is_followed_by_the_commit_it_was_built_from() {
-        assert_eq!(version_with_commit(), format!("{VERSION} · {COMMIT}"));
+        assert_eq!(version_with_commit(), format!("{VERSION} ({COMMIT})"));
         assert!(!COMMIT.is_empty());
     }
 

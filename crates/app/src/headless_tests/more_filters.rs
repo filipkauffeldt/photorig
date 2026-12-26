@@ -297,7 +297,7 @@ fn a_new_saved_filter_takes_the_applied_four_and_its_editor_clears_them() {
     assert_eq!(app.state().settings.saved_filters.len(), 1);
 
     click_in_display_settings(&mut app, "saved-filter-edit0");
-    assert!(app.shows_text(&format!("{LONG_LENS} · ISO –1600")));
+    assert!(app.shows_text(&format!("{LONG_LENS}, ISO –1600")));
     click_in_display_settings(&mut app, "saved-filter-details-clear");
     click_in_display_settings(&mut app, "saved-filter-save");
 

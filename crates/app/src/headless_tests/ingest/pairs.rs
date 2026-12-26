@@ -786,7 +786,8 @@ fn ingesting_both_cards_again_after_the_join_copies_nothing() {
 
         assert_eq!(files(), before, "{}", first.name());
         assert_eq!(app.visible_names(), [RAW]);
-        assert!(app.shows_text("2 cards · 2 already there"));
+        assert!(app.shows_text("2 already there"));
+        assert!(app.shows_text("2 cards"));
     }
 }
 

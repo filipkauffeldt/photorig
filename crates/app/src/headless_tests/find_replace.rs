@@ -145,8 +145,8 @@ fn with_one_photo_selected_it_works_on_the_whole_folder() {
     find(&mut app, "doh");
 
     assert_eq!(app.selected().len(), 1);
-    assert_eq!(scope_line(&app), "Whole folder · 3 matches in 2 photos");
-    assert!(app.shows_text("Whole folder · 3 matches in 2 photos"));
+    assert_eq!(scope_line(&app), "Whole folder: 3 matches in 2 photos");
+    assert!(app.shows_text("Whole folder: 3 matches in 2 photos"));
 }
 
 #[test]
@@ -157,7 +157,7 @@ fn with_nothing_selected_it_works_on_the_whole_folder() {
 
     find(&mut app, "doh");
 
-    assert_eq!(scope_line(&app), "Whole folder · 3 matches in 2 photos");
+    assert_eq!(scope_line(&app), "Whole folder: 3 matches in 2 photos");
 }
 
 #[test]
@@ -169,10 +169,7 @@ fn with_several_photos_selected_it_works_on_those_only() {
     find(&mut app, "doh");
 
     assert_eq!(app.selected().len(), 2);
-    assert_eq!(
-        scope_line(&app),
-        "2 selected photos · 3 matches in 2 photos"
-    );
+    assert_eq!(scope_line(&app), "3 matches in 2 of 2 selected photos");
 }
 
 #[test]
@@ -194,18 +191,18 @@ fn the_caption_is_searched_by_default_and_the_headline_and_keywords_on_request()
         scope_line(app)
     };
 
-    assert_eq!(scope_line(&app), "Whole folder · 1 match in 1 photo");
+    assert_eq!(scope_line(&app), "Whole folder: 1 match in 1 photo");
     assert_eq!(
         line_after_choosing(&mut app, "Headline"),
-        "Whole folder · 1 match in 1 photo"
+        "Whole folder: 1 match in 1 photo"
     );
     assert_eq!(
         line_after_choosing(&mut app, "Keywords"),
-        "Whole folder · 1 match in 1 photo"
+        "Whole folder: 1 match in 1 photo"
     );
     assert_eq!(
         line_after_choosing(&mut app, "All text fields"),
-        "Whole folder · 4 matches in 1 photo"
+        "Whole folder: 4 matches in 1 photo"
     );
 }
 
@@ -214,14 +211,14 @@ fn match_case_and_whole_word_narrow_the_matches() {
     let folder = folder_with(&[("b.jpg", captioned("Doe, doe and Doey"))]);
     let mut app = open(&folder);
     find(&mut app, "doe");
-    assert_eq!(scope_line(&app), "Whole folder · 3 matches in 1 photo");
+    assert_eq!(scope_line(&app), "Whole folder: 3 matches in 1 photo");
 
     app.click("find-match-case");
-    assert_eq!(scope_line(&app), "Whole folder · 1 match in 1 photo");
+    assert_eq!(scope_line(&app), "Whole folder: 1 match in 1 photo");
     app.click("find-match-case");
     app.click("find-whole-word");
 
-    assert_eq!(scope_line(&app), "Whole folder · 2 matches in 1 photo");
+    assert_eq!(scope_line(&app), "Whole folder: 2 matches in 1 photo");
 }
 
 #[test]
@@ -241,7 +238,7 @@ fn the_current_match_shows_the_file_the_found_text_and_the_replacement() {
         "Doe"
     );
     assert!(app.shows_text("b.jpg"));
-    assert!(app.shows_text("· match 1 of 3"));
+    assert!(app.shows_text("1 of 3"));
 }
 
 #[test]
@@ -329,7 +326,7 @@ fn replacing_text_with_text_that_contains_the_search_does_not_loop() {
     app.click("find-replace");
 
     assert_eq!(captions_on_disk(&mut app, &folder)[1], "Doh! Doh!");
-    assert!(app.shows_text("Whole folder · 2 matches in 1 photo"));
+    assert!(app.shows_text("Whole folder: 2 matches in 1 photo"));
 }
 
 #[test]
@@ -532,7 +529,7 @@ fn measures_opening_find_on_2000_photos() {
     println!("2000 on disk: open {opened:?}, first frame done {framed:?}");
     let started = std::time::Instant::now();
     disk_app.wait_until("every match", |state| {
-        state.find_overview().scope_line == "Whole folder · 2000 matches in 2000 photos"
+        state.find_overview().scope_line == "Whole folder: 2000 matches in 2000 photos"
     });
     println!("2000 on disk: every count in {:?}", started.elapsed());
 }
@@ -608,9 +605,9 @@ fn find_opens_on_2000_photos_without_reading_them_on_the_ui_thread_and_the_count
     assert!(matches!(app.state().overlay.top, Overlay::FindReplace(_)));
     assert!(app.shows("find-sheet"));
     assert_eq!(reads_on_the_ui_thread.load(Ordering::SeqCst), 0);
-    assert_eq!(scope_line(&app), "Whole folder · No matches · reading");
+    assert_eq!(scope_line(&app), "Whole folder: No matches, reading");
     background_gate.open();
     app.wait_until("every count", |state| {
-        state.find_overview().scope_line == "Whole folder · 2000 matches in 2000 photos"
+        state.find_overview().scope_line == "Whole folder: 2000 matches in 2000 photos"
     });
 }

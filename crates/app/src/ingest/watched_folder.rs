@@ -84,7 +84,7 @@ impl WatchProgress {
         let ingested = self.ingested + self.run.as_ref().map_or(0, CardRun::copied);
         let ingested = format!("{} ingested", grouped_thousands(ingested as usize));
         match self.is_waiting {
-            true => format!("waiting · {ingested}"),
+            true => format!("Waiting, {ingested}"),
             false => ingested,
         }
     }
@@ -103,7 +103,7 @@ impl WatchProgress {
             .filter(|(number, _)| *number > 0)
             .map(|(number, what)| format!("{} {what}", grouped_thousands(number)))
             .collect();
-        (!problems.is_empty()).then(|| problems.join(" · "))
+        (!problems.is_empty()).then(|| problems.join(", "))
     }
 
     pub(crate) fn problem_details(&self) -> Option<String> {

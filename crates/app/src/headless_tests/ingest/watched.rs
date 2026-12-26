@@ -105,7 +105,7 @@ fn photos_stay_in_the_grid_when_a_watched_folder_comes_back() {
 
     let unplugged = card.with_file_name("unplugged");
     rename_once_released(&card, &unplugged);
-    wait_for_the_row(&mut app, "waiting · 1 ingested", None);
+    wait_for_the_row(&mut app, "Waiting, 1 ingested", None);
     arrive(&unplugged, "a2.NEF", 2);
     std::fs::rename(&unplugged, &card).unwrap();
     wait_for_the_row(&mut app, "2 ingested", None);

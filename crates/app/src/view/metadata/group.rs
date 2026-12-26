@@ -68,5 +68,5 @@ fn set_values(panel: &Panel, fields: &[Field]) -> String {
             Shared::Differs => None,
         })
         .collect::<Vec<_>>()
-        .join(" · ")
+        .join(", ")
 }

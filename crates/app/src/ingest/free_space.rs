@@ -17,7 +17,7 @@ pub(crate) fn free_space_note(available: u64, needed: Option<u64>) -> FreeSpaceN
     let free = format!("{} free", byte_size_text(available));
     let warns = needed.is_some_and(|needed| !fits(needed, available));
     let text = match warns {
-        true => format!("{free} · not enough"),
+        true => format!("{free}, not enough"),
         false => free,
     };
     FreeSpaceNote { text, warns }
@@ -71,7 +71,7 @@ mod tests {
     fn a_copy_one_byte_larger_than_the_free_space_is_not_enough() {
         let note = free_space_note(10 * GB, Some(10 * GB + 1));
 
-        assert_eq!(note.text, "10.0 GB free · not enough");
+        assert_eq!(note.text, "10.0 GB free, not enough");
         assert!(note.warns);
     }
 

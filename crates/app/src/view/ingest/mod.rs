@@ -249,10 +249,9 @@ fn eject_slot(position: usize, known: &AvailableCard, ingest: &IngestState) -> E
 fn files_and_size(key: &str, files: String, bytes: u64) -> El {
     let part = |content: String, ink| text(content).font(type_::MONO).color(ink);
     row()
-        .gap(space::S)
+        .gap(space::XL)
         .center_y()
         .child(part(files, colors().dim).key(format!("{key}-files")))
-        .child(part("·".to_owned(), colors().dim))
         .child(part(byte_size_text(bytes), colors().text).key(format!("{key}-size")))
 }
 

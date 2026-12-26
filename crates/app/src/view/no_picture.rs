@@ -110,14 +110,14 @@ fn video_labels(pictures: PictureSources, index: usize) -> Vec<String> {
         return Vec::new();
     };
     match pictures.loader.video_length(index) {
-        Some(length) => vec![format!("{file_type} · {}", clock_text(length)), file_type],
+        Some(length) => vec![format!("{file_type}, {}", clock_text(length)), file_type],
         None => vec![file_type],
     }
 }
 
 fn hdr_pq_labels(pictures: PictureSources, index: usize) -> Vec<String> {
     let with_file_type =
-        file_type_of(pictures, index).map(|file_type| format!("{file_type} · {HDR_PQ_LABEL}"));
+        file_type_of(pictures, index).map(|file_type| format!("{file_type}, {HDR_PQ_LABEL}"));
     with_file_type
         .into_iter()
         .chain([HDR_PQ_LABEL.to_owned()])
@@ -128,7 +128,7 @@ fn reason_labels(pictures: PictureSources, index: usize, reason: &str) -> Vec<St
     let Some(file_type) = file_type_of(pictures, index) else {
         return vec![reason.to_owned()];
     };
-    vec![format!("{file_type} · {reason}"), file_type]
+    vec![format!("{file_type}: {reason}"), file_type]
 }
 
 fn file_type_of(pictures: PictureSources, index: usize) -> Option<String> {

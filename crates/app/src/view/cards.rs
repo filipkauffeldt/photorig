@@ -127,14 +127,7 @@ fn summary_line(ingest: &IngestState) -> El {
         .gap(space::S)
         .center_y()
         .radius(size::NAV_RADIUS)
-        .child(
-            text(summary_of(&ingest.runs))
-                .grow(1.0)
-                .shrink()
-                .wrap()
-                .font(type_::MONO)
-                .color(colors().muted),
-        )
+        .child(summary_text(&ingest.runs))
         .children(details)
         .role("button")
         .label("Clear ingest summary")
@@ -143,6 +136,18 @@ fn summary_line(ingest: &IngestState) -> El {
             transaction.instant();
             state.ingest.dismiss_summary();
         })
+}
+
+fn summary_text(runs: &[CardRun]) -> El {
+    let summary = summary_of(runs);
+    let line = |content: String, ink| text(content).wrap().font(type_::MONO).color(ink);
+    let outcome = (!summary.outcome.is_empty()).then(|| line(summary.outcome, colors().muted));
+    col()
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .children(outcome)
+        .child(line(summary.cards, colors().dim))
 }
 
 fn card_progress(position: usize, card: &CardProgress) -> El {
@@ -157,7 +162,7 @@ fn card_progress(position: usize, card: &CardProgress) -> El {
 fn read_and_write_speeds(card: &CardProgress) -> String {
     match (card.read_speed.is_empty(), card.write_speed.is_empty()) {
         (true, _) | (_, true) => String::new(),
-        (false, false) => format!("read {} · write {}", card.read_speed, card.write_speed),
+        (false, false) => format!("read {}, write {}", card.read_speed, card.write_speed),
     }
 }
 
@@ -264,7 +269,7 @@ fn copy_status(card: &CardProgress) -> El {
         .w_full()
         .gap(space::M)
         .center_y()
-        .child(dim_mono(format!("{} / {}", card.done, card.total)))
+        .child(dim_mono(format!("{} of {}", card.done, card.total)))
         .child(media_label(card))
         .child(spacer())
         .child(trailing)

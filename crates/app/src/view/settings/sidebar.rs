@@ -382,7 +382,7 @@ fn draft_details(window: &SettingsWindow) -> Option<El> {
         })
         .build(kit())
         .key("saved-filter-details-clear");
-    let summary = text(shown.join(" · "))
+    let summary = text(shown.join(", "))
         .grow(1.0)
         .min_w(0.0)
         .truncate()
