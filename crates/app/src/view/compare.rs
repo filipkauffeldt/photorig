@@ -107,6 +107,7 @@ fn pane(
         .key(format!("pane{index}"))
         .w(width)
         .gap(size::CAPTION_GAP)
+        .hover_group()
         .child(stage)
         .child(pane_caption(
             parts.pictures.photos.image_name(index),

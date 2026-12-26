@@ -165,6 +165,7 @@ fn filmstrip_frame(parts: &StripParts, index: usize, record: &ImageRecord) -> El
         .key(filmstrip_frame_key(index))
         .w(fitted.slot_width)
         .gap(metrics.marks_gap)
+        .hover_group()
         .child(row().w_full().justify_center().child(picture))
         .child(filmstrip_marks(
             metrics,
