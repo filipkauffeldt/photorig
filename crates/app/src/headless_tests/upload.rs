@@ -310,7 +310,11 @@ fn the_uploads_panel_follows_queue_events() {
         "{:?}",
         failed.failure
     );
-    assert!(app.shows_text("Retry"));
+    let failed_job = (app.state().uploads.jobs().iter())
+        .find(|job| job.phase == UploadPhase::Failed)
+        .map(|job| job.job.0)
+        .expect("waited for a failed job above");
+    assert!(app.shows(&format!("job{failed_job}-retry")));
 }
 
 #[test]

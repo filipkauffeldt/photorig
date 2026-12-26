@@ -1,8 +1,9 @@
 use std::borrow::Cow;
 
 use photorig_transfer::JobId;
-use rune::{El, GrowthSpec, ScrollSpec, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize};
+use rune::{El, GrowthSpec, Icon, ScrollSpec, Tx, col, row, text};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant};
+use rune_theme_opencode::icons;
 
 use super::cards::progress_line;
 use super::name_cut::cut_to;
@@ -87,6 +88,7 @@ fn job_row(job: &UploadJobView, has_lost_its_file: bool, file_names: NameTruncat
         .child(
             row()
                 .w_full()
+                .h(size::UPLOAD_JOB_ROW)
                 .gap(space::S)
                 .center_y()
                 .child(
@@ -165,9 +167,7 @@ fn job_controls(job: &UploadJobView, has_lost_its_file: bool) -> impl Iterator<I
 }
 
 fn cancel_button(job: JobId) -> El {
-    Button::new("Cancel")
-        .variant(ButtonVariant::Ghost)
-        .control_size(ControlSize::Mini)
+    job_button(&icons::CLOSE_SMALL, "Cancel")
         .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.cancel_upload_job(job);
@@ -177,15 +177,21 @@ fn cancel_button(job: JobId) -> El {
 }
 
 fn retry_button(job: JobId) -> El {
-    Button::new("Retry")
-        .variant(ButtonVariant::Ghost)
-        .control_size(ControlSize::Mini)
+    job_button(&icons::REFRESH, "Retry")
         .on_press(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.retry_upload_job(job);
         })
         .build(kit())
         .key(format!("job{}-retry", job.0))
+}
+
+fn job_button(glyph: &'static Icon, name: &'static str) -> IconButton {
+    IconButton::new(glyph)
+        .variant(IconButtonVariant::GhostMuted)
+        .label(name)
+        .help(name)
+        .side(size::UPLOAD_JOB_ROW)
 }
 
 fn retry_all_button(uploads: &Uploads) -> Option<El> {
