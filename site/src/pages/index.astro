@@ -34,13 +34,13 @@ const structuredData = {
   ],
 };
 
-type Feature = { title: string; detail: string; actions: string[]; leaderLength: number; highlighted?: boolean };
+type Feature = { title: string; detail: string; actions: string[] };
 
 const leftFeatures: Feature[] = [
-  { title: "Ingest", detail: "Copy multiple cards at once to verified primary and backup folders, or watch a folder for live ingest.", actions: ["Ingest"], leaderLength: 38 },
-  { title: "Cull during ingest", detail: "Review embedded RAW previews as files copy, with tags, ratings, labels, focus peaking, and crops.", actions: ["ToggleTag", "Rate5"], leaderLength: 20 },
-  { title: "Filters", detail: "Filter the grid by tag, star rating, rejection, color label, camera, lens, ISO, time, caption, or upload status.", actions: ["ShowTaggedOnly"], leaderLength: 60 },
-  { title: "Full keyboard control", detail: "Operate the entire interface without leaving the keyboard, with every shortcut customizable in Settings.", actions: ["ShowShortcuts"], leaderLength: 30 },
+  { title: "Ingest", detail: "Copy multiple cards at once to verified primary and backup folders, or watch a folder for live ingest.", actions: ["Ingest"] },
+  { title: "Cull during ingest", detail: "Review embedded RAW previews as files copy, with tags, ratings, labels, focus peaking, and crops.", actions: ["ToggleTag", "Rate5"] },
+  { title: "Filters", detail: "Filter the grid by flag, star rating, color label, camera, lens, ISO, time, caption, or upload status.", actions: ["ShowTaggedOnly"] },
+  { title: "Full keyboard control", detail: "Operate the entire interface without leaving the keyboard, with every shortcut customizable in Settings.", actions: ["ShowShortcuts"] },
 ];
 
 const qualities = [
@@ -56,10 +56,10 @@ const qualities = [
 ];
 
 const rightFeatures: Feature[] = [
-  { title: "IPTC captions", detail: "Compatible with Photo Mechanic IPTC templates, code replacements, and Hot Codes, with built-in spell checking.", actions: ["FocusCaption"], leaderLength: 150 },
-  { title: "External editors", detail: "Send selected photos to Photoshop, Lightroom, darktable, or any other editor.", actions: ["OpenInEditor"], leaderLength: 40, highlighted: true },
-  { title: "Copy and paste metadata", detail: "Copy individual fields or full metadata sets onto any selection.", actions: ["CopyMetadataDefault", "PasteMetadata"], leaderLength: 60 },
-  { title: "Transmit", detail: "Upload to saved FTP, FTPS, and SFTP presets with a single shortcut.", actions: ["UploadToDefaultDestination"], leaderLength: 90 },
+  { title: "IPTC captions", detail: "Compatible with Photo Mechanic IPTC templates, code replacements, and Hot Codes, with built-in spell checking.", actions: ["FocusCaption"] },
+  { title: "External editors", detail: "Send selected photos to Photoshop, Lightroom, darktable, or any other editor.", actions: ["OpenInEditor"] },
+  { title: "Copy and paste metadata", detail: "Copy individual fields or full metadata sets onto any selection.", actions: ["CopyMetadataDefault", "PasteMetadata"] },
+  { title: "Transmit", detail: "Upload to saved FTP, FTPS, and SFTP presets with a single shortcut.", actions: ["UploadToDefaultDestination"] },
 ];
 
 function firstChordOf(action: string) {
@@ -81,27 +81,41 @@ function firstChordOf(action: string) {
     </div>
   </section>
 
-  <section class="stage-row wrap">
+  <section class="stage-row">
     <div class="stage">
-      <img class="screenshot" src="/screenshot.png" alt="PhotoRig grid view with the metadata panel open" width="2880" height="1800" />
-      {[...leftFeatures.map((feature) => ({ feature, side: "left" })), ...rightFeatures.map((feature) => ({ feature, side: "right" }))].map(({ feature, side }, index) => (
-        <div
-          class:list={["feature", side, { highlighted: feature.highlighted }]}
-          style={`--row: ${index % 4}; --leader: ${feature.leaderLength}px`}
-        >
-          <h2>{feature.title}</h2>
-          <p>{feature.detail}</p>
-          <div class="keys">
-            {feature.actions.map((action) => <Chord chord={firstChordOf(action)} />)}
+      <div class="rail left">
+        {leftFeatures.map((feature) => (
+          <div class="feature">
+            <h2>{feature.title}</h2>
+            <p>{feature.detail}</p>
+            <div class="keys">
+              {feature.actions.map((action) => <Chord chord={firstChordOf(action)} />)}
+            </div>
           </div>
-        </div>
-      ))}
+        ))}
+      </div>
+      <div class="shot-frame">
+        <img class="screenshot" src="/screenshot.png" alt="PhotoRig grid view with the metadata panel open" width="2880" height="1800" />
+      </div>
+      <div class="rail right">
+        {rightFeatures.map((feature) => (
+          <div class="feature">
+            <h2>{feature.title}</h2>
+            <p>{feature.detail}</p>
+            <div class="keys">
+              {feature.actions.map((action) => <Chord chord={firstChordOf(action)} />)}
+            </div>
+          </div>
+        ))}
+      </div>
     </div>
   </section>
-  <a class="scroll-hint" href="#why" data-nosnippet>
-    <span>Why PhotoRig</span>
-    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
-  </a>
+  <div class="scroll-hint-bar" data-nosnippet>
+    <a class="scroll-hint" href="#why">
+      <span>Why PhotoRig</span>
+      <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
+    </a>
+  </div>
   </div>
 
   <section class="qualities wrap" id="why">
@@ -127,8 +141,17 @@ function firstChordOf(action: string) {
 
 <style>
   .qualities {
-    padding-top: 96px;
+    min-height: calc(100svh - 128px);
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    padding-top: 56px;
+    padding-bottom: 56px;
     scroll-margin-top: 64px;
+  }
+
+  :global(body:has(.qualities) .site-footer) {
+    margin-top: 0;
   }
 
   .qualities h2 {
@@ -141,12 +164,12 @@ function firstChordOf(action: string) {
   .quality-grid {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
-    column-gap: 40px;
+    gap: 32px 40px;
   }
 
   .quality {
     border-top: 1px solid var(--line);
-    padding: 20px 0 36px;
+    padding-top: 20px;
   }
 
   .quality h3 {
@@ -162,6 +185,12 @@ function firstChordOf(action: string) {
   }
 
   @media (max-width: 960px) {
+    .qualities {
+      min-height: 0;
+      padding-top: 72px;
+      padding-bottom: 72px;
+    }
+
     .quality-grid {
       grid-template-columns: 1fr 1fr;
     }
@@ -169,7 +198,8 @@ function firstChordOf(action: string) {
 
   @media (max-width: 560px) {
     .qualities {
-      padding-top: 96px;
+      padding-top: 64px;
+      padding-bottom: 64px;
     }
 
     .quality-grid {
@@ -178,28 +208,38 @@ function firstChordOf(action: string) {
   }
 
   .hero {
-    position: relative;
     min-height: calc(100svh - 64px - var(--early-release-height, 0px));
     display: flex;
     flex-direction: column;
     justify-content: center;
-    padding: 24px 0 max(136px, 15svh);
+    padding: clamp(16px, 2.8svh, 40px) 0 0;
   }
 
   .intro {
     text-align: center;
   }
 
+  .scroll-hint-bar {
+    position: sticky;
+    bottom: 0;
+    z-index: 5;
+    width: 100%;
+    margin-top: auto;
+    padding: clamp(16px, 2.4svh, 36px) 0 clamp(12px, 1.8svh, 20px);
+    background: linear-gradient(to bottom, transparent 0%, #0a0a0bd9 55%, var(--base) 100%);
+    display: flex;
+    justify-content: center;
+    pointer-events: none;
+  }
+
   .scroll-hint {
-    position: absolute;
-    left: 50%;
-    bottom: 28px;
-    transform: translateX(-50%);
+    pointer-events: auto;
     display: flex;
     flex-direction: column;
     align-items: center;
     gap: 4px;
-    color: var(--faint);
+    padding: 4px 12px;
+    color: var(--muted);
     font: 500 12px var(--mono);
     transition: color 0.15s;
   }
@@ -230,37 +270,60 @@ function firstChordOf(action: string) {
   }
 
   h1 {
-    font-size: 60px;
+    font-size: clamp(38px, 5.2svh, 58px);
     font-weight: 600;
     letter-spacing: -0.02em;
+    line-height: 1.08;
   }
 
   .intro p {
     color: var(--muted);
-    font-size: 19px;
-    margin-top: 6px;
+    font-size: clamp(15px, 2svh, 19px);
+    margin-top: clamp(4px, 0.7svh, 8px);
   }
 
   .actions {
     display: flex;
     gap: 10px;
     justify-content: center;
-    margin-top: 22px;
+    margin-top: clamp(12px, 1.8svh, 22px);
   }
 
   .stage-row {
-    max-width: none;
-    padding-top: 56px;
+    width: 100%;
+    max-width: 1560px;
+    margin: 0 auto;
+    padding: clamp(18px, 3svh, 44px) 32px 0;
   }
 
   .stage {
-    --shot-width: clamp(600px, min(52vw, (100svh - 440px - var(--early-release-height, 0px)) * 1.6), 960px);
-    --shot-height: calc(var(--shot-width) * 0.625);
-    --label-width: 270px;
-    --label-gap: 48px;
-    position: relative;
-    width: var(--shot-width);
-    margin: 0 auto;
+    --shot-max: clamp(560px, (100svh - 335px - var(--early-release-height, 0px)) * 1.6, 920px);
+    display: grid;
+    grid-template-columns: minmax(220px, 285px) minmax(0, var(--shot-max)) minmax(220px, 285px);
+    justify-content: center;
+    align-items: stretch;
+    gap: clamp(20px, 2.2vw, 32px);
+  }
+
+  .rail {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: clamp(10px, 1.6svh, 22px);
+    padding: 2px 0;
+  }
+
+  .rail.left {
+    text-align: right;
+  }
+
+  .rail.left .keys {
+    justify-content: flex-end;
+  }
+
+  .shot-frame {
+    width: 100%;
+    align-self: center;
   }
 
   .screenshot {
@@ -268,20 +331,18 @@ function firstChordOf(action: string) {
     width: 100%;
     height: auto;
     border-radius: 10px;
-    border: 1px solid var(--line);
+    border: 1px solid #2c2c31;
+    box-shadow: 0 24px 80px #00000099;
   }
 
   .feature {
-    position: absolute;
-    font-size: 13px;
-    top: calc(var(--row) * var(--shot-height) / 4 + 4px);
-    width: var(--label-width);
+    font-size: clamp(12px, 1.5svh, 13px);
     color: var(--muted);
-    line-height: 1.5;
+    line-height: 1.42;
   }
 
   .feature h2 {
-    font-size: 14px;
+    font-size: clamp(13px, 1.6svh, 14px);
     font-weight: 600;
     color: var(--text);
     margin-bottom: 2px;
@@ -291,110 +352,60 @@ function firstChordOf(action: string) {
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
-    margin-top: 6px;
+    margin-top: clamp(4px, 0.7svh, 7px);
   }
 
-  .feature::before,
-  .feature::after {
-    content: "";
-    position: absolute;
-    top: 10px;
-  }
-
-  .feature::after {
-    border-top: 1px solid #55555c;
-    width: var(--leader);
-  }
-
-  .feature::before {
-    top: 7px;
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: var(--text);
-  }
-
-  .feature.left {
-    right: calc(100% + var(--label-gap));
-    text-align: right;
-  }
-
-  .feature.left .keys {
-    justify-content: flex-end;
-  }
-
-  .feature.left::after {
-    left: calc(100% + 12px);
-  }
-
-  .feature.left::before {
-    left: calc(100% + 12px + var(--leader));
-  }
-
-  .feature.right {
-    left: calc(100% + var(--label-gap));
-  }
-
-  .feature.right::after {
-    right: calc(100% + 12px);
-  }
-
-  .feature.right::before {
-    right: calc(100% + 12px + var(--leader));
-  }
-
-  .feature.highlighted h2 {
-    color: #fff;
-  }
-
-  .feature.highlighted::before {
-    box-shadow: 0 0 0 4px #ffffff22;
-  }
-
-  @media (max-width: 1300px) {
+  @media (max-width: 1320px) {
     .hero {
       min-height: 0;
       padding-bottom: 0;
     }
 
-    .scroll-hint {
+    .scroll-hint-bar {
       display: none;
+    }
+
+    .stage-row {
+      max-width: 820px;
+      padding: 40px 24px 0;
     }
 
     .stage {
-      width: 100%;
-      max-width: 760px;
-      display: grid;
       grid-template-columns: 1fr 1fr;
-      gap: 28px 40px;
+      align-items: start;
+      gap: 28px 36px;
     }
 
-    .screenshot {
+    .shot-frame {
       grid-column: 1 / -1;
-      margin-bottom: 8px;
+      order: -1;
+      margin-bottom: 4px;
     }
 
-    .feature,
-    .feature.left,
-    .feature.right {
-      position: static;
-      width: auto;
+    .rail {
+      gap: 24px;
+      padding: 0;
+    }
+
+    .rail.left {
       text-align: left;
     }
 
-    .feature.left .keys {
+    .rail.left .keys {
       justify-content: flex-start;
     }
+  }
 
-    .feature::before,
-    .feature::after {
-      display: none;
+  @media (max-width: 720px) {
+    .stage-row {
+      padding: 32px 16px 0;
     }
   }
 
   @media (max-width: 560px) {
     .stage {
       grid-template-columns: 1fr;
+      gap: 24px;
     }
 
     h1 {
