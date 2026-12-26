@@ -34,16 +34,16 @@ fn shared_update_status(state: &State) -> Option<El> {
     Some(update_status(state, &reading, UpdatePlace::About))
 }
 
-/// Which build runs, such as `main · 5aa8edb · 23 Dec 14:05`.
+/// Which build runs, such as `main (5aa8edb), 23 Dec 14:05`.
 pub(super) fn build_line(running: &DevIdentity) -> String {
     let commit = short_commit(&running.commit);
     let built = i64::try_from(running.built)
         .ok()
         .and_then(|seconds| chrono::DateTime::from_timestamp(seconds, 0))
-        .map(|time| time.with_timezone(&chrono::Local).format(" · %-d %b %H:%M"));
+        .map(|time| time.with_timezone(&chrono::Local).format(", %-d %b %H:%M"));
     match built {
-        Some(built) => format!("main · {commit}{built}"),
-        None => format!("main · {commit}"),
+        Some(built) => format!("main ({commit}){built}"),
+        None => format!("main ({commit})"),
     }
 }
 

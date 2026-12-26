@@ -328,7 +328,7 @@ fn describe_part(part: &Part<'static>) -> (String, String, String) {
     let title = format!("{} {}", part.name, part.version);
     let details = match part.homepage.is_empty() {
         true => part.licence.to_owned(),
-        false => format!("{} · {}", part.licence, part.homepage),
+        false => format!("{}, {}", part.licence, part.homepage),
     };
     let licence_text = part
         .licence_texts

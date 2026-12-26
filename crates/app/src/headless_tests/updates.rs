@@ -370,7 +370,7 @@ fn photorig_dev_shows_its_build_and_waits_to_be_told_to_restart_into_a_newer_one
     let mut app = launch_with_config(options, config_with_startup_checks(false));
     open_about(&mut app);
     let shows_the_running_build = app.runtime.elements().iter().any(|element| {
-        (element.text.as_deref()).is_some_and(|text| text.starts_with("main · ccccccc · "))
+        (element.text.as_deref()).is_some_and(|text| text.starts_with("main (ccccccc), "))
     });
     assert!(shows_the_running_build);
 
