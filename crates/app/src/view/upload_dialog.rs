@@ -20,6 +20,7 @@ pub(super) fn upload_dialog(state: &State, dialog: &UploadDialog, popups: &mut V
         .grow(1.0)
         .min_h(0.0)
         .pr(size::HAIRLINE)
+        .pb(space::M)
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
@@ -29,7 +30,6 @@ pub(super) fn upload_dialog(state: &State, dialog: &UploadDialog, popups: &mut V
             "Send to",
             destination_choice(&state.uploads_ui, dialog, popups),
         ))
-        .child(labelled_row("Selection", selection_count(&state.browsing)))
         .child(if_exists_row(&dialog.options, SLOT))
         .child(group_title("Transmit"))
         .children(transmit_rows(&dialog.options, SLOT))
@@ -48,18 +48,24 @@ pub(super) fn upload_dialog(state: &State, dialog: &UploadDialog, popups: &mut V
         )
         .child(group_title("Operations"))
         .children(operations_rows(&dialog.options, SLOT));
+    let above_footer = col()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .px(space::XXL)
+        .gap(space::M)
+        .child(dialog_header("Upload", "close-upload"))
+        .child(overlay_scrolled(options));
     col()
         .key("upload-dialog")
         .size(width, height)
         .fill(colors().sheet)
         .border(size::HAIRLINE, colors().line_strong)
         .radius(size::SHEET_RADIUS)
-        .px(space::XXL)
         .py(space::L)
-        .gap(space::M)
-        .child(dialog_header("Upload", "close-upload"))
-        .child(overlay_scrolled(options))
-        .child(send_row(dialog))
+        .child(above_footer)
+        .child(el().w_full().h(size::HAIRLINE).fill(colors().line))
+        .child(send_row(&state.browsing, dialog))
 }
 
 fn destination_choice(uploads_ui: &UploadsUi, dialog: &UploadDialog, popups: &mut Vec<El>) -> El {
@@ -113,11 +119,11 @@ fn selection_count(browsing: &Browsing) -> El {
         "{} selected",
         super::marks::grouped_thousands(browsing.selection().len().max(1),)
     ))
-    .font(type_::MONO)
+    .font(type_::BODY)
     .color(colors().muted)
 }
 
-fn send_row(dialog: &UploadDialog) -> El {
+fn send_row(browsing: &Browsing, dialog: &UploadDialog) -> El {
     let send = Button::new("Send")
         .variant(ButtonVariant::Contrast)
         .control_size(ControlSize::Regular)
@@ -128,5 +134,12 @@ fn send_row(dialog: &UploadDialog) -> El {
         })
         .build(kit())
         .key("upload-send");
-    row().w_full().child(spacer()).child(send)
+    row()
+        .w_full()
+        .px(space::XXL)
+        .pt(space::M)
+        .center_y()
+        .child(selection_count(browsing))
+        .child(spacer())
+        .child(send)
 }

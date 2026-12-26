@@ -102,7 +102,7 @@ pub(super) fn rename_dialog(state: &State, window: &RenameWindow) -> El {
         .key("rename-template");
     col()
         .key("rename-sheet")
-        .w(size::CONFIRM_DIALOG)
+        .w(size::RENAME_DIALOG)
         .px(space::XXL)
         .py(space::L)
         .gap(space::L)
@@ -126,7 +126,7 @@ fn rename_preview(state: &State) -> El {
                 .center_y()
                 .child(
                     cut_name(
-                        text(old).grow(1.0).min_w(0.0),
+                        text(old).min_w(0.0).max_w(size::RENAME_OLD_NAME),
                         NameKind::File,
                         &state.settings,
                     )
@@ -134,13 +134,11 @@ fn rename_preview(state: &State) -> El {
                     .color(colors().dim),
                 )
                 .child(
-                    cut_name(
-                        text(new).grow(1.0).min_w(0.0),
-                        NameKind::File,
-                        &state.settings,
-                    )
-                    .font(type_::MONO)
-                    .color(colors().text),
+                    row().grow(1.0).min_w(0.0).child(spacer()).child(
+                        cut_name(text(new).min_w(0.0), NameKind::File, &state.settings)
+                            .font(type_::MONO)
+                            .color(colors().text),
+                    ),
                 )
         })
         .collect::<Vec<_>>();
