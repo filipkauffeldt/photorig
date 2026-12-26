@@ -12,7 +12,7 @@ use rune_theme_opencode::icons;
 use crate::state::{State, TemplateEditor};
 use crate::template_draft::EditorTab;
 use crate::theme::{self, colors, kit, size, space, type_};
-use crate::view::overlay_scroll::overlay_scrolled;
+use crate::view::overlay_scroll::scrolled_into_margin;
 
 pub(super) fn editor_dialog(state: &State, editor: &TemplateEditor, popups: &mut Vec<El>) -> El {
     let (width, height) = size::TEMPLATE_EDITOR;
@@ -40,7 +40,7 @@ fn edited_template(state: &State, editor: &TemplateEditor, popups: &mut Vec<El>)
         .gap(space::L)
         .child(header(editor))
         .child(tabs(editor))
-        .child(overlay_scrolled(tab_page(state, editor, popups)))
+        .child(scrolled_into_margin(tab_page(state, editor, popups)))
         .child(footer::editor_footer(state, editor))
 }
 
@@ -102,7 +102,6 @@ fn tab_page(state: &State, editor: &TemplateEditor, popups: &mut Vec<El>) -> El 
     let tab = editor.tab;
     let page = col()
         .key(format!("editor-page-{}", tab.title()))
-        .w_full()
         .grow(1.0)
         .min_h(0.0)
         .gap(space::S)

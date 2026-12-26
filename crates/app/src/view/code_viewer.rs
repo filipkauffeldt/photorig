@@ -10,7 +10,7 @@ use crate::metadata::{
 };
 use crate::state::{CodeViewer, MetadataTools, OverlayStack, State, code_cell_key, code_row_key};
 use crate::theme::{colors, field_kit, size, space, type_};
-use crate::view::overlay_scroll::overlay_scrolled;
+use crate::view::overlay_scroll::scrolled_into_margin;
 
 pub(super) fn code_viewer_dialog(metadata_tools: &MetadataTools, viewer: &CodeViewer) -> El {
     let dialog = col()
@@ -112,16 +112,15 @@ fn sections(metadata_tools: &MetadataTools, viewer: &CodeViewer) -> El {
     let shown = viewer.shown_codes(metadata_tools.codes());
     let list = col()
         .key("code-list")
-        .w_full()
         .max_h(size::CODE_DIALOG.1 - size::CODE_CHROME)
         .scroll_xy();
     if shown.lines.is_empty() {
-        return overlay_scrolled(
+        return scrolled_into_margin(
             list.child(text("No matches").font(type_::BODY).color(colors().dim)),
         );
     }
     let table = Rc::new(CodeTable::measured(shown, &viewer.search.text));
-    overlay_scrolled(
+    scrolled_into_margin(
         list.scroll_margin(table.widest_code_column())
             .child(virtual_lines(table)),
     )

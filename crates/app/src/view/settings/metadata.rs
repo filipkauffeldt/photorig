@@ -9,13 +9,12 @@ use super::{setting_row, unlabelled_row};
 use crate::state::{DialogPlace, MetadataTools, SettingsWindow, State, titled};
 use crate::template_name::template_name;
 use crate::theme::{colors, kit, space, type_};
-use crate::view::overlay_scroll::overlay_scrolled;
+use crate::view::overlay_scroll::scrolled_into_margin;
 
 pub(super) fn metadata_settings(state: &State, window: &SettingsWindow) -> El {
-    overlay_scrolled(
+    scrolled_into_margin(
         col()
             .key("metadata-settings")
-            .w_full()
             .grow(1.0)
             .min_h(0.0)
             .scroll(ScrollSpec {

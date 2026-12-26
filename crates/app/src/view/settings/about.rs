@@ -12,7 +12,7 @@ use crate::state::{
     LicenceListLine, PHOTORIG, SettingsWindow, ShownLicence, State, licence_list_lines,
 };
 use crate::theme::{colors, kit, size, space, type_};
-use crate::view::overlay_scroll::overlay_scrolled;
+use crate::view::overlay_scroll::scrolled_into_margin;
 use crate::view::stops::{ringed, typing_stop};
 
 const COPYRIGHT: &str = "Copyright © 2026 Filip Kauffeldt";
@@ -123,10 +123,9 @@ fn licence_list(window: &SettingsWindow) -> El {
         .pr(space::L)
         .gap(space::M)
         .child(filter_field(window, parts.len() + 1))
-        .child(overlay_scrolled(
+        .child(scrolled_into_margin(
             col()
                 .key("licence-list")
-                .w_full()
                 .grow(1.0)
                 .min_h(0.0)
                 .scroll(ScrollSpec {
@@ -287,10 +286,9 @@ fn shown_licence(shown: ShownLicence) -> El {
                 .truncate()
                 .selectable(true),
         )
-        .child(overlay_scrolled(
+        .child(scrolled_into_margin(
             col()
                 .key("licence-text")
-                .w_full()
                 .grow(1.0)
                 .min_h(0.0)
                 .mt(space::M)

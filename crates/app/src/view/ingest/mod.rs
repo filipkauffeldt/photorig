@@ -11,7 +11,7 @@ use super::problem::problem_line;
 use crate::ingest::{AvailableCard, CardOrigin, IngestOptions, IngestState};
 use crate::state::{ProblemSource, State};
 use crate::theme::{colors, kit, size, space, type_};
-use crate::view::overlay_scroll::overlay_scrolled;
+use crate::view::overlay_scroll::scrolled_into_margin;
 use crate::view_text::byte_size_text;
 
 pub(crate) use fields::{TypesAndLock, ingest_fields};
@@ -30,7 +30,7 @@ pub(super) fn ingest_dialog(state: &State) -> El {
         .border(size::HAIRLINE, colors().line_strong)
         .radius(size::SHEET_RADIUS)
         .child(title_row())
-        .child(overlay_scrolled(card_list(&state.ingest)))
+        .child(scrolled_into_margin(card_list(&state.ingest)))
         .child(add_folder_row())
         .child(ingest_fields(state, TypesAndLock::SharedRow))
         .child(start_row(state))
@@ -59,7 +59,6 @@ fn card_list(ingest: &IngestState) -> El {
     let cards = ingest.available.all();
     let list = col()
         .key("card-list")
-        .w_full()
         .max_h(size::CARD_LIST_MAX_HEIGHT)
         .min_h(0.0)
         .shrink()

@@ -7,15 +7,14 @@ use super::{setting_row_with_label_width, sidebar, switcher};
 use crate::settings::{MultipleFolders, NameKind, NameTruncation, Settings};
 use crate::state::{SettingsWindow, State};
 use crate::theme::{colors, kit, size, space, type_};
-use crate::view::overlay_scroll::overlay_scrolled;
+use crate::view::overlay_scroll::scrolled_into_margin;
 
 const SAMPLE_SHARE: f32 = 0.6;
 
 pub(super) fn display_settings(state: &State, window: &SettingsWindow, popups: &mut Vec<El>) -> El {
-    overlay_scrolled(
+    scrolled_into_margin(
         col()
             .key("display-settings")
-            .w_full()
             .grow(1.0)
             .min_h(0.0)
             .scroll(ScrollSpec {

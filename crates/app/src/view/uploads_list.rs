@@ -12,7 +12,7 @@ use super::stops::ringed;
 use crate::settings::NameTruncation;
 use crate::state::{ProblemSource, State, UploadJobView, UploadPhase, Uploads};
 use crate::theme::{colors, kit, size, space, type_};
-use crate::view::overlay_scroll::overlay_scrolled;
+use crate::view::overlay_scroll::scrolled_into_margin;
 
 pub(super) fn uploads_list(
     uploads: &Uploads,
@@ -47,10 +47,9 @@ fn job_rows(uploads: &Uploads, file_names: NameTruncation) -> El {
         true => text("Nothing sent yet")
             .font(type_::SECONDARY)
             .color(colors().dim),
-        false => overlay_scrolled(
+        false => scrolled_into_margin(
             col()
                 .key("upload-jobs")
-                .w_full()
                 .max_h(size::UPLOADS_LIST_MAX_HEIGHT)
                 .scroll(ScrollSpec {
                     stick_bottom: false,
