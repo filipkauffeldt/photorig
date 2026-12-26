@@ -263,7 +263,9 @@ fn the_uploads_panel_follows_queue_events() {
 
     app.click("nav-uploads");
     assert!(app.shows("uploads-panel"));
-    assert!(app.shows_text("sent"));
+    for job in app.state().uploads.jobs() {
+        assert!(app.shows(&format!("job{}-sent", job.job.0)));
+    }
 
     let refusing_root = tempfile::tempdir().unwrap();
     let refusing = super::ftp_server::ScriptedFtpServer::spawn(

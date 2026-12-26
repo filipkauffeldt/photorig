@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 
 use photorig_transfer::JobId;
-use rune::{El, GrowthSpec, Icon, ScrollSpec, Tx, col, row, text};
+use rune::{Color, El, GrowthSpec, Icon, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant};
 use rune_theme_opencode::icons;
 
@@ -94,7 +94,7 @@ fn job_row(job: &UploadJobView, has_lost_its_file: bool, file_names: NameTruncat
                 .child(
                     cut_to(text(job.file_name.clone()).grow(1.0).min_w(0.0), file_names)
                         .font(type_::SMALL)
-                        .color(colors().text),
+                        .color(name_ink(job.phase)),
                 )
                 .children(job_state(job))
                 .children(job_failure_details(job))
@@ -102,6 +102,13 @@ fn job_row(job: &UploadJobView, has_lost_its_file: bool, file_names: NameTruncat
         )
         .children(job_explanation(job))
         .children(job_progress(job))
+}
+
+fn name_ink(phase: UploadPhase) -> Color {
+    match phase {
+        UploadPhase::Succeeded => colors().dim,
+        _ => colors().text,
+    }
 }
 
 fn job_state(job: &UploadJobView) -> Option<El> {
@@ -112,7 +119,7 @@ fn job_state(job: &UploadJobView) -> Option<El> {
         UploadPhase::Retrying(attempt) => format!("retry {attempt}"),
         // Too long to share the line with the name: `job_explanation` says it below.
         UploadPhase::Waiting => return None,
-        UploadPhase::Succeeded => "sent".to_owned(),
+        UploadPhase::Succeeded => return Some(sent_check(job.job)),
         UploadPhase::Skipped => "skipped".to_owned(),
         UploadPhase::Canceled => "canceled".to_owned(),
         UploadPhase::Failed | UploadPhase::Unsendable => "failed".to_owned(),
@@ -122,6 +129,15 @@ fn job_state(job: &UploadJobView) -> Option<El> {
         _ => colors().dim,
     };
     Some(text(shown).font(type_::SMALL).color(ink))
+}
+
+fn sent_check(job: JobId) -> El {
+    el().key(format!("job{}-sent", job.0))
+        .size(size::UPLOAD_JOB_ROW, size::UPLOAD_JOB_ROW)
+        .center()
+        .child(icon(&icons::CHECK_SMALL, size::ICON).color(colors().dim))
+        .role("img")
+        .label("Sent")
 }
 
 fn job_explanation(job: &UploadJobView) -> Option<El> {
