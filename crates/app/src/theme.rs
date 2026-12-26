@@ -485,6 +485,7 @@ pub(crate) mod size {
     pub(crate) const CARD_LIST: f32 = 150.0;
     pub(crate) const CARD_AMOUNT: f32 = 180.0;
     pub(crate) const CARD_CANCEL: f32 = 18.0;
+    pub(crate) const CARD_ACTIONS: f32 = 104.0;
     pub(crate) const CARD_SPEED: f32 = 72.0;
     pub(crate) const DISABLED: f32 = 0.4;
     pub(crate) const DETAILS_BUTTON: f32 = 18.0;

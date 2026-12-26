@@ -148,22 +148,6 @@ fn card_row(ingest: &IngestState, position: usize, known: &AvailableCard) -> El 
         (false, true) => Some(status_text("copying")),
         (false, false) => card_amount(&ingest.options, position, known),
     };
-    let watch = (known.origin == CardOrigin::AddedFolder)
-        .then(|| watch_checkbox(position, known, is_watched, is_copying));
-    let remove = match (known.origin, is_copying) {
-        (CardOrigin::AddedFolder, false) => Some(
-            IconButton::new(&icons::CLOSE_SMALL)
-                .variant(IconButtonVariant::Ghost)
-                .label("Remove folder")
-                .on_press(move |state: &mut State, transaction: &mut Tx| {
-                    transaction.instant();
-                    state.remove_card_folder(id);
-                })
-                .build(kit())
-                .key(format!("remove-card{position}")),
-        ),
-        _ => None,
-    };
     row()
         .key(format!("card{position}"))
         .w_full()
@@ -179,8 +163,6 @@ fn card_row(ingest: &IngestState, position: usize, known: &AvailableCard) -> El 
                 .font(type_::BODY)
                 .color(colors().text),
         )
-        .children(watch)
-        .children(remove)
         .child(
             el().w(size::SETTINGS_LABEL).child(
                 text(known.media.label())
@@ -189,7 +171,31 @@ fn card_row(ingest: &IngestState, position: usize, known: &AvailableCard) -> El 
             ),
         )
         .child(row().w(size::CARD_AMOUNT).justify_end().children(amount))
-        .child(eject_slot(position, known, ingest))
+        .child(card_actions(ingest, position, known))
+}
+
+fn card_actions(ingest: &IngestState, position: usize, known: &AvailableCard) -> El {
+    let id = known.card.id();
+    let is_copying = ingest.is_copying(id);
+    let is_watched = ingest.watched_folder(id).is_some();
+    let watch = (known.origin == CardOrigin::AddedFolder)
+        .then(|| watch_checkbox(position, known, is_watched, is_copying));
+    let button = match known.origin {
+        CardOrigin::MountedVolume => Some(eject_button(ingest, position, known)),
+        CardOrigin::AddedFolder => (!is_copying).then(|| remove_button(position, known)),
+    };
+    let button_slot = el()
+        .w(size::ICON + space::M)
+        .h(size::CARD_CANCEL)
+        .center()
+        .children(button);
+    row()
+        .w(size::CARD_ACTIONS)
+        .gap(space::M)
+        .center_y()
+        .justify_end()
+        .children(watch)
+        .child(button_slot)
 }
 
 fn watch_checkbox(
@@ -227,13 +233,9 @@ fn status_text(status: &'static str) -> El {
     text(status).font(type_::MONO).color(colors().dim)
 }
 
-fn eject_slot(position: usize, known: &AvailableCard, ingest: &IngestState) -> El {
-    let slot = el().w(size::ICON + space::M).h(size::CARD_CANCEL).center();
-    if known.origin != CardOrigin::MountedVolume {
-        return slot;
-    }
+fn eject_button(ingest: &IngestState, position: usize, known: &AvailableCard) -> El {
     let id = known.card.id();
-    let eject = IconButton::new(&glyphs::EJECT)
+    IconButton::new(&glyphs::EJECT)
         .variant(IconButtonVariant::Ghost)
         .label("Eject card")
         .disabled(!ingest.can_eject_card(id))
@@ -242,8 +244,20 @@ fn eject_slot(position: usize, known: &AvailableCard, ingest: &IngestState) -> E
             state.eject_card_in_background(id);
         })
         .build(kit())
-        .key(format!("eject-card{position}"));
-    slot.child(eject)
+        .key(format!("eject-card{position}"))
+}
+
+fn remove_button(position: usize, known: &AvailableCard) -> El {
+    let id = known.card.id();
+    IconButton::new(&icons::CLOSE_SMALL)
+        .variant(IconButtonVariant::Ghost)
+        .label("Remove folder")
+        .on_press(move |state: &mut State, transaction: &mut Tx| {
+            transaction.instant();
+            state.remove_card_folder(id);
+        })
+        .build(kit())
+        .key(format!("remove-card{position}"))
 }
 
 fn files_and_size(key: &str, files: String, bytes: u64) -> El {
