@@ -17,7 +17,7 @@ pub(crate) fn open_export_dialog(state: &mut State) -> bool {
 pub(crate) fn finished_over_total(uploads: &Uploads) -> Option<String> {
     let total = uploads.jobs().len();
     let finished = total - uploads.unfinished_count();
-    (finished < total).then(|| format!("{finished} / {total}"))
+    (finished < total).then(|| format!("{finished} of {total}"))
 }
 
 pub(crate) fn sending_fraction(uploads: &Uploads) -> Option<f32> {
