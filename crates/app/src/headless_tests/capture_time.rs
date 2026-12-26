@@ -6,7 +6,6 @@ use crate::facts::tests::nef_rated_in_camera;
 use crate::state::Overlay;
 
 const SHIFTED_TIME: &str = "2026-12-01 17:00:30";
-const CAMERA_LINE: &str = "camera 17:00:00";
 const SHIFT_LABEL: &str = "Shifting capture time";
 
 fn three_nefs_ten_seconds_apart() -> TempDir {
@@ -223,19 +222,6 @@ fn a_shifted_photo_keeps_its_corrected_time_after_it_is_selected() {
 }
 
 #[test]
-fn a_shifted_photo_shows_the_cameras_own_time_under_taken() {
-    let folder = three_nefs_ten_seconds_apart();
-    let mut app = open(&folder);
-
-    shift_the_first_photo_by_half_a_minute(&mut app);
-    select_by_name(&mut app, "a.NEF");
-
-    assert!(app.shows_text(CAMERA_LINE));
-    select_by_name(&mut app, "b.NEF");
-    assert!(!app.shows_text(CAMERA_LINE));
-}
-
-#[test]
 fn the_taken_row_follows_a_shift_made_while_the_photo_is_shown() {
     let folder = three_nefs_ten_seconds_apart();
     let mut app = open(&folder);
@@ -264,7 +250,6 @@ fn ctrl_z_puts_the_sort_order_and_the_taken_row_back() {
 
     assert_eq!(app.visible_names(), ["a.NEF", "b.NEF", "c.NEF"]);
     assert!(app.shows_text("2026-12-01 17:00:00"));
-    assert!(!app.shows_text(CAMERA_LINE));
 
     app.key_with(Key::Command('z'), shift_command());
 

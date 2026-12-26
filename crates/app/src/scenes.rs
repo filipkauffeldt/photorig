@@ -103,7 +103,6 @@ pub(crate) const SCENES: &[Scene] = &[
     ("find-replace", show_find_and_replace),
     ("code-viewer", show_code_viewer),
     ("code-viewer-wide", show_wide_code_viewer),
-    ("taken-shifted", show_shifted_taken_row),
     ("rename", show_rename_template),
     ("upload-settings", show_upload_settings),
     ("upload-host-key-untrusted", show_untrusted_sftp_host_key),
@@ -706,22 +705,6 @@ fn misspell_the_players_name(state: &mut State, index: usize) {
         let caption = fields.description.take().unwrap_or_default();
         fields.description = Some(caption.replace("Jane Doe", "Jane Doh"));
     }
-}
-
-fn show_shifted_taken_row(state: &mut State) {
-    state.select(2);
-    let camera_time = chrono::NaiveDate::from_ymd_opt(2026, 12, 1)
-        .and_then(|day| day.and_hms_milli_opt(17, 42, 8, 310))
-        .expect("a valid sample time");
-    state
-        .photos
-        .stage_capture_time(2, camera_time + chrono::TimeDelta::seconds(3));
-    if let Some(photo) = state.photos.record(2).map(|record| record.id) {
-        let mut info = crate::sample::shooting_info();
-        info.camera_time = Some(camera_time);
-        *state.photos.stage_shooting_info(photo) = info;
-    }
-    state.open_single_view();
 }
 
 fn show_pasted_toast(state: &mut State) {

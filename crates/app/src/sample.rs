@@ -27,7 +27,6 @@ pub(crate) fn shooting_info() -> ShootingInfo {
     ShootingInfo {
         size: Some((6048, 4024)),
         preview_only_size: None,
-        camera_time: None,
         camera: text("NIKON Z 6"),
         shooting: ShootingData {
             shutter_seconds: Some(1.0 / 500.0),

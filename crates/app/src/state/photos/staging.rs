@@ -1,6 +1,5 @@
 use std::path::PathBuf;
 
-use chrono::NaiveDateTime;
 use photorig_core::{ColorLabel, ImageId, Rating};
 use photorig_meta::{Crop, CropStatement};
 
@@ -27,7 +26,8 @@ impl Photos {
         }
     }
 
-    pub(crate) fn stage_capture_time(&mut self, index: usize, time: NaiveDateTime) {
+    #[cfg(test)]
+    pub(crate) fn stage_capture_time(&mut self, index: usize, time: chrono::NaiveDateTime) {
         if let Some(record) = self.records.get_mut(index) {
             record.capture_time = Some(time);
         }

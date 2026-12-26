@@ -59,13 +59,13 @@ fn first_frame() -> chrono::NaiveDateTime {
 fn a_photo_asked_about_shows_what_its_record_knows_until_the_read_lands() {
     let folder = folder_of_exposure_jpegs(1);
     let mut photos = photos_over(folder.path());
-    photos.records[FIRST_PHOTO].capture_time = Some(first_frame());
+    photos.records[FIRST_PHOTO].camera.model = Some("NIKON D750".into());
     let photo = photos.records[FIRST_PHOTO].id;
 
     photos.read_shooting_info_in_background_of(FIRST_PHOTO);
 
     let info = photos.shooting_info_of(photo).unwrap();
-    assert_eq!(info.camera_time, Some(first_frame()));
+    assert_eq!(info.camera.as_deref(), Some("NIKON D750"));
     assert_eq!(info.size, None);
     assert!(!photos.has_read_shooting_info_of(photo));
 }
