@@ -313,6 +313,22 @@ fn the_uploads_panel_follows_queue_events() {
     assert!(app.shows_text("Retry"));
 }
 
+#[test]
+fn only_the_photo_being_sent_has_a_progress_line() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut app = open(&folder);
+    queue_of_queued_jobs(&mut app, 2);
+    app.runtime.update(|state, _| {
+        let mut jobs = state.uploads.jobs().to_vec();
+        jobs[0].phase = UploadPhase::Sending;
+        state.uploads.replace_jobs(jobs);
+    });
+    app.click("nav-uploads");
+
+    assert!(app.shows("job0-bar"));
+    assert!(!app.shows("job1-bar"));
+}
+
 const QUEUED_JOBS: u64 = 3_000;
 
 pub(super) fn queue_of_queued_jobs(app: &mut Harness, count: u64) {

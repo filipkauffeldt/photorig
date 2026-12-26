@@ -99,7 +99,7 @@ fn job_row(job: &UploadJobView, has_lost_its_file: bool, file_names: NameTruncat
                 .children(job_controls(job, has_lost_its_file)),
         )
         .children(job_explanation(job))
-        .child(job_progress(job))
+        .children(job_progress(job))
 }
 
 fn job_state(job: &UploadJobView) -> Option<El> {
@@ -148,12 +148,9 @@ fn job_failure_details(job: &UploadJobView) -> Option<El> {
     failed.then(|| details_button(ProblemSource::UploadJob(job.job)))
 }
 
-fn job_progress(job: &UploadJobView) -> El {
-    let filled = match job.phase {
-        UploadPhase::Succeeded | UploadPhase::Skipped => 1.0,
-        _ => job.fraction(),
-    };
-    progress_line(filled).key(format!("job{}-bar", job.job.0))
+fn job_progress(job: &UploadJobView) -> Option<El> {
+    let being_sent = matches!(job.phase, UploadPhase::Sending | UploadPhase::Retrying(_));
+    being_sent.then(|| progress_line(job.fraction()).key(format!("job{}-bar", job.job.0)))
 }
 
 fn job_controls(job: &UploadJobView, has_lost_its_file: bool) -> impl Iterator<Item = El> {
