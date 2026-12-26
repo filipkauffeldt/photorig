@@ -4,7 +4,7 @@ use rune_kit::{Checkbox, Select, TextArea, TextInput};
 
 use super::editor_row;
 use super::tokens::token_underlines;
-use crate::metadata::{Field, field_label, field_slug, full_field_label, is_multiline};
+use crate::metadata::{Field, field_slug, full_field_label, is_multiline};
 use crate::spelling::SpellCheck;
 use crate::state::{MetadataTools, State, TemplateEditor};
 use crate::template_draft::DraftRow;
@@ -36,7 +36,7 @@ fn field_row(
 ) -> El {
     let row = editor.draft.row(field);
     let included = Checkbox::new(row.included)
-        .label(format!("Include {}", row_label(field)))
+        .label(format!("Include {}", full_field_label(field)))
         .hide_label()
         .on_toggle_tx(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
@@ -53,22 +53,20 @@ fn field_row(
         .child(value_box(state, editor, field, row, popups))
         .children(preview.map(|expanded| preview_line(field, expanded)));
     let mode = mode_select(editor, field, row, popups);
-    editor_row(included, row_label(field), !row.included, value, Some(mode))
-        .key(format!("template-row-{}", field_slug(field)))
-}
-
-fn row_label(field: Field) -> &'static str {
-    match field {
-        Field::Title => "Title",
-        other => full_field_label(other),
-    }
+    editor_row(
+        included,
+        full_field_label(field),
+        !row.included,
+        value,
+        Some(mode),
+    )
+    .key(format!("template-row-{}", field_slug(field)))
 }
 
 fn placeholder(field: Field) -> &'static str {
-    match field {
-        Field::Title => field_label(field),
-        _ if field.takes_a_list() => "Add…",
-        _ => "",
+    match field.takes_a_list() {
+        true => "Add…",
+        false => "",
     }
 }
 
@@ -95,7 +93,7 @@ fn value_box(
     if field == Field::DigitalSourceType {
         return boxed.child(source_type_select(
             &format!("value-choice-{}", field_slug(field)),
-            row_label(field),
+            full_field_label(field),
             &row.input.text,
             editor.source_type_menu_open,
             popups,
@@ -142,7 +140,7 @@ fn single_line_input(metadata_tools: &MetadataTools, field: Field, row: &DraftRo
         .height(size::FIELD)
         .text_style(type_::SECONDARY)
         .placeholder(placeholder(field))
-        .label(row_label(field))
+        .label(full_field_label(field))
         .spans(token_underlines(metadata_tools, &row.input.text))
         .reveal_caret_on_focus(true)
         .on_edit_opt(edit_access_opt(move |state: &mut State| {
@@ -177,7 +175,7 @@ fn multi_line_input(metadata_tools: &MetadataTools, field: Field, row: &DraftRow
         .plain()
         .width(None)
         .auto_grow(fewest_lines, most_lines)
-        .label(row_label(field))
+        .label(full_field_label(field))
         .spans(token_underlines(metadata_tools, &row.input.text))
         .reveal_caret_on_focus(true)
         .on_edit_opt(edit_access_opt(move |state: &mut State| {
@@ -238,7 +236,7 @@ fn mode_select(editor: &TemplateEditor, field: Field, row: &DraftRow, popups: &m
         .collect();
     let select = Select::new(format!("mode-{}", field_slug(field)), &labels)
         .current(Some(mode_label(row.mode)))
-        .label(format!("Mode for {}", row_label(field)))
+        .label(format!("Mode for {}", full_field_label(field)))
         .open(editor.open_mode_menu == Some(field))
         .on_toggle_tx(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
