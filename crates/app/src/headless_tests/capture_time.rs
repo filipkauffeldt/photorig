@@ -6,7 +6,6 @@ use crate::facts::tests::nef_rated_in_camera;
 use crate::state::Overlay;
 
 const SHIFTED_TIME: &str = "2026-12-01 17:00:30";
-const CAMERA_LINE: &str = "camera 17:00:00";
 const SHIFT_LABEL: &str = "Shifting capture time";
 
 fn three_nefs_ten_seconds_apart() -> TempDir {
@@ -23,6 +22,86 @@ fn three_nefs_ten_seconds_apart() -> TempDir {
         .unwrap();
     }
     folder
+}
+
+const WHOLE_SECOND_SIDECAR: &str = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description rdf:about=\"\" xmlns:exif=\"http://ns.adobe.com/exif/1.0/\"><exif:DateTimeOriginal>2026-12-01T17:00:00</exif:DateTimeOriginal></rdf:Description></rdf:RDF></x:xmpmeta>";
+
+// The raw reader takes the fraction only from an Exif directory, as cameras write it.
+fn nef_with_a_fraction(fraction: &[u8; 2]) -> Vec<u8> {
+    // TIFF 6.0 §2: an 8-byte header, then directories of 12-byte entries (tag, type, count, value).
+    const EXIF_DIRECTORY_AT: u32 = 8 + 2 + 12 + 4;
+    const DATE_AT: u32 = EXIF_DIRECTORY_AT + 2 + 2 * 12 + 4;
+    // CIPA DC-008: ExifIFDPointer, DateTimeOriginal and SubSecTimeOriginal.
+    const EXIF_POINTER: u16 = 0x8769;
+    const DATE_TIME_ORIGINAL: u16 = 0x9003;
+    const SUB_SEC_TIME_ORIGINAL: u16 = 0x9291;
+    let date = b"2026:12:01 17:00:00\0";
+    let entry = |tag: u16, kind: u16, count: u32, value: [u8; 4]| {
+        let head = [tag.to_le_bytes(), kind.to_le_bytes()].concat();
+        [head, count.to_le_bytes().to_vec(), value.to_vec()].concat()
+    };
+    let mut nef = b"II*\0\x08\0\0\0\x01\0".to_vec();
+    nef.extend(entry(EXIF_POINTER, 4, 1, EXIF_DIRECTORY_AT.to_le_bytes()));
+    nef.extend([0, 0, 0, 0, 2, 0]);
+    let date_length = date.len() as u32;
+    nef.extend(entry(
+        DATE_TIME_ORIGINAL,
+        2,
+        date_length,
+        DATE_AT.to_le_bytes(),
+    ));
+    let digits = [fraction[0], fraction[1], 0, 0];
+    nef.extend(entry(SUB_SEC_TIME_ORIGINAL, 2, 3, digits));
+    nef.extend([0; 4]);
+    nef.extend(date);
+    nef
+}
+
+fn burst_within_one_second_with_whole_second_sidecars() -> TempDir {
+    let folder = tempfile::tempdir().unwrap();
+    for (name, fraction) in [("a", b"81"), ("b", b"57"), ("c", b"31")] {
+        std::fs::write(
+            folder.path().join(format!("{name}.NEF")),
+            nef_with_a_fraction(fraction),
+        )
+        .unwrap();
+        std::fs::write(
+            folder.path().join(format!("{name}.xmp")),
+            WHOLE_SECOND_SIDECAR,
+        )
+        .unwrap();
+    }
+    folder
+}
+
+#[test]
+fn a_burst_with_whole_second_sidecars_keeps_the_cameras_order_and_time_when_selected() {
+    let folder = burst_within_one_second_with_whole_second_sidecars();
+    let mut app = open(&folder);
+    assert_eq!(app.visible_names(), ["c.NEF", "b.NEF", "a.NEF"]);
+
+    select_by_name(&mut app, "b.NEF");
+
+    assert_eq!(app.visible_names(), ["c.NEF", "b.NEF", "a.NEF"]);
+    assert!(app.shows_text("2026-12-01 17:00:00.570"));
+}
+
+#[test]
+fn undoing_a_shift_over_a_whole_second_sidecar_restores_it_byte_for_byte() {
+    let folder = burst_within_one_second_with_whole_second_sidecars();
+    let mut app = open(&folder);
+    select_by_name(&mut app, "b.NEF");
+    open_the_shift_dialog_for_half_a_minute(&mut app);
+    app.click("confirm-shift");
+    wait_for_the_shift(&mut app);
+    assert!(app.shows_text("2026-12-01 17:00:30.570"));
+
+    app.command_key('z');
+    wait_for_the_shift(&mut app);
+
+    let sidecar = std::fs::read_to_string(folder.path().join("b.xmp")).unwrap();
+    assert_eq!(sidecar, WHOLE_SECOND_SIDECAR);
+    assert!(app.shows_text("2026-12-01 17:00:00.570"));
 }
 
 fn start_shifting_the_first_photo_by_half_a_minute(app: &mut Harness) {
@@ -143,19 +222,6 @@ fn a_shifted_photo_keeps_its_corrected_time_after_it_is_selected() {
 }
 
 #[test]
-fn a_shifted_photo_shows_the_cameras_own_time_under_taken() {
-    let folder = three_nefs_ten_seconds_apart();
-    let mut app = open(&folder);
-
-    shift_the_first_photo_by_half_a_minute(&mut app);
-    select_by_name(&mut app, "a.NEF");
-
-    assert!(app.shows_text(CAMERA_LINE));
-    select_by_name(&mut app, "b.NEF");
-    assert!(!app.shows_text(CAMERA_LINE));
-}
-
-#[test]
 fn the_taken_row_follows_a_shift_made_while_the_photo_is_shown() {
     let folder = three_nefs_ten_seconds_apart();
     let mut app = open(&folder);
@@ -184,7 +250,6 @@ fn ctrl_z_puts_the_sort_order_and_the_taken_row_back() {
 
     assert_eq!(app.visible_names(), ["a.NEF", "b.NEF", "c.NEF"]);
     assert!(app.shows_text("2026-12-01 17:00:00"));
-    assert!(!app.shows_text(CAMERA_LINE));
 
     app.key_with(Key::Command('z'), shift_command());
 

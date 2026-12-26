@@ -41,7 +41,7 @@ mod xmp;
 
 pub use capture_time::{
     CaptureTimeShift, StoredCaptureDates, redo_capture_time_shift, shift_capture_time,
-    undo_capture_time_shift, xmp_capture_time,
+    stated_or_camera_time, undo_capture_time_shift, xmp_capture_time,
 };
 
 pub use camera_crop::camera_crop;

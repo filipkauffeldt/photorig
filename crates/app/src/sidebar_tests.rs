@@ -660,7 +660,7 @@ fn saves_the_caption_into_the_sidecar_of_a_sample_nef() {
     assert!(sidecar.contains("Kickoff"));
     let first_photo = session.runtime.state.photos.records()[0].id;
     let info = (session.runtime.state.photos.shooting_info_of(first_photo)).unwrap();
-    assert!(info.size.is_some() && info.camera.is_some() && info.camera_time.is_some());
+    assert!(info.size.is_some() && info.camera.is_some());
     assert!(info.shooting.lens.is_some());
 }
 

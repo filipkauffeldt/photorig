@@ -15,7 +15,7 @@ use crate::histogram::Histogram;
 use crate::info_rows::InfoRow;
 use crate::library;
 use crate::metadata::{Shared, shared};
-use crate::shooting_info::{ShootingInfo, camera_clock_note, taken_text};
+use crate::shooting_info::{ShootingInfo, taken_text};
 use crate::state::{Photos, State, voice_memo_of_focused_photo};
 use crate::theme::{colors, kit, size, space, type_};
 use crate::view::stops::switch_stop;
@@ -124,10 +124,6 @@ fn inspector_lines(shown: InfoRow, described: &Described, parts: &InspectorParts
                 .into_iter()
                 .collect()
         }
-        InfoRow::Taken => [labelled_inspector_line(shown, described, parts)]
-            .into_iter()
-            .chain(camera_clock_row(described))
-            .collect(),
         _ => vec![labelled_inspector_line(shown, described, parts)],
     }
 }
@@ -361,15 +357,6 @@ fn taken_of(records: &[&ImageRecord]) -> String {
         (Some(first), _) => taken_text(*first),
         (None, _) => String::new(),
     }
-}
-
-fn camera_clock_row(described: &Described) -> Option<El> {
-    let ([record], [info]) = (described.records.as_slice(), described.infos.as_slice()) else {
-        return None;
-    };
-    let note = camera_clock_note(record.capture_time, info.camera_time)?;
-    let line = text(note).font(type_::MONO).color(colors().dim);
-    Some(info_row("", line).key("camera-clock"))
 }
 
 fn taken_range(first: &str, last: &str) -> String {
