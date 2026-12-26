@@ -4,7 +4,7 @@ import Chord from "../components/Chord.astro";
 import { defaultChordsFor } from "../lib/keymap";
 import { bakedRelease, releaseVersion } from "../lib/release";
 
-const homeTitle = "PhotoRig · Fast photo ingest, culling, captioning, and delivery";
+const homeTitle = "PhotoRig · Fast photo ingest with keyboard-driven culling, captioning, and delivery";
 const homeDescription = "PhotoRig ingests memory cards, culls RAW previews, writes IPTC captions to XMP sidecars, and transmits over FTP or SFTP on Windows, macOS, and Linux.";
 const siteUrl = new URL("/", Astro.site).href;
 const structuredData = {
@@ -74,7 +74,7 @@ function firstChordOf(action: string) {
   <div class="hero">
   <section class="intro wrap">
     <h1>PhotoRig</h1>
-    <p>Fast photo ingest, culling, captioning, and delivery.</p>
+    <p>Fast photo ingest with keyboard-driven culling, captioning, and delivery.</p>
     <div class="actions">
       <a class="button" href="/download" data-download-for-platform>Download</a>
       <a class="button quiet" href="/docs">Docs</a>
