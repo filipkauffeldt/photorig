@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use rune::{El, TextEdit, Tx, col, el, row, text};
+use rune::{Color, El, TextEdit, Tx, col, el, row, text};
 use rune_kit::{
     Button, ButtonVariant, IconButton, IconButtonVariant, SegmentedControl, Switch, TextInput,
 };
@@ -22,73 +22,132 @@ const FILE_TYPES: [IngestFileTypes; 3] = [
 ];
 const LOCKS: [IngestLocks; 3] = [IngestLocks::Locked, IngestLocks::Unlocked, IngestLocks::All];
 
-pub(crate) fn ingest_fields(state: &State) -> El {
-    let options = &state.ingest.options;
+#[derive(Clone, Copy)]
+pub(crate) enum TypesAndLock {
+    SharedRow,
+    OwnRows,
+}
+
+pub(crate) fn ingest_fields(state: &State, types_and_lock: TypesAndLock) -> El {
     let locked = state.ingest.settings_are_locked();
     col()
         .w_full()
-        .gap(space::XXS)
-        .child(field_row(
-            "Destination",
-            path_choice(
-                state,
-                options.destination.as_deref(),
-                IngestPath::Destination,
-                None,
-                free_space_label(
-                    state,
-                    IngestPath::Destination,
-                    options.destination.as_deref(),
-                ),
-                locked,
-            ),
+        .gap(space::S)
+        .child(group("Where", where_rows(state, locked)))
+        .child(group(
+            "Which files",
+            which_files_rows(&state.ingest.options, types_and_lock, locked),
         ))
-        .child(field_row(
-            "Backup",
-            path_choice(
-                state,
-                options.backup.as_deref(),
-                IngestPath::Backup,
-                options.backup.as_ref().map(|_| "Remove backup"),
-                free_space_label(state, IngestPath::Backup, options.backup.as_deref()),
-                locked,
-            ),
-        ))
-        .child(subfolder_rows(state, locked))
-        .child(field_row("Rename", rename_row(&state.ingest, locked)))
-        .child(field_row("Types", file_types_choice(options)))
-        .child(field_row("Lock", locks_choice(options)))
-        .child(field_row("Rated only", rated_only_switch(options, locked)))
-        .child(field_row("Skip ingested", skip_row(options, locked)))
-        .child(field_row("Template", template_choice(state, locked)))
-        .child(field_row("Verify", verify_switch(options, locked)))
-        .child(field_row(
-            "Eject when done",
-            eject_when_done_switch(options),
-        ))
+        .child(group("After copying", after_copying_rows(state, locked)))
 }
 
-fn subfolder_rows(state: &State, locked: bool) -> El {
-    let landing = first_file_landing_line(state).map(|line| {
-        row()
-            .key("landing-line")
-            .w_full()
-            .pl(size::SETTINGS_LABEL + space::L)
-            .child(
-                text(line)
-                    .min_w(0.0)
-                    .truncate()
-                    .font(type_::MONO)
-                    .color(colors().dim),
-            )
-    });
+fn group(heading: &'static str, rows: impl IntoIterator<Item = El>) -> El {
+    let line = el().w_full().h(size::HAIRLINE).fill(colors().line);
+    let heading = text(heading).font(type_::SECONDARY).color(colors().dim);
     col()
         .w_full()
-        .child(field_row(
-            "Subfolder",
-            folder_template(&state.ingest, locked),
-        ))
-        .children(landing)
+        .gap(space::XXS)
+        .child(line)
+        .child(el().pt(space::XS).child(heading))
+        .children(rows)
+}
+
+fn where_rows(state: &State, locked: bool) -> Vec<El> {
+    let options = &state.ingest.options;
+    let destination = path_choice(
+        state,
+        options.destination.as_deref(),
+        IngestPath::Destination,
+        None,
+        free_space_label(
+            state,
+            IngestPath::Destination,
+            options.destination.as_deref(),
+        ),
+        locked,
+    );
+    let backup = path_choice(
+        state,
+        options.backup.as_deref(),
+        IngestPath::Backup,
+        options.backup.as_ref().map(|_| "Remove backup"),
+        free_space_label(state, IngestPath::Backup, options.backup.as_deref()),
+        locked,
+    );
+    vec![
+        field_row("Destination", destination),
+        field_row("Backup", backup),
+        field_row("Subfolder", folder_template(&state.ingest, locked)),
+        rename_rows(state, locked),
+    ]
+}
+
+fn which_files_rows(
+    options: &IngestOptions,
+    types_and_lock: TypesAndLock,
+    locked: bool,
+) -> Vec<El> {
+    let types = file_types_choice(options);
+    let locks = locks_choice(options);
+    let types_and_lock_rows = match types_and_lock {
+        TypesAndLock::SharedRow => vec![field_row(
+            "Types",
+            with_second_control(types, "Lock", colors().muted, locks),
+        )],
+        TypesAndLock::OwnRows => vec![field_row("Types", types), field_row("Lock", locks)],
+    };
+    let rest = [
+        field_row("Rated only", rated_only_switch(options, locked)),
+        field_row("Skip ingested", skip_row(options, locked)),
+    ];
+    types_and_lock_rows.into_iter().chain(rest).collect()
+}
+
+fn after_copying_rows(state: &State, locked: bool) -> Vec<El> {
+    let options = &state.ingest.options;
+    let verify_and_eject = with_second_control(
+        verify_switch(options, locked),
+        "Eject when done",
+        colors().muted,
+        eject_when_done_switch(options),
+    );
+    vec![
+        field_row("Template", template_choice(state, locked)),
+        field_row("Verify", verify_and_eject),
+    ]
+}
+
+fn rename_rows(state: &State, locked: bool) -> El {
+    let landing = first_file_landing_line(state).map(|line| {
+        text(line)
+            .key("landing-line")
+            .grow(1.0)
+            .min_w(0.0)
+            .truncate()
+            .font(type_::MONO)
+            .color(colors().dim)
+    });
+    let (beside_switch, below_row) = match state.ingest.options.rename {
+        true => (file_name_template(&state.ingest, locked), landing),
+        false => (landing.unwrap_or_else(|| el().grow(1.0).min_w(0.0)), None),
+    };
+    let rename = field_row(
+        "Rename",
+        row()
+            .grow(1.0)
+            .min_w(0.0)
+            .gap(space::M)
+            .center_y()
+            .child(rename_switch(&state.ingest.options, locked))
+            .child(beside_switch),
+    );
+    let below_row = below_row.map(|line| {
+        row()
+            .w_full()
+            .pl(size::SETTINGS_LABEL + space::L)
+            .child(line)
+    });
+    col().w_full().child(rename).children(below_row)
 }
 
 fn field_row(name: &'static str, control: El) -> El {
@@ -242,26 +301,13 @@ fn template_input(
     typing_stop(key, input).grow(1.0).min_w(0.0)
 }
 
-fn rename_row(ingest: &IngestState, locked: bool) -> El {
-    let switch = Switch::new(ingest.options.rename)
-        .label("Rename")
-        .hide_label();
+fn rename_switch(options: &IngestOptions, locked: bool) -> El {
+    let switch = Switch::new(options.rename).label("Rename").hide_label();
     let toggle = |state: &mut State, transaction: &mut Tx| {
         transaction.instant();
         state.toggle_ingest_rename();
     };
-    let switch = lockable_switch("rename-toggle", switch, toggle, locked);
-    let template = match ingest.options.rename {
-        true => file_name_template(ingest, locked),
-        false => el().grow(1.0).min_w(0.0),
-    };
-    row()
-        .grow(1.0)
-        .min_w(0.0)
-        .gap(space::M)
-        .center_y()
-        .child(switch)
-        .child(template)
+    lockable_switch("rename-toggle", switch, toggle, locked)
 }
 
 fn file_types_choice(options: &IngestOptions) -> El {
@@ -311,23 +357,31 @@ fn rated_only_switch(options: &IngestOptions, locked: bool) -> El {
     lockable_switch("rated-only", switch, toggle, locked)
 }
 
-fn skip_row(options: &IngestOptions, locked: bool) -> El {
-    let disabled = locked || !options.skip_ingested;
-    let label = text("Copy missing files")
-        .font(type_::BODY)
-        .color(if disabled {
-            colors().line_dim
-        } else {
-            colors().muted
-        });
+fn with_second_control(first: El, second_name: &'static str, ink: Color, second: El) -> El {
+    let name = text(second_name).font(type_::BODY).color(ink);
     row()
         .grow(1.0)
         .min_w(0.0)
         .gap(space::L)
         .center_y()
-        .child(skip_ingested_switch(options, locked))
-        .child(el().pl(space::XXL).child(label))
-        .child(copy_missing_switch(options, disabled))
+        .child(first)
+        .child(el().pl(space::XXL).child(name))
+        .child(second)
+}
+
+fn skip_row(options: &IngestOptions, locked: bool) -> El {
+    let disabled = locked || !options.skip_ingested;
+    let ink = if disabled {
+        colors().line_dim
+    } else {
+        colors().muted
+    };
+    with_second_control(
+        skip_ingested_switch(options, locked),
+        "Copy missing files",
+        ink,
+        copy_missing_switch(options, disabled),
+    )
 }
 
 fn skip_ingested_switch(options: &IngestOptions, locked: bool) -> El {
