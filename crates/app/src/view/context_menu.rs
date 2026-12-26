@@ -1,18 +1,23 @@
 use std::path::Path;
 
 use photorig_core::{Action, ColorLabel, Rating};
-use rune::{Color, El, Tx, el, row, text};
+use rune::{El, Icon, Tx, el, icon, row, spacer, text};
+use rune_kit::glyphs as kit_glyphs;
 use rune_kit::{Menu, MenuItem, Placement};
 
-use super::marks::{MOST_STARS, rejected_mark};
+use super::glyphs as view_glyphs;
+use super::mark_filters::{divider, option_mark};
+use super::marks::{CROP, LABELS, MOST_STARS};
 use crate::action_names::action_name;
+use crate::saved_filters::label_name;
 use crate::settings::{Settings, SortOrder};
 use crate::state::{
-    AutoAdvance, Browsing, EditorStep, FolderList, FolderMenuTarget, Mark, Menus, MetadataTools,
-    Photos, State, folders_removed_with_the_subfolders_of_the_menu_target,
+    AutoAdvance, Browsing, EditorStep, FlagOption, FolderList, FolderMenuTarget, LabelOption, Mark,
+    MarkOption, Menus, MetadataTools, Photos, Standing, State,
+    folders_removed_with_the_subfolders_of_the_menu_target,
 };
-use crate::theme::{colors, kit, size, space, type_};
-use crate::view::photo_name::{color_label_name, stars_in_words};
+use crate::theme::{colors, kit, size, space};
+use crate::view::photo_name::stars_in_words;
 
 const SORTS_BY_PHOTO_DATA: usize = 2;
 
@@ -33,9 +38,11 @@ pub(super) fn photo_menu_layer(state: &State) -> Vec<El> {
         .open(true)
         .modal_secondary_repost(true)
         .on_close_tx(|state: &mut State, _: &mut Tx| state.menus.close_photo_menu())
-        .item(tag_item(&state.photos, &state.browsing))
-        .item(rating_item(shared_rating(&state.photos, &state.browsing)))
-        .item(label_item(shared_label(&state.photos, &state.browsing)))
+        .custom(flag_and_rating_row(
+            all_targets_are_tagged(&state.photos, &state.browsing),
+            shared_rating(&state.photos, &state.browsing),
+        ))
+        .custom(label_row(shared_label(&state.photos, &state.browsing)))
         .separator_keyed("menu-marks-sep")
         .item(action_item(
             "menu-copy-metadata",
@@ -59,24 +66,8 @@ pub(super) fn photo_menu_layer(state: &State) -> Vec<El> {
             Action::ApplyTemplate,
         ))
         .separator_keyed("menu-metadata-sep")
-        .item(
-            action_item("menu-rotate-left", "Rotate left", Action::RotateLeft)
-                .disabled(!can_rotate),
-        )
-        .item(
-            action_item("menu-rotate-right", "Rotate right", Action::RotateRight)
-                .disabled(!can_rotate),
-        )
-        .item(action_item("menu-crop", "Crop", Action::Crop).disabled(!can_crop))
-        .item(action_item("menu-copy-crop", "Copy crop", Action::CopyCrop).disabled(!can_crop))
-        .item(
-            command_item("menu-paste-crop", "Paste crop", |state, transaction| {
-                // why: the menu is about the selected photos, also over the open crop tool.
-                state.keep_open_crop();
-                state.apply(Action::PasteCrop, transaction);
-            })
-            .disabled(!state.cropping.clipboard.holds_a_crop()),
-        )
+        .custom(rotate_row(can_rotate))
+        .custom(crop_row(can_crop, state.cropping.clipboard.holds_a_crop()))
         .separator_keyed("menu-rotate-sep")
         .item(action_item(
             "menu-open-in-editor",
@@ -345,157 +336,230 @@ fn command_item(key: &'static str, label: &'static str, run: fn(&mut State, &mut
         })
 }
 
-fn tag_item(photos: &Photos, browsing: &Browsing) -> MenuItem {
-    let all_tagged = browsing
-        .action_targets()
-        .iter()
-        .all(|&index| photos.record(index).is_some_and(|record| record.tagged));
-    let label = match all_tagged {
+fn flag_and_rating_row(all_tagged: bool, shared: Option<Rating>) -> El {
+    let stars = (1..=MOST_STARS)
+        .filter_map(Rating::new)
+        .map(|rating| star_cell(shared, rating));
+    cell_row("menu-flags-and-rating")
+        .child(tag_cell(all_tagged))
+        .child(reject_cell(shared == Some(Rating::REJECTED)))
+        .child(divider().mx(space::S))
+        .children(stars)
+}
+
+fn tag_cell(all_tagged: bool) -> El {
+    let name = match all_tagged {
         true => "Untag",
         false => "Tag",
     };
-    MenuItem::new(label)
-        .key("menu-tag")
-        .checked(all_tagged)
-        .on_select_tx(run_action(Action::ToggleTag))
+    let flag = option_mark(MarkOption::Flag(FlagOption::Tagged), Standing::Shown);
+    toggle_cell("menu-tag", name, all_tagged, run_action(Action::ToggleTag)).child(flag)
 }
 
-fn rating_item(shared: Option<Rating>) -> MenuItem {
-    MenuItem::new("Rating")
-        .key("menu-rating")
-        .lead(rating_swatches(shared))
-}
-
-fn label_item(shared: Option<ColorLabel>) -> MenuItem {
-    MenuItem::new("Label")
-        .key("menu-label")
-        .lead(label_swatches(shared))
-}
-
-fn rating_swatches(shared: Option<Rating>) -> El {
-    row()
-        .key("menu-rating-swatches")
-        .gap(space::XS)
-        .center_y()
-        .children(
-            (0..=MOST_STARS)
-                .filter_map(Rating::new)
-                .map(|rating| rating_swatch(shared, rating)),
-        )
-        .child(reject_swatch(shared))
-}
-
-fn rating_swatch(shared: Option<Rating>, rating: Rating) -> El {
-    let shown = match rating.stars() {
-        0 => "×".to_owned(),
-        stars => stars.to_string(),
-    };
-    let content = text(shown)
-        .font(type_::MONO)
-        .color(swatch_ink(shared, rating));
-    let key = format!("menu-rating-{}", rating.stars());
-    mark_swatch(key, Mark::Rate(rating), content).label(stars_in_words(rating.stars()))
-}
-
-fn reject_swatch(shared: Option<Rating>) -> El {
-    let ink = swatch_ink(shared, Rating::REJECTED);
-    let content = rejected_mark(size::REJECTED_MARK, ink);
-    mark_swatch(
-        "menu-rating-rejected".to_owned(),
-        Mark::ToggleReject,
-        content,
+fn reject_cell(rejected: bool) -> El {
+    let flag = option_mark(MarkOption::Flag(FlagOption::Rejected), Standing::Shown);
+    toggle_cell(
+        "menu-rating-rejected",
+        action_name(Action::ToggleReject),
+        rejected,
+        run_mark(Mark::ToggleReject),
     )
-    .label(action_name(Action::ToggleReject))
+    .child(flag)
 }
 
-fn swatch_ink(shared: Option<Rating>, rating: Rating) -> Color {
-    match shared == Some(rating) {
-        true => colors().text,
-        false => colors().muted,
-    }
+fn star_cell(shared: Option<Rating>, rating: Rating) -> El {
+    let stars = rating.stars();
+    let filled = shared.is_some_and(|shared| shared.stars() >= stars);
+    let (glyph, ink) = match filled {
+        true => (&view_glyphs::STAR_FILLED, colors().text),
+        false => (&view_glyphs::STAR, colors().muted),
+    };
+    let current = shared == Some(rating);
+    let (chosen, tooltip) = match current {
+        true => (Rating::default(), "Clear rating".to_owned()),
+        false => (rating, stars_in_words(stars)),
+    };
+    let cell = menu_cell(format!("menu-rating-{stars}"), "menuitemradio")
+        .w(size::FILTER_STAR)
+        .label(stars_in_words(stars))
+        .help(tooltip)
+        .checked(current);
+    choosable(cell, run_mark(Mark::Rate(chosen))).child(icon(glyph, size::ICON).color(ink))
 }
 
-fn mark_swatch(key: String, mark: Mark, content: El) -> El {
-    el().key(key)
-        .size(size::MENU_SWATCH, size::MENU_SWATCH)
-        .radius(size::MENU_SWATCH_RADIUS)
-        .center()
-        .hover_fill(colors().hover)
-        .hit()
-        .on_press(move |state: &mut State, transaction: &mut Tx| {
-            transaction.instant();
-            state.menus.close_photo_menu();
-            state.mark(mark, AutoAdvance::FollowsSetting, transaction);
-        })
-        .child(content)
+fn label_row(shared: Option<ColorLabel>) -> El {
+    let dots = LABELS.into_iter().map(|label| {
+        let option = LabelOption::Label(label);
+        toggle_cell(
+            format!("menu-label-{label:?}"),
+            label_name(option),
+            shared == Some(label),
+            run_mark(Mark::ToggleLabel(label)),
+        )
+        .child(option_mark(MarkOption::Label(option), Standing::Shown))
+    });
+    let no_label = LabelOption::NoLabel;
+    let clear = menu_cell("menu-label-clear", "menuitem")
+        .label(label_name(no_label))
+        .help(label_name(no_label));
+    let ring = option_mark(MarkOption::Label(no_label), Standing::Shown);
+    cell_row("menu-labels")
+        .children(dots)
+        .child(choosable(clear, run_mark(Mark::ClearLabel)).child(ring))
 }
 
-fn label_swatches(shared: Option<ColorLabel>) -> El {
-    let mut swatches: Vec<El> = [
-        ColorLabel::Red,
-        ColorLabel::Yellow,
-        ColorLabel::Green,
-        ColorLabel::Blue,
-        ColorLabel::Purple,
-    ]
-    .into_iter()
-    .map(|label| label_swatch(shared, label))
-    .collect();
-    swatches.push(clear_label_swatch(shared));
+fn rotate_row(can_rotate: bool) -> El {
+    let rotations = [
+        action_cell(
+            "menu-rotate-left",
+            "Rotate left",
+            &view_glyphs::ROTATE_LEFT,
+            can_rotate,
+            run_action(Action::RotateLeft),
+        ),
+        action_cell(
+            "menu-rotate-right",
+            "Rotate right",
+            &view_glyphs::ROTATE_RIGHT,
+            can_rotate,
+            run_action(Action::RotateRight),
+        ),
+    ];
+    named_cell_row("menu-rotate", "Rotate", can_rotate, rotations)
+}
+
+fn crop_row(can_crop: bool, holds_a_crop: bool) -> El {
+    let crops = [
+        action_cell(
+            "menu-crop",
+            "Crop",
+            &CROP,
+            can_crop,
+            run_action(Action::Crop),
+        ),
+        action_cell(
+            "menu-copy-crop",
+            "Copy crop",
+            &kit_glyphs::COPY,
+            can_crop,
+            run_action(Action::CopyCrop),
+        ),
+        action_cell(
+            "menu-paste-crop",
+            "Paste crop",
+            &view_glyphs::PASTE,
+            holds_a_crop,
+            paste_crop,
+        ),
+    ];
+    named_cell_row("menu-crop-row", "Crop", can_crop || holds_a_crop, crops)
+}
+
+fn paste_crop(state: &mut State, transaction: &mut Tx) {
+    transaction.instant();
+    state.menus.close_photo_menu();
+    // why: the menu is about the selected photos, also over the open crop tool.
+    state.keep_open_crop();
+    state.apply(Action::PasteCrop, transaction);
+}
+
+fn cell_row(key: &'static str) -> El {
+    row().key(key).h(size::MENU_ROW).px(space::S).center_y()
+}
+
+fn named_cell_row(
+    key: &'static str,
+    name: &'static str,
+    any_enabled: bool,
+    cells: impl IntoIterator<Item = El>,
+) -> El {
+    let title = text(name)
+        .font(kit().ty.ui_compact)
+        .color(kit().c.text_base)
+        .opacity(enabled_opacity(any_enabled));
     row()
-        .key("menu-label-swatches")
+        .key(key)
+        .h(size::MENU_ROW)
+        .pl(space::MENU_TEXT)
+        .pr(space::S)
         .gap(space::XS)
         .center_y()
-        .children(swatches)
+        .child(title)
+        .child(spacer())
+        .children(cells)
 }
 
-fn label_swatch(shared: Option<ColorLabel>, label: ColorLabel) -> El {
-    let dot = el()
-        .size(size::MENU_DOT, size::MENU_DOT)
-        .radius(size::MENU_DOT / 2.0)
-        .fill(crate::theme::label_color(label));
-    let frame = el()
-        .key(format!("menu-label-{label:?}"))
-        .size(size::MENU_SWATCH, size::MENU_SWATCH)
-        .radius(size::MENU_SWATCH_RADIUS)
+fn menu_cell(key: impl Into<String>, role: &'static str) -> El {
+    el().focus_ring(size::KEYS_RING, 0.0, colors().text)
+        .key(key.into())
+        .size(size::FILTER_CELL, size::FILTER_CELL)
+        .radius(size::CHIP_RADIUS)
         .center()
+        .role(role)
+}
+
+fn choosable(cell: El, choose: impl Fn(&mut State, &mut Tx) + 'static) -> El {
+    cell.focusable(true)
         .hover_fill(colors().hover)
         .hit()
-        .label(color_label_name(label))
-        .on_press(move |state: &mut State, transaction: &mut Tx| {
-            transaction.instant();
-            state.menus.close_photo_menu();
-            state.mark(
-                Mark::ToggleLabel(label),
-                AutoAdvance::FollowsSetting,
-                transaction,
-            );
-        })
-        .child(dot);
-    match shared == Some(label) {
-        true => frame.outline(size::OUTLINE, 1.0, colors().text),
-        false => frame,
+        .on_press(choose)
+}
+
+fn toggle_cell(
+    key: impl Into<String>,
+    name: &str,
+    on: bool,
+    toggle: impl Fn(&mut State, &mut Tx) + 'static,
+) -> El {
+    let cell = menu_cell(key, "menuitemcheckbox")
+        .label(name)
+        .help(name)
+        .checked(on);
+    let cell = match on {
+        true => cell.fill(colors().line_strong),
+        false => cell,
+    };
+    choosable(cell, toggle)
+}
+
+fn action_cell(
+    key: &'static str,
+    name: &'static str,
+    glyph: &'static Icon,
+    enabled: bool,
+    choose: impl Fn(&mut State, &mut Tx) + 'static,
+) -> El {
+    let cell = menu_cell(key, "menuitem")
+        .label(name)
+        .help(name)
+        .child(icon(glyph, size::ICON).color(kit().c.text_base))
+        .opacity(enabled_opacity(enabled));
+    match enabled {
+        true => choosable(cell, choose),
+        false => cell.disabled(true),
     }
 }
 
-fn clear_label_swatch(shared: Option<ColorLabel>) -> El {
-    let ink = match shared {
-        Some(_) => colors().muted,
-        None => colors().text,
-    };
-    el().key("menu-label-clear")
-        .size(size::MENU_SWATCH, size::MENU_SWATCH)
-        .radius(size::MENU_SWATCH_RADIUS)
-        .center()
-        .hover_fill(colors().hover)
-        .hit()
-        .label("No label")
-        .on_press(|state: &mut State, transaction: &mut Tx| {
-            transaction.instant();
-            state.menus.close_photo_menu();
-            state.mark(Mark::ClearLabel, AutoAdvance::FollowsSetting, transaction);
-        })
-        .child(text("·").font(type_::MONO).color(ink))
+fn enabled_opacity(enabled: bool) -> f32 {
+    match enabled {
+        true => 1.0,
+        false => size::DISABLED,
+    }
+}
+
+fn run_mark(mark: Mark) -> impl Fn(&mut State, &mut Tx) {
+    move |state: &mut State, transaction: &mut Tx| {
+        transaction.instant();
+        state.menus.close_photo_menu();
+        state.mark(mark, AutoAdvance::FollowsSetting, transaction);
+    }
+}
+
+fn all_targets_are_tagged(photos: &Photos, browsing: &Browsing) -> bool {
+    browsing
+        .action_targets()
+        .iter()
+        .all(|&index| photos.record(index).is_some_and(|record| record.tagged))
 }
 
 fn shared_rating(photos: &Photos, browsing: &Browsing) -> Option<Rating> {
