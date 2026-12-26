@@ -203,7 +203,7 @@ struct TableLine {
 
 fn heading(section: &CodeSection, search: &str) -> El {
     let (singular, delimiter) = match section.kind {
-        SectionKind::CodeFile { delimiter } => ("code", format!(" · delimiter {delimiter}")),
+        SectionKind::CodeFile { delimiter } => ("code", format!(", delimiter {delimiter}")),
         SectionKind::HotCodes => ("name", String::new()),
     };
     let count = match search.is_empty() {
@@ -212,7 +212,7 @@ fn heading(section: &CodeSection, search: &str) -> El {
         false => format!("{} of {} {singular}s", section.rows.len(), section.total),
     };
     row()
-        .gap(space::S)
+        .gap(space::XL)
         .center_y()
         .child(
             text(section.title.clone())
@@ -220,7 +220,7 @@ fn heading(section: &CodeSection, search: &str) -> El {
                 .color(colors().muted),
         )
         .child(
-            text(format!("· {count}{delimiter}"))
+            text(format!("{count}{delimiter}"))
                 .font(type_::MONO)
                 .color(colors().dim),
         )

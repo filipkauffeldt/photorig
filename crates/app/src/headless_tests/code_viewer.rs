@@ -185,9 +185,9 @@ fn each_file_has_a_section_with_its_name_count_and_delimiter() {
     show_codes(&mut app);
 
     assert!(app.shows_text("teams.txt"));
-    assert!(app.shows_text("· 1 code · delimiter ="));
+    assert!(app.shows_text("1 code, delimiter ="));
     assert!(app.shows_text("people.txt"));
-    assert!(app.shows_text("· 3 codes · delimiter ="));
+    assert!(app.shows_text("3 codes, delimiter ="));
 }
 
 #[test]
@@ -199,7 +199,7 @@ fn typing_filters_the_rows_by_code_or_any_cell_ignoring_case() {
 
     assert!(app.shows("code-row-0") && !app.shows("code-row-1"));
     assert!(app.shows_text("=jd="));
-    assert!(app.shows_text("· 1 of 3 codes · delimiter ="));
+    assert!(app.shows_text("1 of 3 codes, delimiter ="));
     app.runtime
         .update(|state, _| state.code_search_mut().unwrap().replace_text(""));
     app.type_text("stv");
@@ -584,7 +584,7 @@ fn every_section_keeps_its_own_heading_and_titles_while_scrolling_through_a_long
     app.press(Key::Up);
     app.settle();
     assert!(app.shows("code-heading-0") && app.shows("code-titles-0"));
-    assert!(app.shows_text("teams.txt") && app.shows_text("· 1 code · delimiter ="));
+    assert!(app.shows_text("teams.txt") && app.shows_text("1 code, delimiter ="));
 }
 
 #[test]
