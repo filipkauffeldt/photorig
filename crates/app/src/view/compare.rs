@@ -232,5 +232,8 @@ fn pane_caption(
         .child(spacer())
         .children(rating_stars(record.rating))
         .children(record.label.map(label_dot))
-        .children(tag_flag_beside_the_rating(record, size::FLAG))
+        .children(
+            tag_flag_beside_the_rating(record, size::FLAG)
+                .map(|flag| flag.key(format!("pane-tag{index}"))),
+        )
 }

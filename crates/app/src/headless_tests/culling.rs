@@ -199,3 +199,51 @@ fn save_and_next_moves_on_outside_a_text_field() {
 
     assert_eq!(app.state().browsing.cursor(), 1);
 }
+
+fn opacity_of(app: &Harness, key: &str) -> f32 {
+    app.runtime
+        .elements()
+        .into_iter()
+        .find(|element| element.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("{key} is on screen"))
+        .opacity
+}
+
+fn point_at(app: &mut Harness, key: &str) {
+    let [left, top, width, height] = rect_of(app, key);
+    app.runtime
+        .pointer_move(left + width / 2.0, top + height / 2.0);
+    app.settle();
+}
+
+#[test]
+fn the_outlined_flag_shows_only_on_the_photo_under_the_pointer() {
+    let mut app = synthetic(200);
+    app.type_text("t");
+    let [tagged, untagged, under_the_pointer] = ["cell-tag0", "cell-tag1", "cell-tag2"];
+    let place = rect_of(&app, under_the_pointer);
+    assert_eq!(opacity_of(&app, under_the_pointer), 0.0);
+
+    point_at(&mut app, "c2");
+
+    assert_eq!(opacity_of(&app, tagged), 1.0);
+    assert_eq!(opacity_of(&app, untagged), 0.0);
+    assert_eq!(opacity_of(&app, under_the_pointer), 1.0);
+    assert_eq!(rect_of(&app, under_the_pointer), place);
+}
+
+#[test]
+fn the_filmstrip_and_compare_show_the_outlined_flag_under_the_pointer() {
+    let mut app = synthetic(200);
+    app.press(Key::Enter);
+    assert_eq!(opacity_of(&app, "tag1"), 0.0);
+    point_at(&mut app, "s1");
+    assert_eq!(opacity_of(&app, "tag1"), 1.0);
+
+    app.press(Key::Escape);
+    app.key_with(Key::Right, shift());
+    app.type_text("v");
+    assert_eq!(opacity_of(&app, "pane-tag1"), 0.0);
+    point_at(&mut app, "pane1");
+    assert_eq!(opacity_of(&app, "pane-tag1"), 1.0);
+}

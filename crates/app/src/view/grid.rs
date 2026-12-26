@@ -523,6 +523,7 @@ fn culling_marks(
         .map(|stars| stars.key(format!("cell-rating{index}")));
     let dot = record.label.map(label_dot);
     let upload = upload_mark_of(upload_marks, &record.path, size::UPLOAD_MARK, "", index);
-    let flag = tag_flag_beside_the_rating(record, size::FLAG);
+    let flag = tag_flag_beside_the_rating(record, size::FLAG)
+        .map(|flag| flag.key(format!("cell-tag{index}")));
     [memo, crop, stars, dot, upload, flag].into_iter().flatten()
 }

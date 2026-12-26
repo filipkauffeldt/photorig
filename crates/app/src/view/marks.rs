@@ -81,7 +81,13 @@ pub(super) fn tag_flag(tagged: bool, side: f32) -> El {
 
 pub(super) fn tag_flag_beside_the_rating(record: &ImageRecord, side: f32) -> Option<El> {
     let shown = record.tagged || !record.rating.is_rejected();
-    shown.then(|| tag_flag(record.tagged, side))
+    shown.then(|| {
+        let flag = tag_flag(record.tagged, side);
+        match record.tagged {
+            true => flag,
+            false => flag.group_opacity(0.0, 1.0),
+        }
+    })
 }
 
 fn upload_mark<'a>(
