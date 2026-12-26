@@ -61,7 +61,7 @@ fn card_list(ingest: &IngestState) -> El {
     let list = col()
         .key("card-list")
         .w_full()
-        .h(size::CARD_LIST)
+        .max_h(size::CARD_LIST_MAX_HEIGHT)
         .min_h(0.0)
         .shrink()
         .scroll(ScrollSpec {

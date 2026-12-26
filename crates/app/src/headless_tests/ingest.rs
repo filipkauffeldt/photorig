@@ -1695,6 +1695,20 @@ fn the_ingest_sheet_stays_inside_a_short_window() {
     }
 }
 
+#[test]
+fn the_card_list_ends_under_its_last_card() {
+    let shoot = Shoot::new();
+    let card = shoot.card("A", &[("a1.NEF", 1)]);
+    let mut app = synthetic(5);
+    app.command_key('g');
+
+    add_folder_as_card(&mut app, card);
+
+    let [_, list_top, _, list_height] = rect_of(&app, "card-list");
+    let [_, row_top, _, row_height] = rect_of(&app, "card0");
+    assert_eq!(list_top + list_height, row_top + row_height);
+}
+
 // A TIFF whose Exif directory carries the body serial number (tag 0xA431, ASCII).
 fn nef_from_camera(serial: &str) -> Vec<u8> {
     const EXIF_DIRECTORY_AT: u32 = 8 + 2 + 12 + 4;
