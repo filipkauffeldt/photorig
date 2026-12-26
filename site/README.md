@@ -82,3 +82,10 @@ cargo build -p photorig-app --release
 ./target/release/photorig --folder /path/to/photos --config "$(mktemp -d)" --settle --snap site/public/screenshot.png
 cd site && pnpm share-images
 ```
+
+## License
+
+Site code and documentation are licensed under GPL-3.0-or-later (see `../LICENSE`). The PhotoRig
+name, logos, and icons are covered by `../TRADEMARKS.md`. The photographs and screenshots in
+`public/screenshot.png`, `public/screenshot.webp`, and `public/og.png` are excluded and remain
+All rights reserved (see `COPYRIGHT`).

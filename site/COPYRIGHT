@@ -1,0 +1,12 @@
+Copyright © 2026 Filip Kauffeldt. All rights reserved.
+
+The photographs and application screenshots in the following files are excluded
+from the repository's GPL-3.0-or-later license and may not be copied,
+redistributed, modified, or reused without permission:
+
+- public/screenshot.png
+- public/screenshot.webp
+- public/og.png
+
+All other source code and documentation in this directory remain licensed under
+GPL-3.0-or-later (see ../LICENSE).
