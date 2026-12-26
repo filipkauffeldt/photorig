@@ -99,4 +99,4 @@ To ingest tethered or camera-FTP shots as they arrive, add the folder in the Ing
 
 ## Metadata on ingest
 
-When a template is selected, PhotoRig writes an XMP sidecar (`<basename>.xmp`) next to each RAW file without modifying the RAW file itself, and embeds metadata directly into copied JPEG and DNG files without changing the files on the card. TIFF, PNG, Photoshop, and video files get a sidecar named after the full filename, such as `poster.psd.xmp` or `DSC_0002.MOV.xmp`.
+When a template is selected, PhotoRig writes an XMP sidecar (`<basename>.xmp`) next to each RAW file without modifying the RAW file itself, and embeds metadata directly into copied JPEG, DNG and TIFF files without changing the files on the card. A TIFF over 256 MB, or one that cannot be written safely, is copied as it is and gets a sidecar. That sidecar, like those of PNG, Photoshop, and video files, is named after the full filename, such as `poster.psd.xmp` or `DSC_0002.MOV.xmp`.

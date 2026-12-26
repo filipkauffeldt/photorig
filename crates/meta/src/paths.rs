@@ -29,6 +29,10 @@ pub fn is_dng_path(path: &Path) -> bool {
     extension_of(path) == "dng"
 }
 
+pub fn is_tiff_path(path: &Path) -> bool {
+    matches!(extension_of(path).as_str(), "tif" | "tiff")
+}
+
 // A raw converted to DNG beside its original shares that original's sidecar.
 pub(crate) fn another_raw_shares_the_sidecar(dng: &Path) -> bool {
     RAW_EXTENSIONS

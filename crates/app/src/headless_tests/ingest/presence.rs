@@ -76,7 +76,7 @@ fn a_cut_off_dng_lands_as_it_was_on_the_card_and_is_said_to_have_no_metadata() {
     assert_eq!(std::fs::read(copy).unwrap(), cut_off);
     app.click("ingest-summary-details");
     let reason = shown_details(&app).expect("the details are open");
-    assert!(reason.contains("the DNG file is incomplete"), "{reason}");
+    assert!(reason.contains("the file is incomplete"), "{reason}");
 }
 
 fn ingest_again(app: &mut Harness) {

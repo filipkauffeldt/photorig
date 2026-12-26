@@ -405,6 +405,15 @@ pub(crate) fn remove_part(document: &mut XmlElement, part: MetadataPart) {
     }
 }
 
+/// States the part as empty, so that it stands over what a file underneath still says.
+pub(crate) fn state_as_empty(document: &mut XmlElement, part: MetadataPart) {
+    let Some(spec) = spec_of(part) else {
+        return;
+    };
+    let no_stars = (part == MetadataPart::Rating).then(|| Rating::default().stars().to_string());
+    replace_property(document, spec, Some(no_stars.into_iter().collect()));
+}
+
 // None for what is not one property: the contact members that are no field, and a crop.
 fn spec_of(part: MetadataPart) -> Option<PropertySpec> {
     let spec = match part {

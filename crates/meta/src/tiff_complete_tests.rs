@@ -80,7 +80,7 @@ fn both_blocks_anew() -> NewBlocks {
     NewBlocks {
         xmp_packet: Some(packet("<xmp:Label>Red</xmp:Label>").into_bytes()),
         iim_block: Some(iim_block()),
-        orientation: None,
+        ..NewBlocks::default()
     }
 }
 

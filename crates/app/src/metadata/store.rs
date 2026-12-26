@@ -7,7 +7,7 @@ use std::thread::JoinHandle;
 
 use photorig_core::path::display_path;
 use photorig_core::{MetadataFields, Orientation};
-use photorig_meta::{MetadataChange, MetadataPart, PhotoMetadata, is_dng_path};
+use photorig_meta::{MetadataChange, MetadataPart, PhotoMetadata, is_dng_path, is_tiff_path};
 use rune::Waker;
 
 use super::background_read::ReadMetadata;
@@ -22,7 +22,7 @@ use crate::error::describe;
 use crate::facts::read_capture_facts;
 use crate::work_gate::WorkGate;
 
-// why: saving a turn into a DNG changes the orientation its previews are decoded with
+// why: saving a turn into a DNG or TIFF changes the orientation its previews are decoded with
 pub(crate) struct TurnedFile {
     pub(crate) path: PathBuf,
     pub(crate) orientation: Orientation,
@@ -483,12 +483,13 @@ fn write_after_what_is_unsaved(
         Some(failed_before) => failed_before.followed_by(&change),
         None => change,
     };
-    let turns_a_dng = change.changes(MetadataPart::Orientation) && is_dng_path(&photo);
+    let turns_a_dng_or_tiff =
+        change.changes(MetadataPart::Orientation) && (is_dng_path(&photo) || is_tiff_path(&photo));
     let written =
         contain_a_panic(|| (writing.write)(&photo, &change).map_err(|source| describe(&source)))
             .unwrap_or_else(|stopped| Err(stopped.to_string()));
     // why: even a failed save can have turned the file, whose sidecar is written after it
-    if turns_a_dng {
+    if turns_a_dng_or_tiff {
         report_the_orientation_of(&photo, &writing.turned);
     }
     match written {

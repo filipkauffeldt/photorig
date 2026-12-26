@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::ops::Range;
@@ -8,7 +9,8 @@ use photorig_core::MetadataFields;
 use crate::capture_time::{Endian, read_u16, read_u32};
 use crate::error::{MetaError, Result};
 use crate::iim::decode_iim;
-use crate::paths::is_dng_path;
+use crate::paths::{is_dng_path, is_tiff_path};
+use crate::psir::{IIM_RESOURCE, resource_spans};
 use crate::xml::{XmlElement, parse_document_keeping_everything};
 use crate::xmp::parse_xmp;
 
@@ -28,6 +30,8 @@ pub(crate) const ENTRY_VALUE_COUNT_POSITION: usize = 4;
 pub(crate) const ENTRY_VALUE_POSITION: usize = 8;
 pub(crate) const INLINE_VALUE_BYTES: u64 = 4;
 pub(crate) const BYTE_TYPE: u16 = 1;
+pub(crate) const ASCII_TYPE: u16 = 2;
+pub(crate) const UNDEFINED_TYPE: u16 = 7;
 // A read takes a fraction of a save, so losing three in a row means the file is not settling.
 const READ_ATTEMPTS: usize = 3;
 pub(crate) const SHORT_TYPE: u16 = 3;
@@ -37,6 +41,14 @@ pub(crate) const IPTC_TAG: u16 = 0x83BB;
 // TIFF 6.0, "Orientation": values 1 to 8.
 pub(crate) const ORIENTATION_TAG: u16 = 0x0112;
 const ORIENTATIONS: std::ops::RangeInclusive<u16> = 1..=8;
+// TIFF 6.0 "ImageDescription", "Artist" and "Copyright"; Photoshop's resources as ExifTool's EXIF
+// tags page numbers them. Each says again what the XMP and IPTC say.
+pub(crate) const DESCRIPTION_TAG: u16 = 0x010E;
+pub(crate) const ARTIST_TAG: u16 = 0x013B;
+pub(crate) const COPYRIGHT_TAG: u16 = 0x8298;
+pub(crate) const PHOTOSHOP_TAG: u16 = 0x8649;
+pub(crate) const REPEATING_TAGS: [u16; 4] =
+    [DESCRIPTION_TAG, ARTIST_TAG, COPYRIGHT_TAG, PHOTOSHOP_TAG];
 // Adobe DNG Specification, "PreviewApplicationName": who rendered the previews.
 const PREVIEW_APPLICATION_NAME_TAG: u16 = 0xC716;
 // The same, "PreviewSettingsDigest" and "PreviewDateTime": with what, and when.
@@ -47,6 +59,26 @@ const ADOBE_APPLICATION_PREFIX: &[u8] = b"Adobe";
 pub(crate) const LARGEST_BLOCK_BYTES: u64 = 16 * 1024 * 1024;
 
 pub(crate) type Entry = [u8; ENTRY_BYTES];
+
+/// The repeating tags a directory holds; `None` for a value that cannot be read.
+pub(crate) type Repeats = BTreeMap<u16, Option<Vec<u8>>>;
+
+/// The TIFF files that take their metadata inside.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TiffKind {
+    Dng,
+    Tiff,
+}
+
+impl TiffKind {
+    pub(crate) fn of(path: &Path) -> Option<Self> {
+        if is_dng_path(path) {
+            Some(Self::Dng)
+        } else {
+            is_tiff_path(path).then_some(Self::Tiff)
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
 pub(crate) struct FirstDirectory {
@@ -76,6 +108,7 @@ pub(crate) struct TiffBlocks {
     pub(crate) xmp_packet: Option<Vec<u8>>,
     pub(crate) iim_block: Option<Vec<u8>>,
     pub(crate) orientation: Option<u16>,
+    pub(crate) repeats: Repeats,
     preview_application: Option<Vec<u8>>,
     preview_settings_digest: Option<Vec<u8>>,
     preview_date_time: Option<Vec<u8>>,
@@ -104,8 +137,27 @@ impl TiffBlocks {
         parse_xmp(&String::from_utf8_lossy(packet)).ok()
     }
 
-    pub(crate) fn iim_fields(&self) -> Option<MetadataFields> {
-        decode_iim(self.iim_block.as_deref()?).ok()
+    /// The IPTC block in force. A TIFF without its own tag may still have one among Photoshop's
+    /// resources, which DNG readers do not look at.
+    pub(crate) fn iim(&self, kind: TiffKind) -> Option<&[u8]> {
+        match kind {
+            TiffKind::Dng => self.iim_block.as_deref(),
+            TiffKind::Tiff => self
+                .iim_block
+                .as_deref()
+                .or_else(|| self.iim_among_photoshop_resources()),
+        }
+    }
+
+    fn iim_among_photoshop_resources(&self) -> Option<&[u8]> {
+        let resources = self.repeats.get(&PHOTOSHOP_TAG)?.as_deref()?;
+        let (spans, _) = resource_spans(resources).ok()?;
+        let held = spans.iter().find(|span| span.id == IIM_RESOURCE)?;
+        resources.get(held.data.clone())
+    }
+
+    pub(crate) fn iim_fields(&self, kind: TiffKind) -> Option<MetadataFields> {
+        decode_iim(self.iim(kind)?).ok()
     }
 
     /// The packet as a rewrite needs it: an error rather than anything a rewrite would lose.
@@ -128,8 +180,8 @@ impl TiffBlocks {
     }
 }
 
-pub(crate) fn read_dng_blocks(path: &Path) -> Result<TiffBlocks> {
-    if !is_dng_path(path) {
+pub(crate) fn read_tiff_blocks(path: &Path) -> Result<TiffBlocks> {
+    if TiffKind::of(path).is_none() {
         return Ok(TiffBlocks::default());
     }
     match File::open(path) {
@@ -255,7 +307,18 @@ pub(crate) fn blocks_in(
         orientation: directory
             .entry(ORIENTATION_TAG)
             .and_then(|entry| inline_orientation(directory.byte_order, entry)),
+        repeats: repeats_in(tiff, directory)?,
     })
+}
+
+fn repeats_in(tiff: &mut (impl Read + Seek), directory: &FirstDirectory) -> io::Result<Repeats> {
+    let mut repeats = Repeats::new();
+    for tag in REPEATING_TAGS {
+        if directory.entry(tag).is_some() {
+            repeats.insert(tag, read_value_of_tag(tiff, directory, tag)?);
+        }
+    }
+    Ok(repeats)
 }
 
 fn inline_orientation(byte_order: Endian, entry: &Entry) -> Option<u16> {

@@ -12,10 +12,11 @@ use std::time::SystemTime;
 use crate::capture_time::Endian;
 use crate::error::{MetaError, Result};
 use crate::tiff::{
-    BYTE_TYPE, ENTRY_BYTES, ENTRY_TYPE_POSITION, ENTRY_VALUE_COUNT_POSITION, ENTRY_VALUE_POSITION,
-    Entry, FIRST_IFD_OFFSET_POSITION, FirstDirectory, HEADER_BYTES, INLINE_VALUE_BYTES, IPTC_TAG,
-    LARGEST_BLOCK_BYTES, ORIENTATION_TAG, TiffBlocks, XMP_TAG, blocks_in, read_directory,
-    read_exactly_at, read_header, tag_of, type_bytes, value_range, writable_first_directory,
+    ASCII_TYPE, BYTE_TYPE, ENTRY_BYTES, ENTRY_TYPE_POSITION, ENTRY_VALUE_COUNT_POSITION,
+    ENTRY_VALUE_POSITION, Entry, FIRST_IFD_OFFSET_POSITION, FirstDirectory, HEADER_BYTES,
+    INLINE_VALUE_BYTES, IPTC_TAG, LARGEST_BLOCK_BYTES, ORIENTATION_TAG, PHOTOSHOP_TAG, Repeats,
+    SHORT_TYPE, TiffBlocks, UNDEFINED_TYPE, XMP_TAG, blocks_in, read_directory, read_exactly_at,
+    read_header, tag_of, type_bytes, value_range, writable_first_directory,
 };
 use crate::tiff_complete::{PointedAt, what_a_whole_file_points_at};
 
@@ -25,6 +26,8 @@ pub(crate) struct NewBlocks {
     pub(crate) xmp_packet: Option<Vec<u8>>,
     pub(crate) iim_block: Option<Vec<u8>>,
     pub(crate) orientation: Option<u16>,
+    /// New values for tags that say the same again; `None` drops the tag.
+    pub(crate) repeats: Repeats,
 }
 
 pub(crate) trait TiffStorage: Read + Write + Seek {
@@ -116,13 +119,15 @@ pub(crate) fn plan_rewrite<Tiff: Read + Seek>(
     let old_length = tiff.seek(SeekFrom::End(0))?;
     let directory = writable_first_directory(tiff)?;
     let pointed_at = what_a_whole_file_points_at(tiff, &directory, old_length)?;
-    refuse_a_repeated_tag_we_change(&directory)?;
+    refuse_a_page_chain_back_to_the_first_directory(&pointed_at)?;
+    refuse_a_tag_listed_twice(&directory, [XMP_TAG, IPTC_TAG, ORIENTATION_TAG])?;
     let existing = blocks_in(tiff, &directory)?;
     refuse_blocks_out_of_reach(&directory, &existing)?;
     let new = compose(tiff, &existing)?;
     if new == NewBlocks::default() {
         return Ok(None);
     }
+    refuse_a_tag_listed_twice(&directory, new.repeats.keys().copied())?;
     refuse_blocks_too_large_to_read_back(&new)?;
     let replaced = ranges_replaced_by(&directory, &pointed_at, &new, old_length);
     refuse_to_overwrite_image_data(&pointed_at, &replaced)?;
@@ -139,8 +144,20 @@ pub(crate) fn plan_rewrite<Tiff: Read + Seek>(
     }))
 }
 
-fn refuse_a_repeated_tag_we_change(directory: &FirstDirectory) -> Result<()> {
-    let repeats_a_tag_we_change = [XMP_TAG, IPTC_TAG, ORIENTATION_TAG].iter().any(|&tag| {
+// why: the old first directory stays where it is, so a chain that names it would show it as a page
+// beside the new one
+fn refuse_a_page_chain_back_to_the_first_directory(pointed_at: &PointedAt) -> Result<()> {
+    match pointed_at.names_the_first_directory {
+        true => Err(MetaError::TiffDirectoryDamaged),
+        false => Ok(()),
+    }
+}
+
+fn refuse_a_tag_listed_twice(
+    directory: &FirstDirectory,
+    tags_we_change: impl IntoIterator<Item = u16>,
+) -> Result<()> {
+    let lists_one_twice = tags_we_change.into_iter().any(|tag| {
         directory
             .entries
             .iter()
@@ -148,7 +165,7 @@ fn refuse_a_repeated_tag_we_change(directory: &FirstDirectory) -> Result<()> {
             .count()
             > 1
     });
-    match repeats_a_tag_we_change {
+    match lists_one_twice {
         true => Err(MetaError::TiffDirectoryDamaged),
         false => Ok(()),
     }
@@ -167,6 +184,7 @@ fn refuse_blocks_out_of_reach(directory: &FirstDirectory, existing: &TiffBlocks)
 fn refuse_blocks_too_large_to_read_back(new: &NewBlocks) -> Result<()> {
     let too_large = [&new.xmp_packet, &new.iim_block]
         .into_iter()
+        .chain(new.repeats.values())
         .flatten()
         .any(|block| block.len() as u64 > LARGEST_BLOCK_BYTES);
     match too_large {
@@ -178,10 +196,13 @@ fn refuse_blocks_too_large_to_read_back(new: &NewBlocks) -> Result<()> {
 fn blocks_after(mut blocks: TiffBlocks, new: NewBlocks) -> TiffBlocks {
     blocks.xmp_packet = new.xmp_packet.or(blocks.xmp_packet);
     blocks.iim_block = new.iim_block.map(padded_to_longs).or(blocks.iim_block);
-    // only an orientation the file already states is ever set
-    blocks.orientation = blocks
-        .orientation
-        .map(|held| new.orientation.unwrap_or(held));
+    blocks.orientation = new.orientation.or(blocks.orientation);
+    for (tag, value) in new.repeats {
+        match value {
+            Some(value) => blocks.repeats.insert(tag, Some(value)),
+            None => blocks.repeats.remove(&tag),
+        };
+    }
     blocks
 }
 
@@ -206,30 +227,37 @@ fn ranges_replaced_by(
 ) -> Vec<Range<u64>> {
     let header = 0..HEADER_BYTES;
     let value_of = |entry: &Entry| value_range(directory.byte_order, entry);
-    [
+    let replaced_tags: Vec<u16> = [
         (XMP_TAG, new.xmp_packet.is_some()),
         (IPTC_TAG, new.iim_block.is_some()),
     ]
     .into_iter()
-    .filter(|&(_, is_replaced)| is_replaced)
-    .filter_map(|(tag, _)| {
-        let range = value_of(directory.entry(tag)?)?;
-        let is_shared = overlap(&range, &header)
-            || overlap(&range, &directory.bytes())
-            || range.end > old_length
-            || pointed_at
-                .by_later_directories
-                .iter()
-                .any(|other| overlap(&range, other))
-            || directory
-                .entries
-                .iter()
-                .filter(|entry| tag_of(directory.byte_order, entry) != Some(tag))
-                .filter_map(value_of)
-                .any(|other| overlap(&range, &other));
-        (!is_shared).then_some(range)
-    })
-    .collect()
+    .filter_map(|(tag, is_replaced)| is_replaced.then_some(tag))
+    .chain(new.repeats.keys().copied())
+    .collect();
+    let stays = |entry: &&Entry| {
+        !tag_of(directory.byte_order, entry).is_some_and(|tag| replaced_tags.contains(&tag))
+    };
+    replaced_tags
+        .iter()
+        .filter_map(|&tag| {
+            let range = value_of(directory.entry(tag)?)?;
+            let is_shared = overlap(&range, &header)
+                || overlap(&range, &directory.bytes())
+                || range.end > old_length
+                || pointed_at
+                    .by_later_directories
+                    .iter()
+                    .any(|other| overlap(&range, other))
+                || directory
+                    .entries
+                    .iter()
+                    .filter(stays)
+                    .filter_map(value_of)
+                    .any(|other| overlap(&range, &other));
+            (!is_shared).then_some(range)
+        })
+        .collect()
 }
 
 fn overlap(one: &Range<u64>, other: &Range<u64>) -> bool {
@@ -247,17 +275,39 @@ fn appendage(
     let mut entries = directory.entries.clone();
     if let Some(packet) = &new.xmp_packet {
         let offset = append_on_an_even_offset(&mut appended, old_length, packet);
-        point_entry_at(&mut entries, byte_order, XMP_TAG, packet.len(), offset)?;
+        let entry = entry_of(&mut entries, byte_order, XMP_TAG, BYTE_TYPE);
+        point_entry_at(entry, byte_order, packet.len(), offset)?;
     }
     if let Some(block) = &new.iim_block {
         let block = padded_to_longs(block.clone());
         let offset = append_on_an_even_offset(&mut appended, old_length, &block);
-        point_entry_at(&mut entries, byte_order, IPTC_TAG, block.len(), offset)?;
+        let entry = entry_of(&mut entries, byte_order, IPTC_TAG, UNDEFINED_TYPE);
+        point_entry_at(entry, byte_order, block.len(), offset)?;
     }
     if let Some(orientation) = new.orientation {
-        set_inline_short(&mut entries, byte_order, ORIENTATION_TAG, orientation);
+        let entry = entry_of(&mut entries, byte_order, ORIENTATION_TAG, SHORT_TYPE);
+        set_type(entry, byte_order, SHORT_TYPE);
+        set_inline_value(entry, byte_order, &byte_order.u16_bytes(orientation))?;
     }
-    entries.sort_by_key(|entry| tag_of(byte_order, entry));
+    for (&tag, value) in &new.repeats {
+        let Some(value) = value else {
+            entries.retain(|entry| tag_of(byte_order, entry) != Some(tag));
+            continue;
+        };
+        let entry = entry_of(&mut entries, byte_order, tag, ASCII_TYPE);
+        // why: Photoshop's resources keep the type they have; the others are text whatever an
+        // earlier writer called them
+        if tag != PHOTOSHOP_TAG {
+            set_type(entry, byte_order, ASCII_TYPE);
+        }
+        match value.len() as u64 > INLINE_VALUE_BYTES {
+            true => {
+                let offset = append_on_an_even_offset(&mut appended, old_length, value);
+                point_entry_at(entry, byte_order, value.len(), offset)?;
+            }
+            false => set_inline_value(entry, byte_order, value)?,
+        }
+    }
 
     let directory_offset = append_on_an_even_offset(&mut appended, old_length, &[]);
     let count = u16::try_from(entries.len()).map_err(|_| MetaError::TiffDirectoryDamaged)?;
@@ -285,25 +335,37 @@ fn append_on_an_even_offset(appended: &mut Vec<u8>, old_length: u64, block: &[u8
     offset
 }
 
-fn point_entry_at(
+// The entry of `tag`, which is added with `type_if_new` when the directory has none: in tag order,
+// as TIFF 6.0 asks, without moving the entries already there.
+fn entry_of(
     entries: &mut Vec<Entry>,
     byte_order: Endian,
     tag: u16,
-    length: usize,
-    offset: u64,
-) -> Result<()> {
-    debug_assert!(
-        length as u64 > INLINE_VALUE_BYTES,
-        "a block never fits an entry"
-    );
+    type_if_new: u16,
+) -> &mut Entry {
     let position = entries
         .iter()
         .position(|entry| tag_of(byte_order, entry) == Some(tag));
     let position = position.unwrap_or_else(|| {
-        entries.push(new_entry(byte_order, tag));
-        entries.len() - 1
+        let mut entry = [0; ENTRY_BYTES];
+        entry[..ENTRY_TYPE_POSITION].copy_from_slice(&byte_order.u16_bytes(tag));
+        set_type(&mut entry, byte_order, type_if_new);
+        let in_order = entries
+            .iter()
+            .position(|other| tag_of(byte_order, other) > Some(tag))
+            .unwrap_or(entries.len());
+        entries.insert(in_order, entry);
+        in_order
     });
-    let entry = &mut entries[position];
+    &mut entries[position]
+}
+
+fn set_type(entry: &mut Entry, byte_order: Endian, type_code: u16) {
+    entry[ENTRY_TYPE_POSITION..ENTRY_VALUE_COUNT_POSITION]
+        .copy_from_slice(&byte_order.u16_bytes(type_code));
+}
+
+fn set_value_count(entry: &mut Entry, byte_order: Endian, length: usize) -> Result<()> {
     let type_code = [entry[ENTRY_TYPE_POSITION], entry[ENTRY_TYPE_POSITION + 1]];
     let bytes_each = type_bytes(byte_order.u16_from(type_code)).unwrap_or(1);
     if !(length as u64).is_multiple_of(bytes_each) {
@@ -311,28 +373,29 @@ fn point_entry_at(
     }
     let count =
         u32::try_from(length as u64 / bytes_each).map_err(|_| MetaError::TooLargeForTiff)?;
-    let offset = u32::try_from(offset).map_err(|_| MetaError::TooLargeForTiff)?;
     entry[ENTRY_VALUE_COUNT_POSITION..ENTRY_VALUE_POSITION]
         .copy_from_slice(&byte_order.u32_bytes(count));
+    Ok(())
+}
+
+fn point_entry_at(entry: &mut Entry, byte_order: Endian, length: usize, offset: u64) -> Result<()> {
+    debug_assert!(
+        length as u64 > INLINE_VALUE_BYTES,
+        "a shorter value sits in the entry"
+    );
+    set_value_count(entry, byte_order, length)?;
+    let offset = u32::try_from(offset).map_err(|_| MetaError::TooLargeForTiff)?;
     entry[ENTRY_VALUE_POSITION..].copy_from_slice(&byte_order.u32_bytes(offset));
     Ok(())
 }
 
-fn new_entry(byte_order: Endian, tag: u16) -> Entry {
-    let mut entry = [0; ENTRY_BYTES];
-    entry[..ENTRY_TYPE_POSITION].copy_from_slice(&byte_order.u16_bytes(tag));
-    entry[ENTRY_TYPE_POSITION..ENTRY_VALUE_COUNT_POSITION]
-        .copy_from_slice(&byte_order.u16_bytes(BYTE_TYPE));
-    entry
-}
-
-fn set_inline_short(entries: &mut [Entry], byte_order: Endian, tag: u16, value: u16) {
-    for entry in entries {
-        if tag_of(byte_order, entry) == Some(tag) {
-            entry[ENTRY_VALUE_POSITION..ENTRY_VALUE_POSITION + 2]
-                .copy_from_slice(&byte_order.u16_bytes(value));
-        }
-    }
+fn set_inline_value(entry: &mut Entry, byte_order: Endian, value: &[u8]) -> Result<()> {
+    debug_assert!(value.len() as u64 <= INLINE_VALUE_BYTES);
+    set_value_count(entry, byte_order, value.len())?;
+    let field = &mut entry[ENTRY_VALUE_POSITION..];
+    field.fill(0);
+    field[..value.len()].copy_from_slice(value);
+    Ok(())
 }
 
 /// Until the header is rewritten the old metadata is in force, so any failure before that leaves

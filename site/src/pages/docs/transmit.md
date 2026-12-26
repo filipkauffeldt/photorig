@@ -24,7 +24,7 @@ Open **Settings → Upload** and click **Add** next to **Destinations**.
 | Directory | Remote folder path, such as `/incoming`. |
 | Passive | Uses passive mode for FTP and FTPS transfers (enabled by default). |
 | Auto-send tagged | Automatically queues photos for this preset as soon as you tag them. |
-| XMP sidecar | Uploads matching `.xmp` sidecar files alongside photos. A metadata template goes into a copy of a DNG instead of into a sidecar. |
+| XMP sidecar | Uploads matching `.xmp` sidecar files alongside photos. A metadata template goes into a copy of a DNG or TIFF instead of into a sidecar. |
 
 Click **Test** to verify the connection before saving.
 
