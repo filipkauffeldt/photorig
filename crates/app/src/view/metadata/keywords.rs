@@ -4,6 +4,7 @@ use rune_kit::{Placement, popover};
 use super::Panel;
 use super::fields::{input_box, single_line_input};
 use crate::metadata::{Field, Shared, shared_keywords};
+use crate::panels::PanelEdge;
 use crate::state::State;
 use crate::theme::{colors, kit, size, space, type_};
 use crate::view::chips::{chip, chip_row, removable_chip};
@@ -61,7 +62,8 @@ pub(in crate::view) fn keyword_suggestions(state: &State) -> Option<El> {
         });
     let surface = col()
         .key("keyword-suggestions")
-        .w(size::KEYWORD_SUGGESTIONS)
+        .w(state.window.panels.length_of(PanelEdge::Metadata) - 2.0 * space::XL)
+        .px(space::XS)
         .py(space::XS)
         .preserve_focus_on_press(true)
         .hit()
@@ -88,7 +90,8 @@ fn suggestion_row(position: usize, keyword: String, selected: bool) -> El {
         .label(keyword.clone())
         .w_full()
         .h(size::KEYWORD_SUGGESTION_ROW)
-        .px(space::M)
+        .center_y()
+        .px(space::M - space::XS)
         .radius(size::CHIP_RADIUS)
         .fill(fill)
         .hover_fill(colors().hover)
