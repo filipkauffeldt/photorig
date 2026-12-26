@@ -171,4 +171,4 @@ The first run downloads NSIS and writes `target\release\photorig-dev_0.0.0-dev_x
 
 ## License
 
-Code and documentation are licensed under [GPL-3.0-or-later](LICENSE). The photographs and screenshots in `site/public/screenshot.png`, `site/public/screenshot.webp`, and `site/public/og.png` are excluded from the GPL license and remain Copyright © 2026 Filip Kauffeldt, All rights reserved (see [site/COPYRIGHT](site/COPYRIGHT)). Third-party licenses are in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).
+Code and documentation are licensed under [GPL-3.0-or-later](LICENSE). The PhotoRig name, logos, and icons are not granted under the GPL; see [TRADEMARKS.md](TRADEMARKS.md). The photographs and screenshots in `site/public/screenshot.png`, `site/public/screenshot.webp`, and `site/public/og.png` are excluded from the GPL license and remain Copyright © 2026 Filip Kauffeldt, All rights reserved (see [site/COPYRIGHT](site/COPYRIGHT)). Third-party licenses are in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).
