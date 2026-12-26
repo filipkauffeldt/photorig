@@ -5,7 +5,7 @@ use rune::{El, ScrollSpec, Tx, col, row, spacer, text};
 use crate::state::{EditorStep, State, TemplateChoice, TemplateEditor};
 use crate::template_name::template_name;
 use crate::theme::{colors, size, space, type_};
-use crate::view::overlay_scroll::overlay_scrolled;
+use crate::view::overlay_scroll::scrolled_into_margin;
 
 pub(super) fn template_list(editor: &TemplateEditor) -> El {
     let new_template = entry(
@@ -25,7 +25,6 @@ pub(super) fn template_list(editor: &TemplateEditor) -> El {
         .map(|(position, choice)| template_entry(editor, position, choice));
     let entries = col()
         .key("editor-templates")
-        .w_full()
         .grow(1.0)
         .min_h(0.0)
         .gap(space::XXS)
@@ -37,12 +36,12 @@ pub(super) fn template_list(editor: &TemplateEditor) -> El {
     col()
         .w(size::DIALOG_TABS)
         .h_full()
-        .px(space::M)
+        .px(space::L)
         .py(space::L)
         .gap(space::S)
         .fill(colors().base)
         .child(title_row())
-        .child(overlay_scrolled(entries))
+        .child(scrolled_into_margin(entries))
 }
 
 fn title_row() -> El {

@@ -307,6 +307,7 @@ pub(crate) mod size {
     pub(crate) const SCROLLBAR_MIN_THUMB: f32 = 28.0;
     pub(crate) const SCROLLBAR_TRACK_INSET: f32 = 6.0;
     pub(crate) const SCROLLBAR_HOVER_ZONE: f32 = 16.0;
+    pub(crate) const SCROLLBAR_GUTTER: f32 = 10.0;
     pub(crate) const SCROLLBAR_HOLD: std::time::Duration = std::time::Duration::from_millis(750);
     pub(crate) const HAIRLINE: f32 = 1.0;
     pub(crate) const CROP_LINE: f32 = 1.0;

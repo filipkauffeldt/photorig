@@ -18,7 +18,7 @@ use crate::state::{
 };
 use crate::theme::{colors, kit, size, space, type_};
 use crate::upload::{finished_over_total, sending_fraction};
-use crate::view::overlay_scroll::overlay_scrolled;
+use crate::view::overlay_scroll::{overlay_scrolled, scrolled_into_margin};
 
 const FOLDER_ROWS_ALWAYS_SHOWN: usize = 3;
 
@@ -215,7 +215,6 @@ fn recent_folder_list(parts: &FolderListParts) -> Option<El> {
         .map(|(position, folder)| recent_folder_row(parts, position, folder));
     let list = col()
         .key(FOLDER_LIST)
-        .w_full()
         .gap(space::XXS)
         .shrink()
         .min_h(height_of_rows(row_count.min(FOLDER_ROWS_ALWAYS_SHOWN)))
@@ -224,7 +223,7 @@ fn recent_folder_list(parts: &FolderListParts) -> Option<El> {
         })
         .children(all)
         .children(rows);
-    (!parts.folder_list.rows().is_empty()).then(|| overlay_scrolled(list))
+    (!parts.folder_list.rows().is_empty()).then(|| scrolled_into_margin(list))
 }
 
 fn height_of_rows(row_count: usize) -> f32 {

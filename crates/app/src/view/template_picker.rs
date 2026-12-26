@@ -6,7 +6,7 @@ use crate::state::{
 };
 use crate::template_name::template_name;
 use crate::theme::{colors, kit, size, space, type_};
-use crate::view::overlay_scroll::overlay_scrolled;
+use crate::view::overlay_scroll::scrolled_into_margin;
 
 const MOST_ROWS_SHOWN: usize = 8;
 
@@ -21,7 +21,7 @@ pub(super) fn template_dialog(metadata_tools: &MetadataTools) -> El {
         .border(size::HAIRLINE, colors().line_strong)
         .radius(size::SHEET_RADIUS)
         .child(title_row(metadata_tools))
-        .child(overlay_scrolled(choices(metadata_tools)))
+        .child(scrolled_into_margin(choices(metadata_tools)))
         .child(browse_row())
 }
 
@@ -40,7 +40,6 @@ fn title_row(metadata_tools: &MetadataTools) -> El {
 fn choices(metadata_tools: &MetadataTools) -> El {
     let list = col()
         .key("template-list")
-        .w_full()
         .max_h(MOST_ROWS_SHOWN as f32 * size::CARD_ROW)
         .scroll(ScrollSpec {
             stick_bottom: false,

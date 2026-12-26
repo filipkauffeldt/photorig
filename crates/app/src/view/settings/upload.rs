@@ -12,7 +12,7 @@ use crate::state::{
 };
 use crate::theme::{self, colors, kit, size, space, type_};
 use crate::view::chips::chip;
-use crate::view::overlay_scroll::overlay_scrolled;
+use crate::view::overlay_scroll::scrolled_into_margin;
 use crate::view::problem::problem_line;
 use crate::view::send_options::{group_title, if_exists_row, operations_rows, transmit_rows};
 use crate::view::stops::{segment_stops, switch_stop, typing_stop};
@@ -27,17 +27,15 @@ const SIGN_INS: [SignInChoice; 3] = [
 ];
 
 pub(super) fn upload_settings(uploads_ui: &UploadsUi, window: &SettingsWindow) -> El {
-    overlay_scrolled(
+    scrolled_into_margin(
         col()
             .key("upload-settings")
-            .w_full()
             .grow(1.0)
             .min_h(0.0)
             .scroll(ScrollSpec {
                 stick_bottom: false,
             })
             .gap(space::M)
-            .pr(space::M)
             .child(setting_row("Destinations", add_preset_button()))
             .children(
                 uploads_ui

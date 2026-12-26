@@ -8,7 +8,7 @@ use super::send_options::{
 use crate::send::Transmit;
 use crate::state::{Browsing, DraftSlot, State, UploadDialog, UploadsUi};
 use crate::theme::{colors, kit, size, space, type_};
-use crate::view::overlay_scroll::overlay_scrolled;
+use crate::view::overlay_scroll::scrolled_into_margin;
 
 const SLOT: DraftSlot = DraftSlot::UploadDialog;
 
@@ -16,10 +16,8 @@ pub(super) fn upload_dialog(state: &State, dialog: &UploadDialog, popups: &mut V
     let (width, height) = size::UPLOAD_DIALOG;
     let options = col()
         .key("upload-options")
-        .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .pr(size::HAIRLINE)
         .pb(space::M)
         .scroll(ScrollSpec {
             stick_bottom: false,
@@ -55,7 +53,7 @@ pub(super) fn upload_dialog(state: &State, dialog: &UploadDialog, popups: &mut V
         .px(space::XXL)
         .gap(space::M)
         .child(dialog_header("Upload", "close-upload"))
-        .child(overlay_scrolled(options));
+        .child(scrolled_into_margin(options));
     col()
         .key("upload-dialog")
         .size(width, height)

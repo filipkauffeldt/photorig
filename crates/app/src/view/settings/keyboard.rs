@@ -6,7 +6,7 @@ use crate::action_names::{NAMED_ACTIONS, action_name};
 use crate::keys::Keys;
 use crate::state::{Capture, Notices, SettingsWindow, State};
 use crate::theme::{colors, kit, size, space, type_};
-use crate::view::overlay_scroll::overlay_scrolled;
+use crate::view::overlay_scroll::scrolled_into_margin;
 use crate::view::stops::{ringed, typing_stop};
 
 pub(super) fn keyboard_settings(keys: &Keys, notices: &Notices, window: &SettingsWindow) -> El {
@@ -21,10 +21,9 @@ pub(super) fn keyboard_settings(keys: &Keys, notices: &Notices, window: &Setting
         .gap(space::M)
         .child(toolbar(window))
         .children(keymap_notes(keys, notices))
-        .child(overlay_scrolled(
+        .child(scrolled_into_margin(
             col()
                 .key("bindings")
-                .w_full()
                 .grow(1.0)
                 .min_h(0.0)
                 .scroll(ScrollSpec {
