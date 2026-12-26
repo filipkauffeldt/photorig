@@ -52,7 +52,7 @@ fn drag_sidebar_edge(app: &mut Harness, distance: f32) {
     app.settle();
 }
 
-fn tooltip_over(app: &mut Harness, (x, y): (f32, f32)) -> Option<String> {
+pub(super) fn tooltip_over(app: &mut Harness, (x, y): (f32, f32)) -> Option<String> {
     app.runtime.pointer_move(0.0, 0.0);
     app.settle();
     app.runtime.pointer_move(x, y);
