@@ -68,6 +68,7 @@ pub(crate) enum FileKind {
     Dng,
     Tiff,
     Photoshop,
+    Png,
 }
 
 impl FileKind {
@@ -76,6 +77,7 @@ impl FileKind {
             "dng" => Some(Self::Dng),
             "tif" | "tiff" => Some(Self::Tiff),
             "psd" | "psb" => Some(Self::Photoshop),
+            "png" => Some(Self::Png),
             _ => None,
         }
     }
@@ -147,6 +149,8 @@ impl HeldBlocks {
                 .iim_block
                 .as_deref()
                 .or_else(|| self.iim_among_photoshop_resources()),
+            // why: Adobe keeps no IPTC block in a PNG
+            FileKind::Png => None,
         }
     }
 

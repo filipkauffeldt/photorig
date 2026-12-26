@@ -2274,8 +2274,10 @@ name = "photorig-meta"
 version = "0.0.0-dev"
 dependencies = [
  "chrono",
+ "crc32fast",
  "encoding_rs",
  "fs4",
+ "miniz_oxide 0.8.9",
  "photorig-core",
  "photorig-preview",
  "quick-xml",

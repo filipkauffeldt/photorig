@@ -28,6 +28,7 @@ mod photo;
 mod photomechanic;
 #[cfg(test)]
 mod photomechanic_tests;
+mod png;
 mod psd;
 mod psir;
 #[cfg(test)]

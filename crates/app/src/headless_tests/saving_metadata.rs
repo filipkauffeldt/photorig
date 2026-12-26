@@ -11,7 +11,7 @@ use crate::facts::tests::dng_stating_only_its_orientation;
 use crate::metadata::{
     EditedPhotos, MemoryStore, MetadataStore, ReadMetadata, SaveWave, SidecarStore,
 };
-use crate::picture_file::tests::{grey_psd_of, grey_tiff_of};
+use crate::picture_file::tests::{grey_psd_of, grey_tiff_of, png_of};
 use crate::shooting_info::tests::raw_with_recorded_size_and_previews;
 use crate::state::Overlay;
 use crate::work_gate::WorkGate;
@@ -267,19 +267,21 @@ fn shown_picture_is_upright(app: &Harness) -> bool {
 }
 
 #[test]
-fn the_large_picture_of_a_dng_tiff_or_psd_comes_back_after_each_turn() {
+fn the_large_picture_of_a_dng_tiff_psd_or_png_comes_back_after_each_turn() {
     let dng = raw_with_recorded_size_and_previews(1, (600, 400), &[&grey_jpeg(600, 400)]);
     let tiff = grey_tiff_of(600, 400, 128);
     let dngs = (["a.DNG", "b.DNG"], &dng);
     let tiffs = (["a.tif", "b.tif"], &tiff);
     let exif = dng_stating_only_its_orientation(1);
     let psd = grey_psd_of(600, 400, 128, Some(&exif));
+    let png = png_of((600, 400), &[128], None, Some(&exif));
     for ((names, picture), keys_to_the_view) in [
         (dngs, "e"),
         (dngs, "ez"),
         (dngs, "v"),
         (tiffs, "e"),
         ((["a.psd", "b.psd"], &psd), "e"),
+        ((["a.png", "b.png"], &png), "e"),
     ] {
         let folder = dated_landscapes(names, picture);
         let mut app = open(&folder);
