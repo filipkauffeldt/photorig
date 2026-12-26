@@ -14,7 +14,7 @@ use crate::theme::{colors, kit, size, space, type_};
 use crate::view::overlay_scroll::overlay_scrolled;
 use crate::view_text::byte_size_text;
 
-pub(crate) use fields::ingest_fields;
+pub(crate) use fields::{TypesAndLock, ingest_fields};
 
 const MOST_FOLDERS_NAMED: usize = 8;
 
@@ -32,8 +32,7 @@ pub(super) fn ingest_dialog(state: &State) -> El {
         .child(title_row())
         .child(overlay_scrolled(card_list(&state.ingest)))
         .child(add_folder_row())
-        .child(el().w_full().h(size::HAIRLINE).fill(colors().line))
-        .child(ingest_fields(state))
+        .child(ingest_fields(state, TypesAndLock::SharedRow))
         .child(start_row(state))
 }
 

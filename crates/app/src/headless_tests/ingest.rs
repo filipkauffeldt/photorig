@@ -1709,6 +1709,34 @@ fn the_card_list_ends_under_its_last_card() {
     assert_eq!(list_top + list_height, row_top + row_height);
 }
 
+#[test]
+fn a_card_stays_listed_in_a_short_window_with_rename_on() {
+    let shoot = Shoot::new();
+    let card = shoot.card("A", &[("a1.NEF", 1)]);
+    let options = Options {
+        synthetic_count: 5,
+        ..Options::default()
+    };
+    let mut app = launch_in_a_window(options, tempfile::tempdir().unwrap(), SHORT_WINDOW);
+    let destination = shoot.destination();
+    app.runtime
+        .update(|state, _| state.ingest.options.destination = Some(destination));
+    app.command_key('g');
+    add_folder_as_card(&mut app, card);
+    wait_for_first_file_of_every_card(&mut app);
+
+    app.click("rename-toggle");
+
+    let [.., list_height] = rect_of(&app, "card-list");
+    let [.., row_height] = rect_of(&app, "card0");
+    assert!(
+        list_height >= row_height,
+        "the card list is {list_height} high"
+    );
+    assert!(app.shows("landing-line"));
+    assert_inside_window("start-ingest", rect_of(&app, "start-ingest"));
+}
+
 // A TIFF whose Exif directory carries the body serial number (tag 0xA431, ASCII).
 fn nef_from_camera(serial: &str) -> Vec<u8> {
     const EXIF_DIRECTORY_AT: u32 = 8 + 2 + 12 + 4;
