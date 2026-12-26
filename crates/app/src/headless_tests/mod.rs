@@ -433,6 +433,7 @@ impl Harness {
     fn choose_sort(&mut self, item: &str) {
         self.click("sort");
         self.click(item);
+        self.press(rune::Key::Escape);
     }
 
     fn click_view(&mut self, name: &str) {

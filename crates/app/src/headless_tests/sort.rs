@@ -109,7 +109,7 @@ fn the_sort_menu_lists_capture_time_and_filename_before_a_separator_and_the_mark
 }
 
 #[test]
-fn picking_an_order_in_the_menu_sorts_closes_the_menu_and_remembers_it() {
+fn picking_an_order_in_the_menu_sorts_and_remembers_it() {
     let folder = five_photos_taken_in_reverse_name_order();
     let mut app = open(&folder);
     assert_eq!(
@@ -123,7 +123,6 @@ fn picking_an_order_in_the_menu_sorts_closes_the_menu_and_remembers_it() {
         app.visible_names(),
         ["a.jpg", "b.jpg", "c.jpg", "d.jpg", "e.jpg"]
     );
-    assert!(!app.shows("sort-filename"));
     assert!(app.saved_settings().contains("sort = \"filename\""));
     app.click("sort");
     assert_eq!(items_with_a_check(&app), ["sort-filename"]);
@@ -146,7 +145,6 @@ fn picking_reverse_order_reverses_the_grid_keeps_the_active_photo_and_saves_the_
     assert_eq!(app.selected(), [index_of(&app, "a.jpg")]);
     assert!(app.state().settings.general.reverse_sort);
     assert!(app.saved_settings().contains("reverse_sort = true"));
-    assert!(!app.shows("sort-reverse-order"));
     assert_eq!(
         sort_button_label(&app).as_deref(),
         Some("Capture time, reversed")
@@ -157,12 +155,32 @@ fn picking_reverse_order_reverses_the_grid_keeps_the_active_photo_and_saves_the_
         ["sort-capture-time", "sort-reverse-order"]
     );
     app.click("sort-filename");
-    assert!(!app.shows("sort-filename"));
     assert!(app.state().settings.general.reverse_sort);
     assert_eq!(
         app.visible_names(),
         ["e.jpg", "d.jpg", "c.jpg", "b.jpg", "a.jpg"]
     );
+}
+
+#[test]
+fn the_sort_menu_stays_open_while_picking_and_closes_on_a_click_elsewhere() {
+    for elsewhere in ["sort", "footer", "c0"] {
+        let mut app = synthetic(12);
+        app.click("sort");
+
+        app.click("sort-filename");
+        app.click("sort-reverse-order");
+        assert_eq!(
+            items_with_a_check(&app),
+            ["sort-filename", "sort-reverse-order"]
+        );
+        app.click("sort-reverse-order");
+        app.click("sort-rating");
+        assert_eq!(items_with_a_check(&app), ["sort-rating"]);
+
+        app.click(elsewhere);
+        assert!(!app.shows("sort-rating"), "{elsewhere}");
+    }
 }
 
 #[test]

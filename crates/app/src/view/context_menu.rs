@@ -244,9 +244,9 @@ pub(super) fn sort_menu_layer(settings: &Settings, menus: &Menus) -> Vec<El> {
         MenuItem::new("Reverse order")
             .key("sort-reverse-order")
             .checked(settings.general.reverse_sort)
+            .close_on_select(false)
             .on_select_tx(|state: &mut State, transaction: &mut Tx| {
                 transaction.instant();
-                state.menus.close_sort_menu();
                 state.toggle_reverse_sort(transaction);
             }),
     );
@@ -258,9 +258,9 @@ fn sort_item(checked: bool, sort: SortOrder) -> MenuItem {
     MenuItem::new(sort.name())
         .key(sort_item_key(sort))
         .checked(checked)
+        .close_on_select(false)
         .on_select_tx(move |state: &mut State, transaction: &mut Tx| {
             transaction.instant();
-            state.menus.close_sort_menu();
             state.sort_by(sort, transaction);
         })
 }
