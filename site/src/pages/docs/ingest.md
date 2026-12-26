@@ -25,7 +25,7 @@ PhotoRig leaves proxy clips, XML files, and other card folders untouched, and co
 
 ## Ingest options
 
-Default ingest settings are remembered between sessions and can also be edited in **Settings → Ingest**.
+Default ingest settings are grouped under **Where**, **Which files**, and **After copying**, are remembered between sessions, and can also be edited in **Settings → Ingest**.
 
 | Option | Description |
 | --- | --- |
@@ -90,7 +90,7 @@ When ingest finishes, the summary reports copied, skipped, missing, and failed f
 
 ## Watched folders
 
-To ingest tethered or camera-FTP shots as they arrive, add the folder in the Ingest dialog, check **Watch**, and click **Ingest**. PhotoRig copies existing files first and keeps watching with the same options until you stop it from the left sidebar.
+To ingest tethered or camera-FTP shots as they arrive, add the folder in the Ingest dialog, toggle **Watch** at the end of its row, and click **Ingest**. PhotoRig copies existing files first and keeps watching with the same options until you stop it from the left sidebar.
 
 - **Waits for complete files:** PhotoRig waits until incoming files finish writing before copying them and ignores temporary upload files.
 - **Pairs and videos:** RAW, JPEG, and voice memo files that arrive separately receive the same filename, and slow video transfers do not block photos.

@@ -79,22 +79,26 @@ Marks write immediately to XMP sidecars for RAW files and into JPEG and DNG file
 | Clear color label | <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="0" data-mac="0">0</kbd> |
 | Rotate left / right | <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="←" data-mac="←">←</kbd> / <kbd data-windows="→" data-mac="→">→</kbd> |
 
-Rejecting a photo clears its star rating, and giving a rejected photo a star rating removes the rejection. Rejected photos appear dimmed in the grid and filmstrip and save as `xmp:Rating="-1"`, matching Lightroom, Bridge, and Capture One.
+Rejecting a photo clears its star rating, and giving a rejected photo a star rating removes the rejection. Tagged and rejected photos appear with flags (an outlined flag appears when pointing at an untagged photo), and rejected photos appear dimmed in the grid and filmstrip and save as `xmp:Rating="-1"`, matching Lightroom, Bridge, and Capture One.
 
-Turn on **Auto-advance** in the footer or in **Settings → General → Auto-advance** to step to the next photo automatically after tagging, rating, or labeling a single photo.
+Toggle the **Auto-advance** icon in the bottom bar (or **Settings → General → Auto-advance**) to step to the next photo automatically after tagging, rating, or labeling a single photo.
 
 ## Filtering, sorting, and search
 
-The header filter bar has three groups: **Tags**, **Stars** (rejected and 0 to 5), and **Color labels** (including unlabeled). PhotoRig shows photos that match the checked options across all active groups. Click a group's icon to disable that group temporarily without losing its checkboxes.
+The header filter bar shows three flags (**Tagged**, **Untagged**, and **Rejected**), five **stars**, the **color labels** (including unlabeled), and the funnel button:
+
+- **Click** a flag or color to show only that one; click it again to clear. Hold <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> and click to add another, or **right-click** to hide it (shown with a slash).
+- **Click a star** for that rating and up, or **right-click a star** for photos with fewer stars (including unrated and rejected). Exact ratings and unrated are in the funnel popover.
+- A star filter leaves rejected photos out unless **Rejected** is also picked.
 
 Quick filter shortcuts:
 
 - <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="Shift" data-mac="⇧">Shift</kbd> <kbd data-windows="T" data-mac="T">T</kbd> shows tagged photos only
 - <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="Shift" data-mac="⇧">Shift</kbd> <kbd data-windows="R" data-mac="R">R</kbd> shows rated photos only
-- <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="Shift" data-mac="⇧">Shift</kbd> <kbd data-windows="Backspace" data-mac="⌫">Backspace</kbd> clears all mark and detail filters
+- <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="Shift" data-mac="⇧">Shift</kbd> <kbd data-windows="Backspace" data-mac="⌫">Backspace</kbd> clears all mark and detail filters (**Clear filters**)
 
 Click any camera model under **Cameras** in the left sidebar to filter to that body, and click again to clear. Press <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="F" data-mac="F">F</kbd> to filter the view by filename, caption, or keywords (case-insensitive).
 
-Click the funnel button beside the header filters (or **Filter** in a narrow window) to filter by **lens**, **ISO** range, capture **time** range (such as `14:30` or `2026-12-01 14:30`), or **No caption**.
+Click the funnel button beside the header filters (or **Filter** in a narrow window) to filter by **exact star ratings**, **lens**, **ISO** range, capture **time** range (such as `14:30` or `2026-12-01 14:30`), or **No caption**.
 
-Change the sort order (**Capture time**, **Filename**, **Rating**, **Label**, or **Tagged**) from the header sort menu or **Settings → General**, and toggle **Reverse order** in either place to flip the direction.
+Click the sort icon in the header (or open **Settings → General**) to change the sort order (**Capture time**, **Filename**, **Rating**, **Label**, or **Tagged**) and toggle **Reverse order**. The sort menu stays open while you switch orders.

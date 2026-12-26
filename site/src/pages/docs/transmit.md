@@ -55,7 +55,7 @@ On cameras that embed smaller RAW previews (such as the Sony α7 III, α9 II, an
 - Press <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="U" data-mac="U">U</kbd> to send the current selection immediately to your default destination.
 - Press <kbd data-windows="Ctrl" data-mac="⌘">Ctrl</kbd> <kbd data-windows="Alt" data-mac="⌥">Alt</kbd> <kbd data-windows="U" data-mac="U">U</kbd> to open the Upload dialog, choose a destination preset, or adjust sending options for the current batch.
 
-Thumbnails show queued, failed, and sent badges matching the **Sent**, **Unsent**, and **Failed** filters. Open **Uploads** in the left sidebar to track progress, retry failed transfers (**Retry** or **Retry all**), or cancel items. If a server is unreachable or busy, uploads wait and resume automatically once it responds, even after restarting PhotoRig.
+Thumbnails show queued, failed, and sent badges matching the **Sent**, **Unsent**, and **Failed** filters. Open **Uploads** in the left sidebar to track progress, retry failed transfers (with a row's retry icon or **Retry all**), or cancel items. Completed uploads stay dimmed with a checkmark. If a server is unreachable or busy, uploads wait and resume automatically once it responds, even after restarting PhotoRig.
 
 You can rename or move photos while they upload without breaking queued transfers; deleting a photo cancels its pending uploads. Retrying uses your preset's current server settings and credentials while keeping the original remote path and filename.
 
