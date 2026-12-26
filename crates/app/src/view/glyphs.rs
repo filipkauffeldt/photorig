@@ -113,3 +113,21 @@ pub(super) static FILTER: Icon = Icon {
     view: 16.0,
     body: r#"<path d="M2.5 3.5H13.5L9.4 8.3V12.2L6.6 13.5V8.3L2.5 3.5Z" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor"/>"#,
 };
+
+pub(super) static ROTATE_LEFT: Icon = Icon {
+    name: "rotate-left",
+    view: 16.0,
+    body: r#"<path d="M2.5 8A5.5 5.5 0 1 0 8 2.5C6.45 2.5 4.97 3.12 3.86 4.19L2.5 5.55M2.5 2.5V5.55H5.55" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor"/>"#,
+};
+
+pub(super) static ROTATE_RIGHT: Icon = Icon {
+    name: "rotate-right",
+    view: 16.0,
+    body: r#"<path d="M13.5 8A5.5 5.5 0 1 1 8 2.5C9.55 2.5 11.03 3.12 12.14 4.19L13.5 5.55M13.5 2.5V5.55H10.45" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor"/>"#,
+};
+
+pub(super) static PASTE: Icon = Icon {
+    name: "paste",
+    view: 16.0,
+    body: r#"<path d="M5.5 3H3.5V14H12.5V3H10.5M5.5 2H10.5V4.5H5.5Z" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor"/>"#,
+};

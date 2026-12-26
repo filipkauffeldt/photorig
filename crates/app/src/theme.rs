@@ -530,6 +530,8 @@ pub(crate) mod space {
     pub(crate) const L: f32 = 10.0;
     pub(crate) const XL: f32 = 16.0;
     pub(crate) const XXL: f32 = 18.0;
+    // Rune's left padding before a menu row's text.
+    pub(crate) const MENU_TEXT: f32 = 12.0;
 }
 
 pub(crate) mod type_ {

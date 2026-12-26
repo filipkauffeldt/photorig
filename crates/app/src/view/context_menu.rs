@@ -1,12 +1,13 @@
 use std::path::Path;
 
 use photorig_core::{Action, ColorLabel, Rating};
-use rune::{El, Tx, el, icon, row};
+use rune::{El, Icon, Tx, el, icon, row, spacer, text};
+use rune_kit::glyphs as kit_glyphs;
 use rune_kit::{Menu, MenuItem, Placement};
 
 use super::glyphs as view_glyphs;
 use super::mark_filters::{divider, option_mark};
-use super::marks::{LABELS, MOST_STARS};
+use super::marks::{CROP, LABELS, MOST_STARS};
 use crate::action_names::action_name;
 use crate::saved_filters::label_name;
 use crate::settings::{Settings, SortOrder};
@@ -65,24 +66,8 @@ pub(super) fn photo_menu_layer(state: &State) -> Vec<El> {
             Action::ApplyTemplate,
         ))
         .separator_keyed("menu-metadata-sep")
-        .item(
-            action_item("menu-rotate-left", "Rotate left", Action::RotateLeft)
-                .disabled(!can_rotate),
-        )
-        .item(
-            action_item("menu-rotate-right", "Rotate right", Action::RotateRight)
-                .disabled(!can_rotate),
-        )
-        .item(action_item("menu-crop", "Crop", Action::Crop).disabled(!can_crop))
-        .item(action_item("menu-copy-crop", "Copy crop", Action::CopyCrop).disabled(!can_crop))
-        .item(
-            command_item("menu-paste-crop", "Paste crop", |state, transaction| {
-                // why: the menu is about the selected photos, also over the open crop tool.
-                state.keep_open_crop();
-                state.apply(Action::PasteCrop, transaction);
-            })
-            .disabled(!state.cropping.clipboard.holds_a_crop()),
-        )
+        .custom(rotate_row(can_rotate))
+        .custom(crop_row(can_crop, state.cropping.clipboard.holds_a_crop()))
         .separator_keyed("menu-rotate-sep")
         .item(action_item(
             "menu-open-in-editor",
@@ -423,8 +408,85 @@ fn label_row(shared: Option<ColorLabel>) -> El {
         .child(choosable(clear, run_mark(Mark::ClearLabel)).child(ring))
 }
 
+fn rotate_row(can_rotate: bool) -> El {
+    let rotations = [
+        action_cell(
+            "menu-rotate-left",
+            "Rotate left",
+            &view_glyphs::ROTATE_LEFT,
+            can_rotate,
+            run_action(Action::RotateLeft),
+        ),
+        action_cell(
+            "menu-rotate-right",
+            "Rotate right",
+            &view_glyphs::ROTATE_RIGHT,
+            can_rotate,
+            run_action(Action::RotateRight),
+        ),
+    ];
+    named_cell_row("menu-rotate", "Rotate", can_rotate, rotations)
+}
+
+fn crop_row(can_crop: bool, holds_a_crop: bool) -> El {
+    let crops = [
+        action_cell(
+            "menu-crop",
+            "Crop",
+            &CROP,
+            can_crop,
+            run_action(Action::Crop),
+        ),
+        action_cell(
+            "menu-copy-crop",
+            "Copy crop",
+            &kit_glyphs::COPY,
+            can_crop,
+            run_action(Action::CopyCrop),
+        ),
+        action_cell(
+            "menu-paste-crop",
+            "Paste crop",
+            &view_glyphs::PASTE,
+            holds_a_crop,
+            paste_crop,
+        ),
+    ];
+    named_cell_row("menu-crop-row", "Crop", can_crop || holds_a_crop, crops)
+}
+
+fn paste_crop(state: &mut State, transaction: &mut Tx) {
+    transaction.instant();
+    state.menus.close_photo_menu();
+    // why: the menu is about the selected photos, also over the open crop tool.
+    state.keep_open_crop();
+    state.apply(Action::PasteCrop, transaction);
+}
+
 fn cell_row(key: &'static str) -> El {
     row().key(key).h(size::MENU_ROW).px(space::S).center_y()
+}
+
+fn named_cell_row(
+    key: &'static str,
+    name: &'static str,
+    any_enabled: bool,
+    cells: impl IntoIterator<Item = El>,
+) -> El {
+    let title = text(name)
+        .font(kit().ty.ui_compact)
+        .color(kit().c.text_base)
+        .opacity(enabled_opacity(any_enabled));
+    row()
+        .key(key)
+        .h(size::MENU_ROW)
+        .pl(space::MENU_TEXT)
+        .pr(space::S)
+        .gap(space::XS)
+        .center_y()
+        .child(title)
+        .child(spacer())
+        .children(cells)
 }
 
 fn menu_cell(key: impl Into<String>, role: &'static str) -> El {
@@ -458,6 +520,31 @@ fn toggle_cell(
         false => cell,
     };
     choosable(cell, toggle)
+}
+
+fn action_cell(
+    key: &'static str,
+    name: &'static str,
+    glyph: &'static Icon,
+    enabled: bool,
+    choose: impl Fn(&mut State, &mut Tx) + 'static,
+) -> El {
+    let cell = menu_cell(key, "menuitem")
+        .label(name)
+        .help(name)
+        .child(icon(glyph, size::ICON).color(kit().c.text_base))
+        .opacity(enabled_opacity(enabled));
+    match enabled {
+        true => choosable(cell, choose),
+        false => cell.disabled(true),
+    }
+}
+
+fn enabled_opacity(enabled: bool) -> f32 {
+    match enabled {
+        true => 1.0,
+        false => size::DISABLED,
+    }
 }
 
 fn run_mark(mark: Mark) -> impl Fn(&mut State, &mut Tx) {
