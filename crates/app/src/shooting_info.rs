@@ -164,7 +164,7 @@ fn corrected_or_camera_time(
     raw: &std::path::Path,
     camera_time: Option<NaiveDateTime>,
 ) -> Option<NaiveDateTime> {
-    photorig_meta::xmp_capture_time(raw).or(camera_time)
+    photorig_meta::stated_or_camera_time(photorig_meta::xmp_capture_time(raw), camera_time)
 }
 
 pub(crate) fn taken_text(time: NaiveDateTime) -> String {

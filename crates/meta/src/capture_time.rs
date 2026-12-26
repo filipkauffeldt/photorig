@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use chrono::NaiveDateTime;
+use chrono::{NaiveDateTime, Timelike};
 use photorig_core::Rating;
 
 use crate::atomic_replace::{replace_file_with, replace_file_with_bytes};
@@ -110,13 +110,25 @@ const ENTRY_VALUE_OFFSET: usize = 8;
 const SOI_BYTES: usize = 2;
 const MARKER_BYTES: usize = 2;
 
-/// The capture time XMP states, which stands over the camera's own.
+/// The capture time XMP states, which [`stated_or_camera_time`] puts beside the camera's own.
 pub fn xmp_capture_time(path: &Path) -> Option<NaiveDateTime> {
     let date = match read_sidecar_stating_a_capture_date(path) {
         Some(sidecar) => first_capture_date(&sidecar),
         None => first_capture_date(&read_dng_blocks(path).ok()?.xmp_document()?),
     };
     date?.parse::<NaiveDateTime>().ok()
+}
+
+/// The stated time stands over the camera's, unless it is only the camera's without its fraction
+/// of a second, as programs that write whole seconds leave it.
+pub fn stated_or_camera_time(
+    stated: Option<NaiveDateTime>,
+    camera: Option<NaiveDateTime>,
+) -> Option<NaiveDateTime> {
+    match camera {
+        Some(camera) if stated == camera.with_nanosecond(0) => Some(camera),
+        _ => stated.or(camera),
+    }
 }
 
 fn read_sidecar_stating_a_capture_date(path: &Path) -> Option<XmlElement> {
@@ -620,6 +632,28 @@ mod tests {
 
         assert!(!patch_exif_capture_times(&mut jpeg_bytes, after));
         assert_eq!(jpeg_bytes, vec![0xff, 0xd8, 0xff, 0xd9]);
+    }
+
+    #[test]
+    fn the_stated_time_stands_unless_it_only_drops_the_cameras_fraction() {
+        let whole = at("2026-12-01 17:42:08");
+        let camera = whole + chrono::TimeDelta::milliseconds(570);
+        let own_fraction = whole + chrono::TimeDelta::milliseconds(200);
+        let other_second = at("2026-12-01 17:42:09");
+        let cases = [
+            (Some(whole), Some(camera), Some(camera)),
+            (Some(own_fraction), Some(camera), Some(own_fraction)),
+            (Some(other_second), Some(camera), Some(other_second)),
+            (None, Some(camera), Some(camera)),
+            (Some(whole), None, Some(whole)),
+            (None, None, None),
+        ];
+
+        for (stated, camera, expected) in cases {
+            let shown = stated_or_camera_time(stated, camera);
+
+            assert_eq!(shown, expected, "{stated:?} over {camera:?}");
+        }
     }
 
     #[test]

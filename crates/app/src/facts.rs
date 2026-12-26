@@ -58,10 +58,9 @@ pub(crate) fn read_capture_facts(path: &Path) -> CaptureFacts {
         (false, false, false) => read_raw_facts(path),
     }
     .unwrap_or_default();
-    if !is_jpeg(path)
-        && let Some(shifted) = photorig_meta::xmp_capture_time(path)
-    {
-        facts.capture_time = Some(shifted);
+    if !is_jpeg(path) {
+        let stated = photorig_meta::xmp_capture_time(path);
+        facts.capture_time = photorig_meta::stated_or_camera_time(stated, facts.capture_time);
     }
     facts
 }
