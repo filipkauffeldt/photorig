@@ -488,7 +488,7 @@ fn right_edge([left, _, width, _]: [f32; 4]) -> f32 {
 
 #[test]
 fn in_a_narrow_window_the_breadcrumb_cuts_the_folder_name_itself_once_the_ancestors_are_gone() {
-    let (_shoot, app) = long_nested_folder_in_a_window(1300.0);
+    let (_shoot, app) = long_nested_folder_in_a_window(1210.0);
 
     let name = rect_of(&app, "folder-name");
 

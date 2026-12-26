@@ -1,8 +1,11 @@
 use photorig_core::Action;
 use photorig_core::path::display_path;
-use rune::{Beat, Easing, El, Icon, Sequence, TextEdit, Tx, el, icon, row, spacer, text};
+use rune::{
+    Beat, Easing, El, Icon, Sequence, TextEdit, TextStyle, Tx, el, icon, row, spacer, text,
+};
 use rune_kit::{
-    Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, SegmentedControl, TextInput,
+    Button, ButtonMetrics, ButtonVariant, ControlSize, IconButton, IconButtonVariant,
+    SegmentedControl, TextInput,
 };
 use rune_theme_opencode::icons;
 
@@ -21,6 +24,9 @@ use crate::state::{
 use crate::theme::{self, colors, kit, size, space, type_};
 
 pub(super) const SORT_MENU_ANCHOR: &str = "sort-menu-trigger";
+const LIBRARY_CRUMB: &str = "Library";
+const CRUMB_SEPARATOR: &str = "/";
+const PILL_REMOVE: &str = "✕";
 
 struct ViewSegment {
     name: &'static str,
@@ -54,7 +60,8 @@ pub(super) fn sheet_header(state: &State) -> El {
         true => filter_button(state.browsing.filter(), &state.overlay.top),
         false => mark_filters(&state.photos, state.browsing.filter(), &state.overlay.top),
     };
-    let sort = match header_shortens_its_sort(header_width, panels.sidebar) {
+    let title_width = whole_title_width(&state.folder, state.browsing.filter());
+    let sort = match header_shortens_its_sort(header_width, panels.sidebar, title_width) {
         true => sort_icon_button(general.sorting()),
         false => sort_button(general.sorting(), state.menus.sort_menu_is_open()),
     };
@@ -94,6 +101,40 @@ fn sidebar_toggle_slot() -> El {
         .child(sidebar_toggle())
 }
 
+// Leaves out the ancestor folders, which give way first, and the search field, which shrinks.
+fn whole_title_width(folder: &Folder, filter: &Filter) -> f32 {
+    let chips = [
+        filter
+            .filters_sent()
+            .then(|| pill_width(filter.sent.name())),
+        (filter.camera.as_deref()).map(|camera| pill_width(camera).max(size::CAMERA_CHIP_MIN)),
+    ];
+    let chips_and_gaps: f32 = chips.iter().flatten().map(|chip| space::M + chip).sum();
+    breadcrumb_width(&folder.name) + space::M + chips_and_gaps
+}
+
+fn breadcrumb_width(folder_name: &str) -> f32 {
+    let folder_name_width = text_width(folder_name, type_::CRUMB).min(size::CRUMB_FOLDER);
+    let parts = [
+        text_width(LIBRARY_CRUMB, type_::CRUMB),
+        text_width(CRUMB_SEPARATOR, type_::CRUMB),
+        folder_name_width,
+        size::REFRESH_BUTTON,
+    ];
+    let gaps = (parts.len() - 1) as f32 * space::M;
+    (parts.iter().sum::<f32>() + gaps).max(size::BREADCRUMB_MIN)
+}
+
+fn pill_width(name: &str) -> f32 {
+    let font = kit().ty.ui_medium;
+    let padding = ButtonMetrics::kit(kit()).regular.padding_x;
+    text_width(name, font) + space::S + text_width(PILL_REMOVE, font) + 2.0 * padding
+}
+
+fn text_width(content: &str, style: TextStyle) -> f32 {
+    rune::text::measure(content, &[], style, None).0
+}
+
 fn title_area(
     browsing: &Browsing,
     folder: &Folder,
@@ -126,7 +167,7 @@ fn breadcrumb(
     refresh: &Refresh,
     folder_name_truncation: NameTruncation,
 ) -> El {
-    let library = crumb_button("Library", colors().muted)
+    let library = crumb_button(LIBRARY_CRUMB, colors().muted)
         .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.choose_folder(transaction);
@@ -222,7 +263,7 @@ fn refresh_button(refresh: &Refresh) -> El {
 }
 
 fn separator() -> El {
-    text("/").font(type_::CRUMB).color(colors().dim)
+    text(CRUMB_SEPARATOR).font(type_::CRUMB).color(colors().dim)
 }
 
 fn ancestor_crumb(folder_name_truncation: NameTruncation, position: usize, crumb: Crumb) -> El {
@@ -310,7 +351,7 @@ fn camera_filter(filter: &Filter) -> Option<El> {
 
 fn removable_pill(name: &str) -> Button {
     let shown = name.to_owned();
-    Button::new(format!("{name} ✕"))
+    Button::new(format!("{name} {PILL_REMOVE}"))
         .variant(ButtonVariant::Ghost)
         .control_size(ControlSize::Regular)
         .pressed(true)
@@ -329,7 +370,7 @@ fn removable_pill(name: &str) -> Button {
                         .min_w(0.0)
                         .truncate(),
                 )
-                .child(text("✕").font(style).color(colors().text))
+                .child(text(PILL_REMOVE).font(style).color(colors().text))
         })
 }
 
