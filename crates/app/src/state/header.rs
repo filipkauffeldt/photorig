@@ -14,38 +14,15 @@ const WRITTEN_OUT_FILTERS: f32 = FILTER_CELLS as f32 * size::FILTER_CELL
 const TITLE_ROOM: f32 = size::BREADCRUMB_MIN + 2.0 * space::M + size::CAMERA_CHIP_MIN;
 
 pub(crate) fn header_folds_its_filters(header_width: f32, sidebar_shown: bool) -> bool {
-    header_width
-        < header_width_that_writes_out_the_filters(
-            sidebar_shown,
-            TITLE_ROOM,
-            size::SORT_ICON_BUTTON,
-        )
+    header_width < header_width_that_writes_out_the_filters(sidebar_shown)
 }
 
-pub(crate) fn header_shortens_its_sort(
-    header_width: f32,
-    sidebar_shown: bool,
-    title_width: f32,
-) -> bool {
-    header_folds_its_filters(header_width, sidebar_shown)
-        || header_width
-            < header_width_that_writes_out_the_filters(
-                sidebar_shown,
-                title_width,
-                size::SORT_BUTTON,
-            )
-}
-
-fn header_width_that_writes_out_the_filters(
-    sidebar_shown: bool,
-    title_width: f32,
-    sort_width: f32,
-) -> f32 {
+fn header_width_that_writes_out_the_filters(sidebar_shown: bool) -> f32 {
     let sidebar_toggle = (!sidebar_shown).then_some(size::HEADER_SIDEBAR_TOGGLE);
     let parts = [
-        title_width,
+        TITLE_ROOM,
         WRITTEN_OUT_FILTERS,
-        sort_width,
+        size::SORT_BUTTON,
         size::VIEW_SWITCHER,
         size::DOT_BUTTON,
     ];
