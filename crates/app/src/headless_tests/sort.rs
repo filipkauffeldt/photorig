@@ -50,6 +50,12 @@ fn turn_on_auto_advance(app: &mut Harness) {
         .update(|state, _| state.settings.general.auto_advance = true);
 }
 
+fn sort_button_label(app: &Harness) -> Option<String> {
+    (app.runtime.elements().into_iter())
+        .find(|element| element.key.as_deref() == Some("sort"))
+        .and_then(|element| element.label)
+}
+
 fn items_with_a_check(app: &Harness) -> Vec<&'static str> {
     MENU_ITEMS
         .into_iter()
@@ -141,13 +147,10 @@ fn picking_reverse_order_reverses_the_grid_keeps_the_active_photo_and_saves_the_
     assert!(app.state().settings.general.reverse_sort);
     assert!(app.saved_settings().contains("reverse_sort = true"));
     assert!(!app.shows("sort-reverse-order"));
-    let sort = app
-        .runtime
-        .elements()
-        .into_iter()
-        .find(|element| element.key.as_deref() == Some("sort"))
-        .and_then(|element| element.label);
-    assert_eq!(sort.as_deref(), Some("Capture time, reversed"));
+    assert_eq!(
+        sort_button_label(&app).as_deref(),
+        Some("Capture time, reversed")
+    );
     app.click("sort");
     assert_eq!(
         items_with_a_check(&app),
@@ -163,14 +166,14 @@ fn picking_reverse_order_reverses_the_grid_keeps_the_active_photo_and_saves_the_
 }
 
 #[test]
-fn every_order_in_the_menu_is_one_the_pill_names() {
+fn every_order_in_the_menu_is_one_the_sort_button_names() {
     let mut app = synthetic(12);
 
     for (key, sort) in MENU_ITEMS {
         app.choose_sort(key);
 
         assert_eq!(app.state().settings.general.sort, sort);
-        assert!(app.shows_text(sort.name()), "{}", sort.name());
+        assert_eq!(sort_button_label(&app).as_deref(), Some(sort.name()));
     }
 }
 
@@ -409,57 +412,6 @@ fn marks_found_on_disk_while_sorted_by_rating_move_the_photos() {
         app.visible_names().first().map(String::as_str),
         Some("a.jpg")
     );
-}
-
-#[test]
-fn the_sort_menu_opens_from_the_folded_header_icon_too() {
-    let options = Options {
-        synthetic_count: 12,
-        ..Options::default()
-    };
-    let mut app = launch_in_a_window(options, tempfile::tempdir().unwrap(), (1100.0, 800.0));
-    assert!(!app.shows_text("Capture time"));
-
-    app.choose_sort("sort-tagged");
-
-    assert_eq!(app.state().settings.general.sort, SortOrder::Tagged);
-}
-
-#[test]
-fn the_pill_is_wide_enough_for_the_longest_order_name() {
-    let mut app = synthetic(12);
-    let pill = rect_of(&app, "sort");
-
-    for reversed in [false, true] {
-        for (key, sort) in MENU_ITEMS {
-            app.choose_sort(key);
-            if app.state().settings.general.reverse_sort != reversed {
-                app.choose_sort("sort-reverse-order");
-            }
-            let name = app
-                .runtime
-                .elements()
-                .into_iter()
-                .find(|element| element.text.as_deref() == Some(sort.name()))
-                .unwrap_or_else(|| panic!("no pill text {}", sort.name()));
-
-            assert_eq!(rect_of(&app, "sort"), pill);
-            assert!(name.rect[0] >= pill[0] && name.rect[0] + name.rect[2] <= pill[0] + pill[2]);
-            assert!(!name.text_cut, "{}", sort.name());
-            if reversed {
-                let arrow = app
-                    .runtime
-                    .elements()
-                    .into_iter()
-                    .find(|element| element.key.as_deref() == Some("sort-reversed"))
-                    .unwrap_or_else(|| panic!("no arrow beside {}", sort.name()));
-                assert!(
-                    arrow.rect[0] >= pill[0] && arrow.rect[0] + arrow.rect[2] <= pill[0] + pill[2]
-                );
-                assert!(name.rect[0] + name.rect[2] <= arrow.rect[0]);
-            }
-        }
-    }
 }
 
 #[test]

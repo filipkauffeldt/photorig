@@ -165,7 +165,7 @@ pub(crate) use folder_list::{
 };
 pub(crate) use grid::{GridLayout, PointerPosition, cell_key};
 pub(crate) use grid_lines::{GridLine, GridLines};
-pub(crate) use header::{header_folds_its_filters, header_shortens_its_sort};
+pub(crate) use header::header_folds_its_filters;
 pub(crate) use histograms::Histograms;
 pub(crate) use ingest_sheet::IngestPath;
 pub(crate) use inspector::Inspector;

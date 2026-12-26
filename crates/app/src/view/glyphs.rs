@@ -90,12 +90,6 @@ pub(super) static SORT: Icon = Icon {
     body: r#"<path d="M5 13V3M2.5 5.5L5 3L7.5 5.5M11 3V13M8.5 10.5L11 13L13.5 10.5" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor"/>"#,
 };
 
-pub(super) static ARROW_DOWN: Icon = Icon {
-    name: "arrow-down",
-    view: 16.0,
-    body: r#"<path d="M8 3V13M4.5 9.5L8 13L11.5 9.5" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor"/>"#,
-};
-
 pub(super) static EJECT: Icon = Icon {
     name: "eject",
     view: 16.0,

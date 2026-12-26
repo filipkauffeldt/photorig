@@ -1,11 +1,8 @@
 use photorig_core::Action;
 use photorig_core::path::display_path;
-use rune::{
-    Beat, Easing, El, Icon, Sequence, TextEdit, TextStyle, Tx, el, icon, row, spacer, text,
-};
+use rune::{Beat, Easing, El, Icon, Sequence, TextEdit, Tx, el, icon, row, spacer, text};
 use rune_kit::{
-    Button, ButtonMetrics, ButtonVariant, ControlSize, IconButton, IconButtonVariant,
-    SegmentedControl, TextInput,
+    Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, SegmentedControl, TextInput,
 };
 use rune_theme_opencode::icons;
 
@@ -18,8 +15,7 @@ use super::{giving_way_first, greyed_out_without_photos};
 use crate::settings::{NameTruncation, Sorting};
 use crate::state::{
     Browsing, Crumb, Filter, Folder, FolderList, Photos, Refresh, State, ViewMode,
-    folders_above_the_open_folder, header_folds_its_filters, header_shortens_its_sort,
-    library_is_empty,
+    folders_above_the_open_folder, header_folds_its_filters, library_is_empty,
 };
 use crate::theme::{self, colors, kit, size, space, type_};
 
@@ -60,14 +56,9 @@ pub(super) fn sheet_header(state: &State) -> El {
         true => filter_button(state.browsing.filter(), &state.overlay.top),
         false => mark_filters(&state.photos, state.browsing.filter(), &state.overlay.top),
     };
-    let title_width = whole_title_width(&state.folder, state.browsing.filter());
-    let sort = match header_shortens_its_sort(header_width, panels.sidebar, title_width) {
-        true => sort_icon_button(general.sorting()),
-        false => sort_button(general.sorting(), state.menus.sort_menu_is_open()),
-    };
     let controls = [
         filters,
-        sort,
+        sort_button(general.sorting(), state.menus.sort_menu_is_open()),
         view_switcher(state.browsing.view_mode()),
         metadata_toggle(panels.metadata),
     ];
@@ -99,40 +90,6 @@ fn sidebar_toggle_slot() -> El {
         .w(size::HEADER_SIDEBAR_TOGGLE)
         .justify_center()
         .child(sidebar_toggle())
-}
-
-// Leaves out the ancestor folders, which give way first, and the search field, which shrinks.
-fn whole_title_width(folder: &Folder, filter: &Filter) -> f32 {
-    let chips = [
-        filter
-            .filters_sent()
-            .then(|| pill_width(filter.sent.name())),
-        (filter.camera.as_deref()).map(|camera| pill_width(camera).max(size::CAMERA_CHIP_MIN)),
-    ];
-    let chips_and_gaps: f32 = chips.iter().flatten().map(|chip| space::M + chip).sum();
-    breadcrumb_width(&folder.name) + space::M + chips_and_gaps
-}
-
-fn breadcrumb_width(folder_name: &str) -> f32 {
-    let folder_name_width = text_width(folder_name, type_::CRUMB).min(size::CRUMB_FOLDER);
-    let parts = [
-        text_width(LIBRARY_CRUMB, type_::CRUMB),
-        text_width(CRUMB_SEPARATOR, type_::CRUMB),
-        folder_name_width,
-        size::REFRESH_BUTTON,
-    ];
-    let gaps = (parts.len() - 1) as f32 * space::M;
-    (parts.iter().sum::<f32>() + gaps).max(size::BREADCRUMB_MIN)
-}
-
-fn pill_width(name: &str) -> f32 {
-    let font = kit().ty.ui_medium;
-    let padding = ButtonMetrics::kit(kit()).regular.padding_x;
-    text_width(name, font) + space::S + text_width(PILL_REMOVE, font) + 2.0 * padding
-}
-
-fn text_width(content: &str, style: TextStyle) -> f32 {
-    rune::text::measure(content, &[], style, None).0
 }
 
 fn title_area(
@@ -383,44 +340,15 @@ fn sort_label(sorting: Sorting) -> String {
 }
 
 fn sort_button(sorting: Sorting, sort_menu_is_open: bool) -> El {
-    let ink = colors().muted;
-    let name = sorting.order.name();
-    let reversed = sorting.reversed;
-    let button = Button::new(sort_label(sorting))
-        .variant(ButtonVariant::Ghost)
-        .control_size(ControlSize::Regular)
-        .expanded(sort_menu_is_open)
-        .label_with(move |style, _| {
-            row()
-                .gap(space::XS)
-                .center_y()
-                .child(text(name).font(style).color(ink))
-                .children(reversed.then(|| {
-                    icon(&glyphs::ARROW_DOWN, size::SORT_ARROW)
-                        .color(ink)
-                        .key("sort-reversed")
-                }))
-        })
-        .on_press(open_sort_menu)
-        .build(kit())
-        .key("sort")
-        .w(size::SORT_BUTTON);
-    sort_menu_anchor(button)
-}
-
-fn sort_icon_button(sorting: Sorting) -> El {
     let button = IconButton::new(&glyphs::SORT)
         .variant(IconButtonVariant::GhostMuted)
-        .label("Sort")
-        .side(size::SORT_ICON_BUTTON)
+        .label(sort_label(sorting))
+        .side(size::SORT_BUTTON)
+        .expanded(sort_menu_is_open)
         .help(sort_label(sorting))
         .on_press(open_sort_menu)
         .build(kit())
         .key("sort");
-    sort_menu_anchor(button)
-}
-
-fn sort_menu_anchor(button: El) -> El {
     row().key(SORT_MENU_ANCHOR).child(button)
 }
 

@@ -420,9 +420,7 @@ pub(crate) mod size {
     pub(crate) const MARK_RING_OFFSET: f32 = 2.0;
     pub(crate) const SHIFT_FIELD: f32 = 64.0;
     pub(crate) const SEARCH_FIELD: f32 = 180.0;
-    pub(crate) const SORT_BUTTON: f32 = 120.0;
-    pub(crate) const SORT_ICON_BUTTON: f32 = 24.0;
-    pub(crate) const SORT_ARROW: f32 = 14.0;
+    pub(crate) const SORT_BUTTON: f32 = 24.0;
     pub(crate) const SLIDER: f32 = 96.0;
     pub(crate) const SLIDER_ICON: f32 = 14.0;
     pub(crate) const ZOOM_LEVEL: f32 = 96.0;

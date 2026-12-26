@@ -211,45 +211,6 @@ fn the_filters_fold_only_when_the_header_runs_out_of_width() {
 }
 
 #[test]
-fn the_sort_name_gives_way_before_the_filters_fold() {
-    let app = window_of(1200.0);
-
-    assert!(!filters_are_folded(&app));
-    assert!(!app.shows_text("Capture time"));
-    assert!(app.shows("detail-filter-button"));
-}
-
-fn text_is_cut_inside(app: &Harness, key: &str) -> bool {
-    let [left, top, width, height] = rect_of(app, key);
-    app.runtime.elements().into_iter().any(|element| {
-        let [x, y, ..] = element.rect;
-        element.text_cut && x >= left && x < left + width && y >= top && y < top + height
-    })
-}
-
-#[test]
-fn the_sort_becomes_an_icon_before_the_folder_name_or_the_camera_chip_is_cut() {
-    let mut app = window_of(ROOMY);
-    name_the_folder(&mut app, "2026-12-01 Match day");
-    app.click("camera0");
-    let mut written_out = Vec::new();
-
-    for width in (1000..=1920).step_by(4) {
-        resize_window(&mut app, width as f32);
-
-        if app.shows_text("Capture time") {
-            written_out.push(width);
-            for key in ["folder-name", "filter-camera"] {
-                assert!(!text_is_cut_inside(&app, key), "{key} is cut at {width}");
-            }
-        }
-    }
-
-    assert_eq!(written_out.last(), Some(&1920));
-    assert!(!written_out.contains(&1100));
-}
-
-#[test]
 fn the_filters_return_when_there_is_room_again() {
     let mut app = window_of(ROOMY);
 
@@ -527,8 +488,8 @@ fn the_popover_closes_for_good_when_the_filters_return_to_the_header() {
 }
 
 #[test]
-fn the_folded_sort_button_names_the_current_sort_on_hover_and_opens_the_sort_menu() {
-    let mut app = window_of(NARROW);
+fn the_sort_button_names_the_current_sort_on_hover_and_opens_the_sort_menu() {
+    let mut app = window_of(ROOMY);
     assert!(!app.shows_text("Capture time"));
     let sort = app.position("sort");
     assert_eq!(
@@ -558,13 +519,6 @@ fn switching_the_sort_order_moves_nothing_in_the_folded_header() {
 
     app.choose_sort("sort-reverse-order");
     assert_eq!(rects(&app, &FOLDED_HEADER), by_capture_time);
-}
-
-#[test]
-fn the_wide_header_writes_the_current_sort_out() {
-    let app = window_of(ROOMY);
-
-    assert!(app.shows_text("Capture time"));
 }
 
 #[test]
