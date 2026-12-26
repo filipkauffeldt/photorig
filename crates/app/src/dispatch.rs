@@ -16,6 +16,9 @@ fn route_key(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool 
     if state.menus.field_menu().is_some() {
         return false;
     }
+    if state.menus.photo_menu().is_some() && moves_in_or_picks_from_a_menu(event) {
+        return false;
+    }
     if state.shown_problem_details().is_some() {
         return dispatch_to_problem_details(state, event, transaction);
     }
@@ -79,6 +82,16 @@ fn lets_go_of_a_chord_modifier(event: &KeyEvent) -> bool {
         Modifier::SuperLeft | Modifier::SuperRight => !event.mods.logo,
         _ => false,
     }
+}
+
+fn moves_in_or_picks_from_a_menu(event: &KeyEvent) -> bool {
+    let navigates = match &event.key {
+        Key::Up | Key::Down | Key::Left | Key::Right | Key::Home | Key::End => true,
+        Key::Enter | Key::Tab => true,
+        Key::Text(text) => text == " ",
+        _ => false,
+    };
+    navigates && event.mods == Mods::default()
 }
 
 fn dispatch_to_problem_details(state: &mut State, event: &KeyEvent, transaction: &mut Tx) -> bool {
