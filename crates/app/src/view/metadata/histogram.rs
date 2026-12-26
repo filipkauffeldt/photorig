@@ -11,9 +11,6 @@ pub(super) fn histogram_row(
     browsing: &Browsing,
     histogram: Option<&Histogram>,
 ) -> Option<El> {
-    if browsing.has_several_selected() {
-        return None;
-    }
     photos.record(browsing.cursor())?;
     Some(histogram_area(histogram, size::HISTOGRAM).w_full())
 }

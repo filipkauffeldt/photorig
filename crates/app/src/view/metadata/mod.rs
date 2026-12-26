@@ -112,7 +112,7 @@ fn scrolling_panel(parts: &InspectorParts, popups: &mut Vec<El>) -> El {
         return sidebar;
     }
     if parts.browsing.has_too_many_selected_to_summarize() {
-        return sidebar.child(info::selection_count(parts));
+        return sidebar.child(info::uncounted_rows(parts));
     }
     let selected = selected_photos(parts.photos, parts.browsing);
     let opened: Vec<_> = (selected.iter())
