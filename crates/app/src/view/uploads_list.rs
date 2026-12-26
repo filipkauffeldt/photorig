@@ -2,12 +2,13 @@ use std::borrow::Cow;
 
 use photorig_transfer::JobId;
 use rune::{Color, El, GrowthSpec, Icon, ScrollSpec, Tx, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant};
+use rune_kit::{IconButton, IconButtonVariant};
 use rune_theme_opencode::icons;
 
 use super::cards::progress_line;
 use super::name_cut::cut_to;
 use super::problem::details_button;
+use super::stops::ringed;
 use crate::settings::NameTruncation;
 use crate::state::{ProblemSource, State, UploadJobView, UploadPhase, Uploads};
 use crate::theme::{colors, kit, size, space, type_};
@@ -21,13 +22,18 @@ pub(super) fn uploads_list(
     let list = col()
         .key("uploads-panel")
         .w_full()
-        .px(space::L)
         .pt(space::M)
         .gap(space::S)
-        .child(job_rows(uploads, file_names))
+        .child(
+            col()
+                .w_full()
+                .px(space::L)
+                .child(job_rows(uploads, file_names)),
+        )
         .child(
             row()
                 .w_full()
+                .px(space::L - space::S)
                 .gap(space::S)
                 .children(retry_all_button(uploads))
                 .child(choose_destination_button()),
@@ -213,26 +219,34 @@ fn job_button(glyph: &'static Icon, name: &'static str) -> IconButton {
 fn retry_all_button(uploads: &Uploads) -> Option<El> {
     let several_failed = uploads.failed_jobs().nth(1).is_some();
     several_failed.then(|| {
-        Button::new("Retry all")
-            .variant(ButtonVariant::Ghost)
-            .control_size(ControlSize::Mini)
+        quiet_text_button("Retry all")
             .on_press(|state: &mut State, transaction: &mut Tx| {
                 transaction.instant();
                 state.retry_failed_uploads();
             })
-            .build(kit())
             .key("panel-retry-all")
     })
 }
 
 fn choose_destination_button() -> El {
-    Button::new("Other destination…")
-        .variant(ButtonVariant::Ghost)
-        .control_size(ControlSize::Mini)
+    quiet_text_button("Other destination…")
         .on_press(|state: &mut State, transaction: &mut Tx| {
             transaction.instant();
             state.open_upload_dialog();
         })
-        .build(kit())
         .key("panel-upload")
+}
+
+fn quiet_text_button(label: &'static str) -> El {
+    ringed(el())
+        .h(size::UPLOAD_JOB_ROW)
+        .px(space::S)
+        .radius(size::CHIP_RADIUS)
+        .center()
+        .role("button")
+        .label(label)
+        .focusable(true)
+        .keyboard_focus_only()
+        .hover_fill(colors().hover)
+        .child(text(label).font(type_::SMALL).color(colors().muted))
 }
