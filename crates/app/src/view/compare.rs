@@ -107,6 +107,7 @@ fn pane(
         .key(format!("pane{index}"))
         .w(width)
         .gap(size::CAPTION_GAP)
+        .hover_group()
         .child(stage)
         .child(pane_caption(
             parts.pictures.photos.image_name(index),
@@ -231,5 +232,8 @@ fn pane_caption(
         .child(spacer())
         .children(rating_stars(record.rating))
         .children(record.label.map(label_dot))
-        .children(tag_flag_beside_the_rating(record, size::FLAG))
+        .children(
+            tag_flag_beside_the_rating(record, size::FLAG)
+                .map(|flag| flag.key(format!("pane-tag{index}"))),
+        )
 }
