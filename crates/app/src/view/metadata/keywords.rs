@@ -88,6 +88,7 @@ fn suggestion_row(position: usize, keyword: String, selected: bool) -> El {
         .label(keyword.clone())
         .w_full()
         .h(size::KEYWORD_SUGGESTION_ROW)
+        .center_y()
         .px(space::M)
         .radius(size::CHIP_RADIUS)
         .fill(fill)
