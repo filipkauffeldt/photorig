@@ -431,6 +431,8 @@ pub(crate) mod size {
     pub(crate) const DIALOG: (f32, f32) = (760.0, 540.0);
     pub(crate) const CONFIRM_DIALOG: f32 = 320.0;
     pub(crate) const SHIFT_DIALOG: f32 = 520.0;
+    pub(crate) const RENAME_DIALOG: f32 = 460.0;
+    pub(crate) const RENAME_OLD_NAME: f32 = 200.0;
     pub(crate) const FIND_DIALOG: f32 = 520.0;
     pub(crate) const FIND_LABEL: f32 = 64.0;
     pub(crate) const CODE_DIALOG: (f32, f32) = (760.0, 560.0);
