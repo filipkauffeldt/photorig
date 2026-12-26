@@ -251,7 +251,7 @@ fn slash() -> El {
         .child(line(&glyphs::SLASH, colors().text))
 }
 
-fn option_mark(option: MarkOption, standing: Standing) -> El {
+pub(super) fn option_mark(option: MarkOption, standing: Standing) -> El {
     match option {
         MarkOption::Label(LabelOption::Label(label)) if standing == Standing::Hidden => el()
             .size(size::HIDDEN_DOT, size::HIDDEN_DOT)

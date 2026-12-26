@@ -405,6 +405,8 @@ pub(crate) mod size {
     pub(crate) const FILTER_POPOVER: f32 = 240.0;
     pub(crate) const DETAIL_FILTER_LABEL: f32 = 32.0;
     pub(crate) const LENS_ROW: f32 = 22.0;
+    // Rune's height for a menu row, so that the rows built here line up with its own.
+    pub(crate) const MENU_ROW: f32 = 28.0;
     pub(crate) const MENU_SWATCH: f32 = 18.0;
     pub(crate) const MENU_SWATCH_RADIUS: f32 = 4.0;
     pub(crate) const MENU_DOT: f32 = 7.0;
