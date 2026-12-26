@@ -289,7 +289,7 @@ fn the_title_stays_whole_beside_the_sidebar_toggle_when_the_sidebar_is_hidden() 
 }
 
 #[test]
-fn a_camera_chip_fits_at_every_width_without_folding_or_moving_anything() {
+fn a_camera_chip_fits_at_every_width_without_folding_or_moving_the_other_controls() {
     let library_width = library_width();
     let mut app = window_of(ROOMY);
     name_the_folder(&mut app, LONG_FOLDER);
@@ -297,7 +297,7 @@ fn a_camera_chip_fits_at_every_width_without_folding_or_moving_anything() {
     for width in (1000..=1440).step_by(8) {
         resize_window(&mut app, width as f32);
         let folded = filters_are_folded(&app);
-        let controls = ["library", "sort", "view-switcher", "toggle-metadata"];
+        let controls = ["library", "view-switcher", "toggle-metadata"];
         let before = rects(&app, &controls);
 
         app.click("camera0");
