@@ -108,17 +108,19 @@ impl SavedFilter {
             parts.push(camera.clone());
         }
         parts.extend(filter.details.summary_parts());
-        if let Some(flags) = flag_summary(&filter.marks) {
-            parts.push(flags);
-        }
-        if let Some(stars) = star_summary(&filter.marks) {
-            parts.push(stars);
-        }
-        if let Some(labels) = label_summary(&filter.marks) {
-            parts.push(labels);
-        }
-        if !filter.sent.is_any() {
-            parts.push(filter.sent.name().to_owned());
+        let sent = (!filter.sent.is_any()).then(|| filter.sent.name().to_owned());
+        let marks = [
+            flag_summary(&filter.marks),
+            star_summary(&filter.marks),
+            label_summary(&filter.marks),
+            sent,
+        ];
+        for words in marks.into_iter().flatten() {
+            let words = match parts.is_empty() {
+                true => words,
+                false => words.to_lowercase(),
+            };
+            parts.push(words);
         }
         let search = filter.search_text.trim();
         if !search.is_empty() {
@@ -126,7 +128,7 @@ impl SavedFilter {
         }
         match parts.is_empty() {
             true => "All".to_owned(),
-            false => parts.join(" · "),
+            false => parts.join(", "),
         }
     }
 }
@@ -240,7 +242,7 @@ mod tests {
         assert!(read_back.saved_filters[0].matches_active(&filter));
         assert_eq!(
             saved_filter.summary(),
-            "NIKON Z 6 · Tagged · 4–5★ · Unsent · \"derby\""
+            "NIKON Z 6, tagged, 4–5★, unsent, \"derby\""
         );
     }
 

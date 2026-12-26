@@ -171,7 +171,7 @@ fn lens_row(position: usize, lens: &str, count: usize, chosen: bool) -> El {
         .font(type_::SECONDARY)
         .color(colors().text);
     let count_text = grouped_thousands(count);
-    let help = format!("{lens} · {count_text}");
+    let help = format!("{lens}, {count_text}");
     let toggled = lens.to_owned();
     let entry = row()
         .w_full()

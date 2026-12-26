@@ -254,7 +254,7 @@ fn sample_saved_filters(state: &mut State) {
     state.settings.saved_filters = vec![
         SavedFilter::from_filter("Picks".to_owned(), &picks),
         SavedFilter::from_filter("To send".to_owned(), &to_send),
-        SavedFilter::from_filter("Z 6 · 4–5★".to_owned(), &z6_keepers),
+        SavedFilter::from_filter("Z 6, 4–5★".to_owned(), &z6_keepers),
     ];
     state.settings.general.show_filters_in_sidebar = true;
     state.refresh_counts();
