@@ -74,11 +74,11 @@ fn a_heif_and_an_hdr_pq_raw_stand_as_tiles_wherever_their_picture_would_be_hevc(
 
     let grid = |index: usize| format!("unreadable{index}");
     assert_eq!(label_of(&app, &grid(bare)).as_deref(), Some("HIF"));
-    assert_eq!(label_of(&app, &grid(pq)).as_deref(), Some("CR3 · HDR PQ"));
+    assert_eq!(label_of(&app, &grid(pq)).as_deref(), Some("CR3, HDR PQ"));
     assert_eq!(label_of(&app, &grid(broken)).as_deref(), Some("Unreadable"));
     assert!(!app.shows(&grid(stamped)));
 
-    for (index, label) in [(stamped, "HIF"), (pq, "CR3 · HDR PQ")] {
+    for (index, label) in [(stamped, "HIF"), (pq, "CR3, HDR PQ")] {
         app.type_text("g");
         app.click(&format!("c{index}"));
         app.type_text("e");

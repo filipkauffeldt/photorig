@@ -49,14 +49,14 @@ fn a_video_stands_as_a_tile_with_its_type_and_length_in_every_view() {
     app.settle();
 
     let grid = format!("unreadable{video}");
-    assert_eq!(label_of(&app, &grid).as_deref(), Some("MOV · 1:15"));
+    assert_eq!(label_of(&app, &grid).as_deref(), Some("MOV, 1:15"));
 
     app.click(&format!("c{video}"));
     app.type_text("e");
     app.settle();
     assert_eq!(
         label_of(&app, "stage-unreadable").as_deref(),
-        Some("MOV · 1:15")
+        Some("MOV, 1:15")
     );
     app.runtime.update(|state, _| {
         state.apply(Action::ZoomIn, &mut Tx::default());
@@ -71,7 +71,7 @@ fn a_video_stands_as_a_tile_with_its_type_and_length_in_every_view() {
     app.settle();
     assert_eq!(
         label_of(&app, &format!("pane-unreadable{video}")).as_deref(),
-        Some("MOV · 1:15")
+        Some("MOV, 1:15")
     );
     assert!(!app.state().loader.is_unreadable(video));
     assert!(!app.shows_text("Unreadable"));
@@ -184,7 +184,7 @@ fn a_video_whose_picture_cannot_be_decoded_keeps_its_tile() {
     app.settle();
 
     let grid = format!("unreadable{video}");
-    assert_eq!(label_of(&app, &grid).as_deref(), Some("MOV · 1:15"));
+    assert_eq!(label_of(&app, &grid).as_deref(), Some("MOV, 1:15"));
     assert!(!app.state().loader.is_unreadable(video));
     assert!(app.state().loader.video_picture_size(video).is_none());
 }
