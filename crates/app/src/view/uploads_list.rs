@@ -21,6 +21,7 @@ pub(super) fn uploads_list(
         .key("uploads-panel")
         .w_full()
         .px(space::L)
+        .pt(space::M)
         .gap(space::S)
         .child(job_rows(uploads, file_names))
         .child(
