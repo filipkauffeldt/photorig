@@ -131,3 +131,9 @@ pub(super) static PASTE: Icon = Icon {
     view: 16.0,
     body: r#"<path d="M5.5 3H3.5V14H12.5V3H10.5M5.5 2H10.5V4.5H5.5Z" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor"/>"#,
 };
+
+pub(super) static SAME_AS_PREVIOUS: Icon = Icon {
+    name: "same-as-previous",
+    view: 16.0,
+    body: r#"<path d="M3 3H13M13 13V8.5H3.5M6 6L3.5 8.5L6 11" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor"/>"#,
+};

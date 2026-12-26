@@ -342,6 +342,34 @@ fn the_several_photos_summary_follows_the_switches() {
 }
 
 #[test]
+fn every_row_switched_on_stays_with_several_photos_selected() {
+    let mut app = synthetic(3);
+    let with_one_selected: Vec<InfoRow> =
+        app.inspector_tops().iter().map(|&(row, _)| row).collect();
+
+    app.command_key('a');
+    app.settle();
+
+    let with_several: Vec<InfoRow> = app.inspector_tops().iter().map(|&(row, _)| row).collect();
+    assert_eq!(with_several, with_one_selected);
+    assert!(app.texts_in("inspector").contains(&"–".to_owned()));
+    assert!(app.runtime.elements().iter().any(|element| {
+        element.text.as_deref() == Some("–") && element.label.as_deref() == Some("Differs")
+    }));
+}
+
+#[test]
+fn rows_stay_when_too_many_photos_are_selected_to_summarize() {
+    let mut app = synthetic(600);
+    app.command_key('a');
+    app.settle();
+
+    for row in InfoRow::ALL {
+        assert!(app.inspector_shows(row), "{row:?}");
+    }
+}
+
+#[test]
 fn the_summary_of_too_many_photos_to_list_hides_its_count_with_the_file_row() {
     let mut app = synthetic(600);
     app.command_key('a');

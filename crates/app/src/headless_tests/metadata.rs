@@ -3,8 +3,10 @@ use photorig_meta::{PhotoMetadata, read_photo_metadata, write_photo_metadata};
 use rune::{Key, Mods};
 use tempfile::TempDir;
 
+use super::header_fit::tooltip_over;
 use super::*;
 use crate::metadata::Field;
+use crate::panels::PanelEdge;
 use crate::state::{Overlay, SettingsTab};
 
 const PHOTOS: &[(&str, &str, &str)] = &[
@@ -560,6 +562,7 @@ fn the_picker_opens_from_the_key_and_the_button_closes_on_escape_and_remembers_b
     app.settle();
     assert_eq!(city_in(&app, 0).as_deref(), Some("Leipzig"));
 
+    wait_for_the_notice_to_leave(&mut app);
     app.click("template-name");
     assert!(app.shows_text("press") && app.shows_text("Recent"));
 }
@@ -570,8 +573,55 @@ fn make_template_active(app: &mut Harness, template: &std::path::Path) {
         .update(move |state, _| state.set_metadata_template(Some(template)));
 }
 
+pub(super) fn wait_for_the_notice_to_leave(app: &mut Harness) {
+    for _ in 0..8 {
+        app.runtime.frame(1.0);
+    }
+}
+
 fn untouched_cities(app: &Harness) -> Vec<Option<String>> {
     (0..3).map(|index| city_in(app, index)).collect()
+}
+
+#[test]
+fn a_long_template_name_is_cut_before_the_action_icons_at_the_narrowest_panel() {
+    let mut app = synthetic(3);
+    let icons = [
+        "copy-metadata",
+        "copy-fields",
+        "paste-metadata",
+        "previous-metadata",
+    ];
+    let widths_before = icons.map(|key| rect_of(&app, key)[2]);
+    let long = saved_template(
+        &app,
+        "saturday-bundesliga-away-match-agency-credit.toml",
+        MATCH_TEMPLATE,
+    );
+
+    app.runtime.update(|state, _| {
+        state.window.panels.set_length(PanelEdge::Metadata, 0.0);
+    });
+    make_template_active(&mut app, &long);
+    app.settle();
+
+    let [panel_left, _, panel_width, _] = rect_of(&app, "inspector");
+    assert_eq!(panel_width, *PanelEdge::Metadata.lengths().start());
+    assert_eq!(icons.map(|key| rect_of(&app, key)[2]), widths_before);
+    let [left, _, width, _] = rect_of(&app, "previous-metadata");
+    assert!(left + width <= panel_left + panel_width);
+    assert!(
+        rect_of(&app, "apply-template")[0] + rect_of(&app, "apply-template")[2]
+            <= rect_of(&app, "copy-metadata")[0]
+    );
+    for name in ["Copy", "Copy fields", "Paste", "Previous"] {
+        app.labelled("button", name);
+    }
+    let over_the_cut_name = app.position("template-name");
+    assert_eq!(
+        tooltip_over(&mut app, over_the_cut_name).as_deref(),
+        Some("saturday-bundesliga-away-match-agency-credit")
+    );
 }
 
 #[test]

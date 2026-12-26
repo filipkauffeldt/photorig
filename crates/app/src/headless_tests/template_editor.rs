@@ -8,6 +8,7 @@ use photorig_meta::{
 use rune::{CloseResponse, Key};
 use tempfile::TempDir;
 
+use super::metadata::wait_for_the_notice_to_leave;
 use super::*;
 use crate::metadata::Field;
 use crate::state::{Overlay, SettingsTab};
@@ -471,6 +472,7 @@ fn applying_an_unsaved_edit_keeps_it_for_the_next_time_the_editor_opens() {
     replace_city(&mut app, "Bremen");
 
     app.click("editor-apply");
+    wait_for_the_notice_to_leave(&mut app);
     edit_from_picker(&mut app, 0);
 
     assert_eq!(fields_of(&app, 0).city.as_deref(), Some("Bremen"));

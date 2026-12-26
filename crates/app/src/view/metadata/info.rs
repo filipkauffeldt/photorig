@@ -37,6 +37,7 @@ enum RowValue<'described> {
     Text(String),
     FileName(String),
     Differs,
+    NotSummarized,
     Marks(Shared<Option<Marks>>),
     Histogram(Option<&'described Histogram>),
 }
@@ -113,6 +114,10 @@ fn row_switch(shown: InfoRow, showing: bool) -> El {
 
 fn inspector_lines(shown: InfoRow, described: &Described, parts: &InspectorParts) -> Vec<El> {
     match shown {
+        InfoRow::Histogram if parts.browsing.has_several_selected() => {
+            let unsummarized = RowValue::NotSummarized;
+            vec![labelled_line(shown, unsummarized, Look::Inspector, parts).key(shown.key())]
+        }
         InfoRow::Histogram => {
             histogram_row(parts.photos, parts.browsing, described.histogram.as_deref())
                 .map(|histogram| el().key(shown.key()).w_full().child(histogram))
@@ -158,7 +163,8 @@ fn value_el(value: RowValue, look: Look, parts: &InspectorParts) -> El {
             value_line(name, struck).key("inspector-file-name"),
             parts.file_name_truncation,
         ),
-        RowValue::Differs => differs_text(struck),
+        RowValue::Differs => dash("Differs", struck),
+        RowValue::NotSummarized => dash("Not summarized", false),
         RowValue::Marks(marks) => {
             let hovered = match look {
                 Look::Inspector => parts.inspector.hovered_star(),
@@ -270,14 +276,19 @@ fn voice_memo_row(parts: &InspectorParts) -> Option<El> {
     Some(info_row("Memo", controls))
 }
 
-pub(super) fn selection_count(parts: &InspectorParts) -> El {
+pub(super) fn uncounted_rows(parts: &InspectorParts) -> El {
     let count = format!(
         "{} selected",
         grouped_thousands(parts.browsing.selection().len())
     );
-    let file_row = (parts.hidden_info_rows.shows(InfoRow::File))
-        .then(|| info_row(InfoRow::File.name(), value_text(count)).key(InfoRow::File.key()));
-    col().key("info").w_full().children(file_row)
+    let lines = parts.hidden_info_rows.shown().map(|shown| {
+        let value = match shown {
+            InfoRow::File => RowValue::Text(count.clone()),
+            _ => RowValue::NotSummarized,
+        };
+        labelled_line(shown, value, Look::Inspector, parts).key(shown.key())
+    });
+    col().key("info").w_full().gap(space::S).children(lines)
 }
 
 fn info_row(name: &'static str, value: El) -> El {
@@ -290,10 +301,6 @@ fn info_row(name: &'static str, value: El) -> El {
                 .child(text(name).font(type_::SECONDARY).color(colors().dim)),
         )
         .child(value)
-}
-
-fn value_text(value: String) -> El {
-    value_line(value, false).truncate()
 }
 
 fn value_line(value: String, struck: bool) -> El {
@@ -310,10 +317,13 @@ fn value_line(value: String, struck: bool) -> El {
     struck_if(line, length, struck)
 }
 
-fn differs_text(struck: bool) -> El {
-    const DIFFERS: &str = "Differs";
-    let note = text(DIFFERS).font(type_::SECONDARY).color(colors().dim);
-    struck_if(note, DIFFERS.len(), struck)
+fn dash(meaning: &'static str, struck: bool) -> El {
+    const DASH: &str = "–";
+    let note = text(DASH)
+        .label(meaning)
+        .font(type_::SECONDARY)
+        .color(colors().dim);
+    struck_if(note, DASH.len(), struck)
 }
 
 fn shared_value(
