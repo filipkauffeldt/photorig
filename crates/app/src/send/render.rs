@@ -2,7 +2,9 @@ use std::path::Path;
 
 use photorig_core::{Orientation, is_picture_path};
 use photorig_meta::{Crop, PhotoMetadata};
-use photorig_preview::{RawFile, RgbaImage, decode_jpeg, encode_jpeg, orient, resize_to_fit};
+use photorig_preview::{
+    RawFile, RgbaImage, decode_jpeg, encode_jpeg, orient, resize_to_fit_lanczos,
+};
 
 use super::crop_pixels::cut_out;
 use super::error::SendError;
@@ -128,7 +130,7 @@ fn shrink_to_long_edge(
     source: &Path,
 ) -> Result<RgbaImage, SendError> {
     match long_edge {
-        Some(long_edge) => resize_to_fit(image, long_edge)
+        Some(long_edge) => resize_to_fit_lanczos(image, long_edge)
             .map_err(|failure| SendError::undecodable(source, failure)),
         None => Ok(image),
     }
@@ -224,7 +226,8 @@ fn one_step_smaller(image: RgbaImage, source: &Path, limit: u64) -> Result<RgbaI
             megabytes: limit as f64 / BYTES_PER_MEGABYTE,
         });
     }
-    resize_to_fit(image, smaller_edge).map_err(|failure| SendError::undecodable(source, failure))
+    resize_to_fit_lanczos(image, smaller_edge)
+        .map_err(|failure| SendError::undecodable(source, failure))
 }
 
 fn encode_with_metadata(
