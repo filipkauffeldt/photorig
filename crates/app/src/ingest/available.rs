@@ -100,6 +100,12 @@ impl AvailableCards {
         }
     }
 
+    pub(crate) fn start_watching(&mut self, id: CardId) {
+        if let Some(known) = self.find_mut(id) {
+            known.watch = true;
+        }
+    }
+
     pub(crate) fn stop_watching(&mut self, id: CardId) {
         if let Some(known) = self.find_mut(id) {
             known.watch = false;

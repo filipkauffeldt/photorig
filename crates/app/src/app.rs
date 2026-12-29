@@ -84,6 +84,7 @@ fn initial_state(options: &Options, items: &Arc<[Item]>) -> State {
         load_settings_or_use_defaults(&mut config, state_at_start.is_still_to_import_settings());
     let mut restored = state_at_start.import_and_load(&config, old_settings);
     let queued_uploads = std::mem::take(&mut restored.saved.upload_queue);
+    let watched_folders = std::mem::take(&mut restored.saved.watched_folders);
     if restored.has_taken_the_settings_state {
         settings.state_once_kept_here.clear();
     }
@@ -116,6 +117,9 @@ fn initial_state(options: &Options, items: &Arc<[Item]>) -> State {
     }
     state.announce_the_crash_from_the_last_run();
     state.restore_the_upload_queue(queued_uploads);
+    if !is_headless_run && !options.bench && options.synthetic_count == 0 {
+        state.resume_watching(watched_folders);
+    }
     state.begin_updates(update_source_for_this_run(
         options.channel,
         options.update_source.as_ref(),

@@ -289,11 +289,16 @@ impl State {
         self.close_overlay();
         self.show_ingest_destination(&order.destination, transaction);
         self.ingest.begin_card_runs(&order, &cards);
-        let read = self.metadata.join_reader();
-        self.ingest.engine()?.read_joined_halves_with(read);
+        self.read_joined_halves_as_they_arrive()?;
         if !cards.is_empty() {
             self.ingest.engine()?.ingest(order, cards);
         }
+        Ok(())
+    }
+
+    pub(super) fn read_joined_halves_as_they_arrive(&mut self) -> Result<(), OrderError> {
+        let read = self.metadata.join_reader();
+        self.ingest.engine()?.read_joined_halves_with(read);
         Ok(())
     }
 

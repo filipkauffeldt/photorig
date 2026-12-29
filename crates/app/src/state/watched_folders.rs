@@ -6,7 +6,8 @@ use photorig_ingest::{Card, FileBatch, FolderEvent, IngestError, folders_overlap
 
 use super::State;
 use crate::ingest::{
-    FailedFile, IngestMessage, IngestOrder, IngestState, OrderError, WatchProgress, WatchedFolder,
+    CardOrigin, FailedFile, IngestMessage, IngestOrder, IngestState, Media, OrderError, SavedWatch,
+    WatchProgress, WatchedFolder,
 };
 use crate::library::file_name;
 use crate::problem::Problem;
@@ -37,6 +38,32 @@ impl State {
             engine.cancel_card(card);
         }
         self.survey_finished_card_if_on_the_open_sheet(card);
+    }
+
+    pub(crate) fn resume_watching(&mut self, watches: Vec<(PathBuf, SavedWatch)>) {
+        for (folder, watch) in watches {
+            if let Err(error) = self.resume_watching_folder(folder, &watch) {
+                let summary = format!("Cannot watch {}", watch.label);
+                self.notices.report_problem(&summary, &error);
+            }
+        }
+    }
+
+    fn resume_watching_folder(
+        &mut self,
+        folder: PathBuf,
+        watch: &SavedWatch,
+    ) -> Result<(), OrderError> {
+        let order = watch.order_to_resume()?;
+        let card = watch.card_at(folder);
+        self.read_joined_halves_as_they_arrive()?;
+        self.ingest
+            .start_watching(&order, std::slice::from_ref(&card))?;
+        let id = card.id();
+        let available = &mut self.ingest.available;
+        available.add(card, Media::Folder, CardOrigin::AddedFolder);
+        available.start_watching(id);
+        Ok(())
     }
 
     pub(super) fn apply_folder_event(&mut self, serial: u64, event: FolderEvent) {

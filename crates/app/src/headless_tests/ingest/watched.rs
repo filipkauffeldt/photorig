@@ -1,6 +1,7 @@
 use super::*;
 use crate::headless_tests::code_viewer::load_code_files;
 use crate::headless_tests::unplugged_folders::rename_once_released;
+use crate::state::IngestPath;
 
 fn app_with_a_watched_folder(folder: PathBuf, destination: PathBuf) -> Harness {
     watch_folder_in(synthetic(5), folder, destination)
@@ -200,4 +201,128 @@ fn a_destination_inside_the_watched_folder_is_refused_before_it_is_made() {
 
     assert!(app.shows_text("Destination and watched folder overlap"));
     assert!(app.state().ingest.watched.is_empty() && !inside.exists());
+}
+
+fn close(mut app: Harness) -> TempDir {
+    app.runtime.state.save_before_closing();
+    app.config
+}
+
+fn reopen(config: TempDir) -> Harness {
+    let mut app = launch_with_config(Options::default(), config);
+    app.runtime
+        .update(|state, _| state.voice_memos.speaker = Speaker::Silent);
+    app
+}
+
+fn names_in(folder: &Path) -> Vec<String> {
+    let entries = std::fs::read_dir(folder).unwrap();
+    let mut names: Vec<String> = entries
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn a_watched_folder_resumes_with_its_own_order_after_a_restart() {
+    let shoot = Shoot::new();
+    let card = shoot.card("Incoming", &[("a1.NEF", 1), ("a2.NEF", 2)]);
+    let mut app = app_with_a_watched_folder(card.clone(), shoot.destination());
+    app.runtime.update(|state, _| {
+        state.ingest.options.rename = true;
+        state.ingest.options.file_name_template = "match_{filename}".into();
+    });
+    app.click("start-ingest");
+    wait_for_the_row(&mut app, "2 ingested", None);
+    let elsewhere = shoot.root.path().join("elsewhere");
+    app.runtime.update(|state, _| {
+        state.set_ingest_path(IngestPath::Destination, Some(elsewhere.clone()));
+        state.toggle_ingest_rename();
+    });
+
+    let config = close(app);
+    std::fs::remove_file(shoot.destination().join("match_a1.NEF")).unwrap();
+    arrive(&card, "a3.NEF", 3);
+    let mut app = reopen(config);
+    wait_for_the_row(&mut app, "1 ingested", None);
+
+    let culled_stays_away = ["match_a2.NEF", "match_a3.NEF"];
+    assert_eq!(names_in(&shoot.destination()), culled_stays_away);
+    assert!(!elsewhere.exists());
+    app.command_key('g');
+    assert!(app.shows_text("watching"));
+}
+
+#[test]
+fn a_stopped_watched_folder_does_not_resume() {
+    let shoot = Shoot::new();
+    let card = shoot.card("Incoming", &[("a1.NEF", 1)]);
+    let mut app = app_with_a_watched_folder(card, shoot.destination());
+    app.click("start-ingest");
+    wait_for_the_row(&mut app, "1 ingested", None);
+    app.click("stop-watching0");
+
+    let app = reopen(close(app));
+
+    assert!(app.state().ingest.watched.is_empty());
+}
+
+#[test]
+fn what_is_missing_at_the_start_is_waited_for_and_nothing_is_copied_until_it_returns() {
+    for missing in ["Incoming", "destination", "codes.txt"] {
+        let shoot = Shoot::new();
+        let root = shoot.root.path();
+        let codes = root.join("codes.txt");
+        std::fs::write(&codes, "a\tb").unwrap();
+        let card = shoot.card("Incoming", &[("a1.NEF", 1)]);
+        let destination = root.join("destination");
+        let mut app = app_with_a_watched_folder(card.clone(), destination.clone());
+        app.runtime.state.settings.code_replacement_files = vec![codes];
+        app.click("start-ingest");
+        wait_for_the_row(&mut app, "1 ingested", None);
+        let config = close(app);
+        arrive(&card, "a2.NEF", 2);
+        let [present, away] = [missing, "away"].map(|name| root.join(name));
+        rename_once_released(&present, &away);
+
+        let mut app = reopen(config);
+        app.wait_until("the folder to wait", |state| {
+            state.ingest.watched[0].progress.is_waiting
+        });
+        assert!(app.shows_text(&format!("{missing} unavailable")));
+        assert!(!present.exists());
+        std::fs::rename(&away, &present).unwrap();
+        wait_for_the_row(&mut app, "1 ingested", None);
+
+        assert_eq!(names_in(&destination), ["a1.NEF", "a2.NEF"], "{missing}");
+    }
+}
+
+#[test]
+fn each_watched_folder_resumes_into_its_own_destination() {
+    let shoot = Shoot::new();
+    let folders = ["first", "second"].map(|name| shoot.card(name, &[]));
+    let destinations = ["to first", "to second"].map(|name| shoot.root.path().join(name));
+    let mut app = app_with_a_watched_folder(folders[0].clone(), destinations[0].clone());
+    app.click("start-ingest");
+    app.runtime.update(|state, _| {
+        state.ingest.options.destination = Some(destinations[1].clone());
+    });
+    app.command_key('g');
+    add_folder_as_card(&mut app, folders[1].clone());
+    app.click("watch1");
+    app.click("start-ingest");
+    let config = close(app);
+    arrive(&folders[0], "a1.NEF", 1);
+    arrive(&folders[1], "b1.NEF", 2);
+
+    let mut app = reopen(config);
+    app.wait_until("both photos", |state| {
+        let ingested = |position: usize| state.ingest.watched[position].progress.ingested_text();
+        state.ingest.is_idle() && [0, 1].map(ingested) == ["1 ingested", "1 ingested"]
+    });
+
+    assert_eq!(names_in(&destinations[0]), ["a1.NEF"]);
+    assert_eq!(names_in(&destinations[1]), ["b1.NEF"]);
 }
