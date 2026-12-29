@@ -24,7 +24,6 @@ PhotoRig is built around the same folder-based ingest, culling, captioning, and 
 
 - **Color labels:** PhotoRig currently supports five color labels (`Red`, `Yellow`, `Green`, `Blue`, `Purple`) using standard Adobe/XMP label names, rather than Photo Mechanic's eight customizable color classes.
 - **Folder-based only:** Like classic Photo Mechanic, PhotoRig browses folders directly with no database catalog (there is no Photo Mechanic Plus-style cross-drive catalog).
-- **Watched folders:** Live ingest from watched folders stays active while PhotoRig is open, but does not restart automatically when you reopen the app.
 
 ## Not yet implemented
 
