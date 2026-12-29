@@ -443,7 +443,10 @@ fn create_backup(order: &IngestOrder) -> Result<(), OrderError> {
         return Ok(());
     };
     std::fs::create_dir_all(backup).map_err(OrderError::CreateBackup)?;
-    Ok(())
+    match canonical(backup) == order.destination {
+        true => Err(OrderError::BackupIsDestination),
+        false => Ok(()),
+    }
 }
 
 fn resolved_as_far_as_it_exists(folder: &Path) -> PathBuf {

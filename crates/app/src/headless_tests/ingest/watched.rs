@@ -391,3 +391,21 @@ fn each_watched_folder_resumes_into_its_own_destination() {
     assert_eq!(names_in(&destinations[0]), ["a1.NEF"]);
     assert_eq!(names_in(&destinations[1]), ["b1.NEF"]);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_backup_that_links_to_the_destination_is_refused() {
+    let shoot = Shoot::new();
+    let card = shoot.card("Incoming", &[("a1.NEF", 1)]);
+    std::fs::create_dir(shoot.destination()).unwrap();
+    let link = shoot.root.path().join("link");
+    std::os::unix::fs::symlink(shoot.destination(), &link).unwrap();
+    let mut app = app_with_a_watched_folder(card, shoot.destination());
+    app.runtime
+        .update(|state, _| state.ingest.options.backup = Some(link));
+
+    app.click("start-ingest");
+
+    assert!(app.shows_text("Backup is the destination"));
+    assert!(app.state().ingest.watched.is_empty());
+}
