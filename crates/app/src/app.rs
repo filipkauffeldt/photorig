@@ -117,7 +117,7 @@ fn initial_state(options: &Options, items: &Arc<[Item]>) -> State {
     }
     state.announce_the_crash_from_the_last_run();
     state.restore_the_upload_queue(queued_uploads);
-    if !is_headless_run && !options.bench && options.synthetic_count == 0 {
+    if resumes_watched_folders(options, is_headless_run) {
         state.resume_watching(watched_folders);
     }
     state.begin_updates(update_source_for_this_run(
@@ -126,6 +126,11 @@ fn initial_state(options: &Options, items: &Arc<[Item]>) -> State {
         is_headless_run || options.bench,
     ));
     state
+}
+
+fn resumes_watched_folders(options: &Options, is_headless_run: bool) -> bool {
+    let is_measured = options.bench || options.memory_scenario.is_some();
+    !is_headless_run && !is_measured && options.synthetic_count == 0
 }
 
 fn open_initial_folder(state: &mut State, options: &Options) {
@@ -396,6 +401,29 @@ fn apply_pending_events(state: &mut State, now: f64, transaction: &mut Tx) -> bo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_an_ordinary_run_resumes_watched_folders() {
+        let ordinary = Options::default();
+        let bench = Options {
+            bench: true,
+            ..Options::default()
+        };
+        let memory_bench = Options {
+            memory_scenario: Some("grid".into()),
+            ..Options::default()
+        };
+        let made_up_photos = Options {
+            synthetic_count: 5,
+            ..Options::default()
+        };
+
+        assert!(resumes_watched_folders(&ordinary, false));
+        assert!(!resumes_watched_folders(&ordinary, true));
+        for options in [bench, memory_bench, made_up_photos] {
+            assert!(!resumes_watched_folders(&options, false), "{options:?}");
+        }
+    }
 
     #[test]
     fn only_dev_starts_over_from_a_newer_database_and_only_in_its_own_folder() {
