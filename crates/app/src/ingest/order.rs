@@ -116,14 +116,12 @@ impl IngestOrder {
             copy_missing: self.filters.copy_missing,
             verify: self.verify,
             eject_when_done: unchosen.eject_when_done,
-            apply_template: unchosen.apply_template,
+            apply_template: self.template.is_some(),
         }
     }
 
     pub(crate) fn for_watching(mut self) -> Self {
         self.filters.skip_ingested = true;
-        // why: one that is missing already is reported by the sheet, and must not hold the watch.
-        self.code_replacement_files.retain(|file| file.exists());
         self
     }
 
@@ -131,9 +129,20 @@ impl IngestOrder {
         std::iter::once(&self.destination)
             .chain(&self.backup)
             .chain(&self.template)
-            .chain(&self.code_replacement_files)
+            .chain(
+                self.code_replacement_files
+                    .iter()
+                    .filter(|_| self.uses_codes()),
+            )
             .cloned()
             .collect()
+    }
+
+    fn uses_codes(&self) -> bool {
+        let has_a_hot_code = |template: &String| template.contains('[');
+        self.template.is_some()
+            || has_a_hot_code(&self.folder_template)
+            || self.file_name_template.as_ref().is_some_and(has_a_hot_code)
     }
 
     pub(crate) fn load_metadata_template(&self) -> Result<Option<MetadataTemplate>, OrderError> {
@@ -228,6 +237,23 @@ mod tests {
 
             assert_eq!(order_of(&order.choices()).unwrap(), order);
         }
+    }
+
+    #[test]
+    fn a_code_file_is_needed_only_by_an_order_that_uses_codes() {
+        let needs_codes = |options: &IngestOptions, template: Option<&Path>| {
+            let codes = [PathBuf::from("/codes.txt")];
+            let order = IngestOrder::from_choices(options, template, &codes).unwrap();
+            order.needed_paths().contains(&codes[0])
+        };
+        let named_by_code = IngestOptions {
+            folder_template: "[desk]".into(),
+            ..options()
+        };
+
+        assert!(!needs_codes(&options(), None));
+        assert!(needs_codes(&options(), Some(Path::new("/match.toml"))));
+        assert!(needs_codes(&named_by_code, None));
     }
 
     #[test]
