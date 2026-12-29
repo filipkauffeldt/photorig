@@ -7,8 +7,7 @@ use crate::path_column::{column_of, path_in};
 use crate::rows::Writing;
 
 impl StateDatabase {
-    /// Each watched folder with how it is watched, in the order they were started.
-    pub fn watched_folders(&self) -> Result<Vec<(PathBuf, String)>, StateError> {
+    pub fn watched_folders_in_start_order(&self) -> Result<Vec<(PathBuf, String)>, StateError> {
         let mut statement = self
             .connection
             .prepare("SELECT folder, watch FROM watched_folders ORDER BY rowid")?;
@@ -61,6 +60,6 @@ mod tests {
 
         let kept = [("/tethered", "second"), ("/ftp", "started again")];
         let kept = kept.map(|(folder, watch)| (PathBuf::from(folder), watch.to_owned()));
-        assert_eq!(reopened.watched_folders().unwrap(), kept);
+        assert_eq!(reopened.watched_folders_in_start_order().unwrap(), kept);
     }
 }

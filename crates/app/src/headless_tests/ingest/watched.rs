@@ -330,7 +330,6 @@ fn what_is_missing_at_the_start_is_waited_for_and_nothing_is_copied_until_it_ret
     }
 }
 
-// The engine lets go of a reader once it has carried out everything sent before the next one.
 fn wait_until_the_engine_has_caught_up(app: &Harness) {
     let state = app.state();
     let (held_by_the_reader, let_go) = std::sync::mpsc::channel::<()>();

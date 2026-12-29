@@ -31,7 +31,6 @@ impl Card {
         Ok(card)
     }
 
-    /// The card that had this identity and label, whether or not it is there now.
     pub fn opened_before(identity: String, label: String, root: PathBuf) -> Self {
         Self::new(identity, label, root)
     }
@@ -48,7 +47,6 @@ impl Card {
         &self.root
     }
 
-    /// What the ledger knows its files by.
     pub fn identity(&self) -> &str {
         &self.identity
     }

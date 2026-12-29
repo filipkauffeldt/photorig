@@ -183,7 +183,7 @@ impl Records {
             destinations: (database.destinations()?.into_iter())
                 .map(|row| (row.preset, send_options_of(row.send_options)))
                 .collect(),
-            watched_folders: (database.watched_folders()?.into_iter())
+            watched_folders: (database.watched_folders_in_start_order()?.into_iter())
                 .filter_map(|(folder, watch)| Some((folder, decoded(&watch)?)))
                 .collect(),
         };

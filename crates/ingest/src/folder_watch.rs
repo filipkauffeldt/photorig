@@ -42,7 +42,6 @@ pub enum FolderEvent {
     Incomplete(Vec<PathBuf>),
     /// The folder cannot be listed; watching goes on until it can.
     Unavailable(String),
-    /// A file or folder needed to ingest from it is missing; watching goes on once it is back.
     Missing(PathBuf),
     Available,
 }
@@ -98,7 +97,6 @@ impl FolderPoll {
         }
     }
 
-    /// Offers no files while any of these files and folders is missing.
     pub fn needing(self, needed: Vec<PathBuf>) -> Self {
         Self { needed, ..self }
     }

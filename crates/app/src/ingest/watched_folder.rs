@@ -68,7 +68,6 @@ impl WatchProgress {
         self.next_batch.take()
     }
 
-    // why: whatever has not been copied is offered again once the wait is over.
     pub(crate) fn wait_for_everything_again(&mut self, missing: Option<PathBuf>) {
         self.is_waiting = true;
         self.missing = missing;
