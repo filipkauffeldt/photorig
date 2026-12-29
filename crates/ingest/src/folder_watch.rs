@@ -644,6 +644,7 @@ mod tests {
         assert_eq!(poll(), ["available", "a.xmp false"]);
         assert!(poll().is_empty());
     }
+
     #[test]
     fn files_are_offered_only_while_everything_needed_is_there() {
         let root = tempfile::tempdir().unwrap();

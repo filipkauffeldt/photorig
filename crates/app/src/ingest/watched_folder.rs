@@ -1,11 +1,13 @@
 use std::path::PathBuf;
 
 use photorig_core::CardId;
+use photorig_core::path::display_path;
 use photorig_ingest::{Card, FileBatch, FolderWatcher};
 
 use super::media::Media;
 use super::order::IngestOrder;
 use super::runs::{CardRun, FailedFile, MOST_FAILURES_LISTED, failure_paragraphs, paragraphs_of};
+use crate::library::file_name;
 use crate::view_text::grouped_thousands;
 
 pub(crate) struct WatchedFolder {
@@ -37,6 +39,7 @@ pub(crate) struct WatchProgress {
     rejection: Option<FailedFile>,
     pub(crate) incomplete: Vec<PathBuf>,
     pub(crate) is_waiting: bool,
+    missing: Option<PathBuf>,
 }
 
 impl WatchProgress {
@@ -66,9 +69,15 @@ impl WatchProgress {
     }
 
     // why: whatever has not been copied is offered again once the wait is over.
-    pub(crate) fn wait_for_everything_again(&mut self) {
+    pub(crate) fn wait_for_everything_again(&mut self, missing: Option<PathBuf>) {
         self.is_waiting = true;
+        self.missing = missing;
         self.next_batch = None;
+    }
+
+    pub(crate) fn stop_waiting(&mut self) {
+        self.is_waiting = false;
+        self.missing = None;
     }
 
     pub(crate) fn abandon_batches(&mut self) {
@@ -104,16 +113,19 @@ impl WatchProgress {
             (without_metadata.len(), "without metadata"),
             (self.incomplete.len(), "incomplete"),
         ];
-        let problems: Vec<String> = counts
+        let counted = counts
             .into_iter()
             .filter(|(number, _)| *number > 0)
-            .map(|(number, what)| format!("{} {what}", grouped_thousands(number)))
-            .collect();
+            .map(|(number, what)| format!("{} {what}", grouped_thousands(number)));
+        let missing = (self.missing.iter()).map(|path| format!("{} missing", file_name(path)));
+        let problems: Vec<String> = missing.chain(counted).collect();
         (!problems.is_empty()).then(|| problems.join(", "))
     }
 
     pub(crate) fn problem_details(&self) -> Option<String> {
-        let mut paragraphs = failure_paragraphs(self.all_failures());
+        let missing = (self.missing.iter()).map(|path| format!("Missing\n{}", display_path(path)));
+        let mut paragraphs: Vec<String> = missing.collect();
+        paragraphs.extend(failure_paragraphs(self.all_failures()));
         paragraphs.extend(self.incomplete_paragraph());
         paragraphs_of(paragraphs)
     }

@@ -85,21 +85,22 @@ impl State {
             }
             FolderEvent::Incomplete(files) => folder.progress.incomplete = files,
             FolderEvent::Unavailable(reason) => {
-                folder.progress.is_waiting = true;
+                folder.progress.wait_for_everything_again(None);
                 let summary = format!("{} unavailable", folder.card.label());
                 self.notices.show_failure(Problem::new(summary, reason));
             }
             FolderEvent::Missing(path) => {
-                folder.progress.wait_for_everything_again();
                 let summary = format!("{} unavailable", file_name(&path));
                 let reason = format!(
                     "{} is waiting for {}",
                     folder.card.label(),
                     display_path(&path)
                 );
+                folder.progress.wait_for_everything_again(Some(path));
+                self.ingest.cancel_card(card);
                 self.notices.show_failure(Problem::new(summary, reason));
             }
-            FolderEvent::Available => folder.progress.is_waiting = false,
+            FolderEvent::Available => folder.progress.stop_waiting(),
         }
     }
 }
