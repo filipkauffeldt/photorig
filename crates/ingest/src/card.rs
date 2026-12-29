@@ -31,6 +31,11 @@ impl Card {
         Ok(card)
     }
 
+    /// The card that had this identity and label, whether or not it is there now.
+    pub fn opened_before(identity: String, label: String, root: PathBuf) -> Self {
+        Self::new(identity, label, root)
+    }
+
     pub fn id(&self) -> CardId {
         self.id
     }
@@ -43,7 +48,8 @@ impl Card {
         &self.root
     }
 
-    pub(crate) fn identity(&self) -> &str {
+    /// What the ledger knows its files by.
+    pub fn identity(&self) -> &str {
         &self.identity
     }
 
@@ -129,6 +135,16 @@ mod tests {
         };
 
         assert_eq!(Card::from_volume(&volume).label(), "NIKON D5");
+    }
+
+    #[test]
+    fn a_drive_opened_before_is_the_same_card_while_it_is_away() {
+        let drive = Card::from_volume(&windows_volume(Some("NIKON D5")));
+        let [identity, label] = [drive.identity(), drive.label()].map(str::to_owned);
+
+        let remembered = Card::opened_before(identity, label, drive.root().to_owned());
+
+        assert_eq!(remembered, drive);
     }
 
     #[test]
