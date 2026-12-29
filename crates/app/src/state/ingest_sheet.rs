@@ -275,12 +275,12 @@ impl State {
         self.ingest.refuse_overlapping_watches(&order, &folders)?;
         let order = prepare_destination(order, &cards)?;
         order.load_metadata_template()?;
-        self.read_joined_halves_as_they_arrive()?;
-        // What the other halves of its shots are named with when they are auto-sent.
-        self.reload_code_tables();
         if !folders.is_empty() {
             create_backup(&order)?;
         }
+        self.read_joined_halves_as_they_arrive()?;
+        // What the other halves of its shots are named with when they are auto-sent.
+        self.reload_code_tables();
         let watched_order = order.clone().for_watching();
         let started = self.ingest.start_watching(&watched_order, &folders);
         self.save_the_watches_of(&folders);
@@ -296,6 +296,9 @@ impl State {
     }
 
     pub(super) fn read_joined_halves_as_they_arrive(&mut self) -> Result<(), OrderError> {
+        if self.library_is_empty() {
+            self.read_metadata_from_files();
+        }
         let read = self.metadata.join_reader();
         self.ingest.engine()?.read_joined_halves_with(read);
         Ok(())

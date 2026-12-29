@@ -41,9 +41,6 @@ impl State {
     }
 
     pub(crate) fn resume_watching(&mut self, watches: Vec<(PathBuf, SavedWatch)>) {
-        if !watches.is_empty() && self.folder.members.is_empty() {
-            self.read_metadata_from_files();
-        }
         for (folder, watch) in watches {
             if let Err(error) = self.resume_watching_folder(folder, &watch) {
                 let summary = format!("Cannot watch {}", watch.label);
