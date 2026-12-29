@@ -12,6 +12,7 @@ mod name_codes;
 mod options;
 mod order;
 mod runs;
+mod saved_watch;
 mod timing_log;
 mod watch;
 mod watched_folder;
@@ -44,6 +45,7 @@ pub(crate) use order::{IngestOrder, OrderError};
 pub(crate) use runs::{
     CardProgress, CardRun, CardStatus, FailedFile, problem_details_of, summary_of,
 };
+pub(crate) use saved_watch::SavedWatch;
 pub(crate) use timing_log::TimingLog;
 pub(crate) use watched_folder::{WatchProgress, WatchedFolder};
 

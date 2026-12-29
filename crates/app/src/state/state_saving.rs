@@ -1,9 +1,11 @@
 use std::sync::Arc;
 
+use photorig_ingest::Card;
 use photorig_state::QueuedUploadKey;
 use rune::Waker;
 
 use super::State;
+use crate::ingest::SavedWatch;
 use crate::metadata::FoldedGroup;
 use crate::saved_state::{Change, Report, SavedState, StateWriter};
 use crate::upload::queue_file::SavedJob;
@@ -72,6 +74,24 @@ impl State {
     pub(super) fn save_ingest_options(&self) {
         let options = self.ingest.options.clone();
         self.state_writer.save(Change::IngestOptions(options));
+    }
+
+    pub(super) fn save_the_watches_of(&self, folders: &[Card]) {
+        let watches: Vec<_> = (folders.iter())
+            .filter_map(|card| self.ingest.watched_folder(card.id()))
+            .map(|folder| {
+                let root = folder.card.root().to_owned();
+                (root, Some(SavedWatch::of(folder)))
+            })
+            .collect();
+        if !watches.is_empty() {
+            self.state_writer.save(Change::WatchedFolders(watches));
+        }
+    }
+
+    pub(super) fn forget_the_watch_of(&self, folder: &Card) {
+        let forgotten = vec![(folder.root().to_owned(), None)];
+        self.state_writer.save(Change::WatchedFolders(forgotten));
     }
 
     pub(super) fn save_active_template(&self) {

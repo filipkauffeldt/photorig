@@ -12,7 +12,7 @@ use serde::de::DeserializeOwned;
 use crate::crop_shape::LastShape;
 use crate::folder_history::FolderHistory;
 use crate::folder_identity::ViewedFolders;
-use crate::ingest::IngestOptions;
+use crate::ingest::{IngestOptions, SavedWatch};
 use crate::panels::Panels;
 use crate::recent_templates::RecentTemplates;
 use crate::saved_folder_view::SavedFolderView;
@@ -77,6 +77,7 @@ pub(crate) enum Change {
     UploadMarks(Vec<MarkWrite>),
     SendOptions(Vec<(String, SendOptions)>),
     ImportedSendOptions(Vec<(String, SendOptions)>),
+    WatchedFolders(Vec<(PathBuf, Option<SavedWatch>)>),
     ByTheUser(Box<UserSave>),
 }
 
@@ -130,6 +131,10 @@ impl Change {
             (Change::SendOptions(mut options), Change::SendOptions(newer)) => {
                 options.extend(newer);
                 Change::SendOptions(options)
+            }
+            (Change::WatchedFolders(mut folders), Change::WatchedFolders(newer)) => {
+                folders.extend(newer);
+                Change::WatchedFolders(folders)
             }
             (_, newer) => newer,
         }
@@ -235,6 +240,7 @@ pub(super) fn write(
                 writing.set_send_options_of_imported(old_name, &toml::to_string(options)?)?;
             }
         }
+        Change::WatchedFolders(folders) => write_watched_folders(writing, folders)?,
         Change::ByTheUser(save) => write_for_the_user(writing, save)?,
     }
     Ok(())
@@ -288,6 +294,19 @@ fn write_changed_jobs(writing: &Writing<'_>, jobs: &ChangedJobs) -> Result<(), S
         match job {
             Some(job) => writing.keep_queued_upload(*key, &toml::to_string(job)?)?,
             None => writing.forget_queued_upload(*key)?,
+        }
+    }
+    Ok(())
+}
+
+fn write_watched_folders(
+    writing: &Writing<'_>,
+    folders: &[(PathBuf, Option<SavedWatch>)],
+) -> Result<(), SaveError> {
+    for (folder, watch) in folders {
+        match watch {
+            Some(watch) => writing.keep_watched_folder(folder, &toml::to_string(watch)?)?,
+            None => writing.forget_watched_folder(folder)?,
         }
     }
     Ok(())

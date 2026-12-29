@@ -30,6 +30,7 @@ impl State {
             return;
         };
         let stopped = self.ingest.watched.remove(position);
+        self.forget_the_watch_of(&stopped.card);
         if stopped.progress.run.is_some()
             && let Ok(engine) = self.ingest.engine()
         {
@@ -114,13 +115,13 @@ impl IngestState {
     pub(super) fn start_watching(
         &mut self,
         order: &IngestOrder,
-        folders: Vec<Card>,
+        folders: &[Card],
     ) -> Result<(), OrderError> {
         for card in folders {
             let serial = self.next_watch_serial();
             let post = self.inbox.post();
             let watcher = watch_folder(
-                &card,
+                card,
                 order.needed_paths(),
                 self.watch_pace(),
                 move |event| {
@@ -131,7 +132,7 @@ impl IngestState {
             self.destination_of_card
                 .insert(card.id(), order.destination.clone());
             self.watched.push(WatchedFolder {
-                card,
+                card: card.clone(),
                 order: order.clone(),
                 serial,
                 watcher,

@@ -280,7 +280,9 @@ impl State {
             create_backup(&order)?;
         }
         let watched_order = order.clone().for_watching();
-        self.ingest.start_watching(&watched_order, folders)?;
+        let started = self.ingest.start_watching(&watched_order, &folders);
+        self.save_the_watches_of(&folders);
+        started?;
         self.ingest.remember_session_order(order.clone());
         // What the other halves of its shots are named with when they are auto-sent.
         self.reload_code_tables();
