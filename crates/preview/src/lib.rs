@@ -9,8 +9,8 @@ mod tiff;
 
 pub use cache::{CacheKey, CacheLevel, PreviewCache};
 pub use decode::{
-    Backend, LumaImage, RgbaImage, decode_jpeg, decode_jpeg_luma, decode_jpeg_with, encode_jpeg,
-    resize_to_fit, resize_to_fit_lanczos,
+    Backend, LumaImage, RgbaImage, decode_jpeg, decode_jpeg_at_least, decode_jpeg_luma,
+    decode_jpeg_with, encode_jpeg, resize_to_fit, resize_to_fit_lanczos,
 };
 pub use error::{Error, Result};
 pub use orient::orient;

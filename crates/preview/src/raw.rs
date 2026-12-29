@@ -10,7 +10,7 @@ use crate::decode::{crop_to_shape, resize_to_optional_edge};
 use crate::tiff::{
     Ifd, Magic, PagedSource, SliceSource, Source, Tiff, TiffHeader, none_if_damaged,
 };
-use crate::{Error, Result, RgbaImage, decode_jpeg, orient};
+use crate::{Error, Result, RgbaImage, decode_jpeg, decode_jpeg_at_least, orient};
 
 use canon_cr3::{is_canon_cr3, read_canon_cr3};
 use capture_time::{has_capture_subseconds, read_capture_offset, read_capture_time};
@@ -182,6 +182,14 @@ impl Preview {
                 let full_size_image = self.expand_rgb_to_rgba(preview_bytes)?;
                 resize_to_optional_edge(full_size_image, max_edge)
             }
+        }
+    }
+
+    /// As [`decode_jpeg_at_least`]. An uncompressed preview is decoded at full size.
+    pub fn decode_at_least(&self, preview_bytes: &[u8], min_long_edge: u32) -> Result<RgbaImage> {
+        match self.format {
+            PreviewFormat::Jpeg => decode_jpeg_at_least(preview_bytes, min_long_edge),
+            PreviewFormat::UncompressedRgb => self.expand_rgb_to_rgba(preview_bytes),
         }
     }
 

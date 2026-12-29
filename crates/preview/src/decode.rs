@@ -91,14 +91,25 @@ pub fn decode_jpeg(jpeg: &[u8], max_edge: Option<u32>) -> Result<RgbaImage> {
 }
 
 pub fn decode_jpeg_with(backend: Backend, jpeg: &[u8], max_edge: Option<u32>) -> Result<RgbaImage> {
-    let decoded_image = match backend {
-        Backend::Zune => decode_with_zune(jpeg)?,
-        #[cfg(feature = "turbojpeg")]
-        Backend::Turbo => decode_with_turbojpeg(jpeg, max_edge)?,
-        #[cfg(not(feature = "turbojpeg"))]
-        Backend::Turbo => return Err(Error::BackendUnavailable("turbojpeg")),
-    };
+    let decoded_image = decode_covering(backend, jpeg, max_edge)?;
     resize_to_optional_edge(decoded_image, max_edge)
+}
+
+/// Decodes at the smallest size the decoder itself can give whose long edge is no shorter than
+/// `min_long_edge`, or at full size where the picture is smaller than that.
+pub fn decode_jpeg_at_least(jpeg: &[u8], min_long_edge: u32) -> Result<RgbaImage> {
+    decode_covering(Backend::preferred(), jpeg, Some(min_long_edge))
+}
+
+#[cfg_attr(not(feature = "turbojpeg"), expect(unused_variables))]
+fn decode_covering(backend: Backend, jpeg: &[u8], min_long_edge: Option<u32>) -> Result<RgbaImage> {
+    match backend {
+        Backend::Zune => decode_with_zune(jpeg),
+        #[cfg(feature = "turbojpeg")]
+        Backend::Turbo => decode_with_turbojpeg(jpeg, min_long_edge),
+        #[cfg(not(feature = "turbojpeg"))]
+        Backend::Turbo => Err(Error::BackendUnavailable("turbojpeg")),
+    }
 }
 
 /// Decodes the brightness alone at full size, skipping colour.
@@ -421,6 +432,22 @@ mod tests {
                     actual.abs_diff(wanted) < 6,
                     "{backend:?}: {actual} vs {wanted}"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn a_decode_of_at_least_a_size_is_never_smaller_nor_enlarged_on_any_backend() {
+        let jpeg = encode_jpeg(&gradient(640, 424), 95).unwrap();
+        for &backend in Backend::available() {
+            for (min_long_edge, reduced_long_edge) in [(200, 240), (320, 320), (4000, 640)] {
+                let decoded = decode_covering(backend, &jpeg, Some(min_long_edge)).unwrap();
+
+                let expected = match backend {
+                    Backend::Zune => 640,
+                    Backend::Turbo => reduced_long_edge,
+                };
+                assert_eq!(decoded.width, expected, "{backend:?} {min_long_edge}");
             }
         }
     }
