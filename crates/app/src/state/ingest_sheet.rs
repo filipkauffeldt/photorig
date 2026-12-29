@@ -275,19 +275,32 @@ impl State {
         self.ingest.refuse_overlapping_watches(&order, &folders)?;
         let order = prepare_destination(order, &cards)?;
         order.load_metadata_template()?;
-        self.ingest.engine()?;
-        self.ingest.start_watching(&order, folders)?;
-        self.ingest.remember_session_order(order.clone());
+        if !folders.is_empty() {
+            create_backup(&order)?;
+        }
+        self.read_joined_halves_as_they_arrive()?;
         // What the other halves of its shots are named with when they are auto-sent.
         self.reload_code_tables();
+        let watched_order = order.clone().for_watching();
+        let started = self.ingest.start_watching(&watched_order, &folders);
+        self.save_the_watches_of(&folders);
+        started?;
+        self.ingest.remember_session_order(order.clone());
         self.close_overlay();
         self.show_ingest_destination(&order.destination, transaction);
         self.ingest.begin_card_runs(&order, &cards);
-        let read = self.metadata.join_reader();
-        self.ingest.engine()?.read_joined_halves_with(read);
         if !cards.is_empty() {
             self.ingest.engine()?.ingest(order, cards);
         }
+        Ok(())
+    }
+
+    pub(super) fn read_joined_halves_as_they_arrive(&mut self) -> Result<(), OrderError> {
+        if self.library_is_empty() {
+            self.read_metadata_from_files();
+        }
+        let read = self.metadata.join_reader();
+        self.ingest.engine()?.read_joined_halves_with(read);
         Ok(())
     }
 
@@ -426,6 +439,17 @@ fn prepare_destination(order: IngestOrder, cards: &[Card]) -> Result<IngestOrder
         destination: canonical(&order.destination),
         ..order
     })
+}
+
+fn create_backup(order: &IngestOrder) -> Result<(), OrderError> {
+    let Some(backup) = &order.backup else {
+        return Ok(());
+    };
+    std::fs::create_dir_all(backup).map_err(OrderError::CreateBackup)?;
+    match canonical(backup) == order.destination {
+        true => Err(OrderError::BackupIsDestination),
+        false => Ok(()),
+    }
 }
 
 fn resolved_as_far_as_it_exists(folder: &Path) -> PathBuf {

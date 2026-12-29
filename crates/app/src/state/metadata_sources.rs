@@ -34,6 +34,8 @@ impl State {
         let mut reread = self.metadata.starting_afresh_after(saves_flushed.clone());
         reread.continue_outside_history_of(&mut self.metadata);
         self.metadata = reread;
+        self.ingest
+            .read_joined_halves_with(|| self.metadata.join_reader());
         // Shift steps name photos by id, which the new listing gives to other photos.
         self.file_history.forget_capture_time_shifts();
         self.notices.dismiss_capture_time_undo_toast();

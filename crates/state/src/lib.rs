@@ -6,6 +6,7 @@ mod host_keys;
 mod path_column;
 mod rows;
 mod uploads;
+mod watched_folders;
 
 pub use database::{
     OpenedStateDatabase, StateDatabase, StateError, default_path, destinations_saved_in,

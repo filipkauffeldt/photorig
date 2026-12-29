@@ -1,12 +1,15 @@
 use std::path::PathBuf;
 
 use photorig_core::CardId;
+use photorig_core::path::display_path;
 use photorig_ingest::{Card, FileBatch, FolderEvent, IngestError, folders_overlap, watch_folder};
 
 use super::State;
 use crate::ingest::{
-    FailedFile, IngestMessage, IngestOrder, IngestState, OrderError, WatchProgress, WatchedFolder,
+    CardOrigin, FailedFile, IngestMessage, IngestOrder, IngestState, Media, OrderError, SavedWatch,
+    WatchProgress, WatchedFolder,
 };
+use crate::library::file_name;
 use crate::problem::Problem;
 
 impl State {
@@ -28,12 +31,39 @@ impl State {
             return;
         };
         let stopped = self.ingest.watched.remove(position);
+        self.forget_the_watch_of(&stopped.card);
         if stopped.progress.run.is_some()
             && let Ok(engine) = self.ingest.engine()
         {
             engine.cancel_card(card);
         }
         self.survey_finished_card_if_on_the_open_sheet(card);
+    }
+
+    pub(crate) fn resume_watching(&mut self, watches: Vec<(PathBuf, SavedWatch)>) {
+        for (folder, watch) in watches {
+            if let Err(error) = self.resume_watching_folder(folder, &watch) {
+                let summary = format!("Cannot watch {}", watch.label);
+                self.notices.report_problem(&summary, &error);
+            }
+        }
+    }
+
+    fn resume_watching_folder(
+        &mut self,
+        folder: PathBuf,
+        watch: &SavedWatch,
+    ) -> Result<(), OrderError> {
+        let order = watch.order_to_resume()?;
+        let card = watch.card_at(folder);
+        self.read_joined_halves_as_they_arrive()?;
+        self.ingest
+            .start_watching(&order, std::slice::from_ref(&card))?;
+        let id = card.id();
+        let available = &mut self.ingest.available;
+        available.add(card, Media::Folder, CardOrigin::AddedFolder);
+        available.start_watching(id);
+        Ok(())
     }
 
     pub(super) fn apply_folder_event(&mut self, serial: u64, event: FolderEvent) {
@@ -55,11 +85,22 @@ impl State {
             }
             FolderEvent::Incomplete(files) => folder.progress.incomplete = files,
             FolderEvent::Unavailable(reason) => {
-                folder.progress.is_waiting = true;
+                folder.progress.wait_for_everything_again(None);
                 let summary = format!("{} unavailable", folder.card.label());
                 self.notices.show_failure(Problem::new(summary, reason));
             }
-            FolderEvent::Available => folder.progress.is_waiting = false,
+            FolderEvent::Missing(path) => {
+                let summary = format!("{} unavailable", file_name(&path));
+                let reason = format!(
+                    "{} is waiting for {}",
+                    folder.card.label(),
+                    display_path(&path)
+                );
+                folder.progress.wait_for_everything_again(Some(path));
+                self.ingest.cancel_card(card);
+                self.notices.show_failure(Problem::new(summary, reason));
+            }
+            FolderEvent::Available => folder.progress.stop_waiting(),
         }
     }
 }
@@ -102,21 +143,24 @@ impl IngestState {
     pub(super) fn start_watching(
         &mut self,
         order: &IngestOrder,
-        folders: Vec<Card>,
+        folders: &[Card],
     ) -> Result<(), OrderError> {
-        let mut order = order.clone();
-        order.filters.skip_ingested = true;
         for card in folders {
             let serial = self.next_watch_serial();
             let post = self.inbox.post();
-            let watcher = watch_folder(&card, self.watch_pace(), move |event| {
-                post.send(IngestMessage::Folder { serial, event });
-            })
+            let watcher = watch_folder(
+                card,
+                order.needed_paths(),
+                self.watch_pace(),
+                move |event| {
+                    post.send(IngestMessage::Folder { serial, event });
+                },
+            )
             .map_err(OrderError::Watch)?;
             self.destination_of_card
                 .insert(card.id(), order.destination.clone());
             self.watched.push(WatchedFolder {
-                card,
+                card: card.clone(),
                 order: order.clone(),
                 serial,
                 watcher,

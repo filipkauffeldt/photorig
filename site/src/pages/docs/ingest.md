@@ -95,7 +95,7 @@ To ingest tethered or camera-FTP shots as they arrive, add the folder in the Ing
 - **Waits for complete files:** PhotoRig waits until incoming files finish writing before copying them and ignores temporary upload files.
 - **Pairs and videos:** RAW, JPEG, and voice memo files that arrive separately receive the same filename, and slow video transfers do not block photos.
 - **No duplicates:** **Skip ingested** is always on, and photos you delete while culling are not re-copied.
-- **Disconnects and restarts:** PhotoRig resumes automatically if a watched folder briefly goes offline, but watched folders do not restart automatically when you reopen the app.
+- **Disconnects and restarts:** PhotoRig keeps watching when you reopen the app, with the options each folder was started with. If the folder, its destination or backup, or a template or code file it uses is missing, it waits and continues once that is back.
 
 ## Metadata on ingest
 

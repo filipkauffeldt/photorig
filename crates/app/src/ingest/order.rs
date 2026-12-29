@@ -1,9 +1,11 @@
 use std::path::{Path, PathBuf};
 
-use photorig_ingest::{IngestError, IngestFilters, IngestPlan, Layout, TemplateError};
+use photorig_ingest::{
+    FileTypes, IngestError, IngestFilters, IngestPlan, Layout, LockFilter, TemplateError,
+};
 use photorig_meta::{CodeReplacementSet, MetaError, MetadataTemplate, load_template};
 
-use super::IngestOptions;
+use super::options::{IngestFileTypes, IngestLocks, IngestOptions};
 use crate::error::describe;
 use crate::problem::Problem;
 
@@ -13,6 +15,8 @@ const PREVIEW_LONG_EDGE: u32 = 640;
 pub(crate) struct IngestOrder {
     pub(crate) destination: PathBuf,
     pub(crate) backup: Option<PathBuf>,
+    pub(crate) folder_template: String,
+    pub(crate) file_name_template: Option<String>,
     pub(crate) layout: Layout,
     pub(crate) filters: IngestFilters,
     pub(crate) verify: bool,
@@ -40,6 +44,8 @@ pub(crate) enum OrderError {
     Watch(#[source] std::io::Error),
     #[error("Cannot create the destination")]
     CreateDestination(#[source] std::io::Error),
+    #[error("Cannot create the backup")]
+    CreateBackup(#[source] std::io::Error),
     #[error("Cannot start ingest")]
     Engine(#[source] crate::error::AppError),
 }
@@ -74,6 +80,8 @@ impl IngestOrder {
         Ok(Self {
             destination,
             backup: ingest.backup.clone(),
+            folder_template: ingest.folder_template.clone(),
+            file_name_template: ingest.rename.then(|| ingest.file_name_template.clone()),
             layout,
             filters: ingest.ingest_filters(),
             verify: ingest.verify,
@@ -82,6 +90,59 @@ impl IngestOrder {
                 .map(Path::to_owned),
             code_replacement_files: code_replacement_files.to_vec(),
         })
+    }
+
+    pub(crate) fn choices(&self) -> IngestOptions {
+        let unchosen = IngestOptions::default();
+        IngestOptions {
+            destination: Some(self.destination.clone()),
+            backup: self.backup.clone(),
+            folder_template: self.folder_template.clone(),
+            rename: self.file_name_template.is_some(),
+            file_name_template: (self.file_name_template.clone())
+                .unwrap_or(unchosen.file_name_template),
+            file_types: match self.filters.file_types {
+                FileTypes::All => IngestFileTypes::All,
+                FileTypes::Raw => IngestFileTypes::Raw,
+                FileTypes::Jpeg => IngestFileTypes::Jpeg,
+            },
+            locks: match self.filters.lock {
+                LockFilter::All => IngestLocks::All,
+                LockFilter::LockedOnly => IngestLocks::Locked,
+                LockFilter::UnlockedOnly => IngestLocks::Unlocked,
+            },
+            rated_only: self.filters.rated_only,
+            skip_ingested: self.filters.skip_ingested,
+            copy_missing: self.filters.copy_missing,
+            verify: self.verify,
+            eject_when_done: unchosen.eject_when_done,
+            apply_template: self.template.is_some(),
+        }
+    }
+
+    pub(crate) fn for_watching(mut self) -> Self {
+        self.filters.skip_ingested = true;
+        self
+    }
+
+    pub(crate) fn needed_paths(&self) -> Vec<PathBuf> {
+        std::iter::once(&self.destination)
+            .chain(&self.backup)
+            .chain(&self.template)
+            .chain(
+                self.code_replacement_files
+                    .iter()
+                    .filter(|_| self.uses_codes()),
+            )
+            .cloned()
+            .collect()
+    }
+
+    fn uses_codes(&self) -> bool {
+        let has_a_hot_code = |template: &String| template.contains('[');
+        self.template.is_some()
+            || has_a_hot_code(&self.folder_template)
+            || self.file_name_template.as_ref().is_some_and(has_a_hot_code)
     }
 
     pub(crate) fn load_metadata_template(&self) -> Result<Option<MetadataTemplate>, OrderError> {
@@ -113,7 +174,6 @@ pub(crate) fn load_codes(files: &[PathBuf]) -> (CodeReplacementSet, Vec<MetaErro
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ingest::IngestFileTypes;
 
     fn options() -> IngestOptions {
         IngestOptions {
@@ -156,6 +216,44 @@ mod tests {
         assert!(!order.layout.renames_files());
         options.rename = true;
         assert!(matches!(order_of(&options), Err(OrderError::Template(_))));
+    }
+
+    #[test]
+    fn the_choices_of_an_order_make_the_same_order_again() {
+        let chosen = IngestOptions {
+            backup: Some("/backup".into()),
+            folder_template: "{date}".into(),
+            file_name_template: "match_{seq}".into(),
+            rename: true,
+            file_types: IngestFileTypes::Jpeg,
+            locks: IngestLocks::Locked,
+            rated_only: true,
+            copy_missing: false,
+            verify: false,
+            ..options()
+        };
+        for options in [options(), chosen] {
+            let order = order_of(&options).unwrap();
+
+            assert_eq!(order_of(&order.choices()).unwrap(), order);
+        }
+    }
+
+    #[test]
+    fn a_code_file_is_needed_only_by_an_order_that_uses_codes() {
+        let needs_codes = |options: &IngestOptions, template: Option<&Path>| {
+            let codes = [PathBuf::from("/codes.txt")];
+            let order = IngestOrder::from_choices(options, template, &codes).unwrap();
+            order.needed_paths().contains(&codes[0])
+        };
+        let named_by_code = IngestOptions {
+            folder_template: "[desk]".into(),
+            ..options()
+        };
+
+        assert!(!needs_codes(&options(), None));
+        assert!(needs_codes(&options(), Some(Path::new("/match.toml"))));
+        assert!(needs_codes(&named_by_code, None));
     }
 
     #[test]
