@@ -330,6 +330,25 @@ fn what_is_missing_at_the_start_is_waited_for_and_nothing_is_copied_until_it_ret
     }
 }
 
+// The engine lets go of a reader once it has carried out everything sent before the next one.
+fn wait_until_the_engine_has_caught_up(app: &Harness) {
+    let state = app.state();
+    let (held_by_the_reader, let_go) = std::sync::mpsc::channel::<()>();
+    let held_by_the_reader = Mutex::new(held_by_the_reader);
+    state.ingest.read_joined_halves_with(|| {
+        Arc::new(move |_| {
+            let _held = &held_by_the_reader;
+            Ok(PhotoMetadata::default())
+        })
+    });
+    (state.ingest).read_joined_halves_with(|| state.metadata.join_reader());
+    let outcome = let_go.recv_timeout(LONGEST_HELD);
+    assert_eq!(
+        outcome,
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+    );
+}
+
 #[test]
 fn a_copy_stops_when_something_it_needs_goes_missing_and_finishes_once_it_returns() {
     let shoot = Shoot::new();
@@ -355,6 +374,7 @@ fn a_copy_stops_when_something_it_needs_goes_missing_and_finishes_once_it_return
     let away = template.with_extension("away");
     std::fs::rename(&template, &away).unwrap();
     wait_until_it_waits(&mut app);
+    wait_until_the_engine_has_caught_up(&app);
     gate.release_everything();
     app.wait_until("the copy to stop", |state| state.ingest.is_idle());
 
