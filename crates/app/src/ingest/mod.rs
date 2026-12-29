@@ -25,6 +25,7 @@ use photorig_core::CardId;
 use photorig_ingest::{CardWatcher, IngestHistory, WatchPace};
 use rune::{TextEdit, Waker};
 
+use crate::metadata::JoinReader;
 use crate::problem::Problem;
 use crate::state::State;
 
@@ -231,6 +232,12 @@ impl IngestState {
         run.cancel_requested = true;
         if let Some(engine) = &self.engine {
             engine.cancel_card(card);
+        }
+    }
+
+    pub(crate) fn read_joined_halves_with(&self, reader: impl FnOnce() -> JoinReader) {
+        if let Some(engine) = &self.engine {
+            engine.read_joined_halves_with(reader());
         }
     }
 

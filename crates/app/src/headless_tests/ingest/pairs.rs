@@ -1,6 +1,7 @@
 use photorig_core::ColorLabel;
 use photorig_preview::RgbaImage;
 
+use super::watched::{app_with_a_watched_folder, close, reopen, wait_for_the_row};
 use super::*;
 use crate::facts::tests::FRAMED_IN_THE_MIDDLE;
 use crate::headless_tests::durable_uploads::{
@@ -946,4 +947,32 @@ fn a_raw_framed_in_the_camera_shows_its_framing_whichever_half_lands_first() {
         let shown = app.state().photos.crop_of(app.state().browsing.cursor());
         assert_eq!(shown, Some(FRAMED_IN_THE_MIDDLE), "{}", first.name());
     }
+}
+
+#[test]
+fn a_half_arriving_after_a_restart_with_no_folder_open_takes_the_rating_of_the_first() {
+    let cards = TwoCards::landing_first(HalfOf::Jpeg);
+    let incoming = cards.card_of(HalfOf::Jpeg);
+    let mut app = app_with_a_watched_folder(incoming.clone(), cards.shoot.destination());
+    app.click("start-ingest");
+    wait_for_the_row(&mut app, "1 ingested", None);
+    app.settle();
+    app.press(Key::Text("4".into()));
+    app.runtime.state.metadata.wait_for_saves();
+    let destination = crate::state::canonical(&cards.shoot.destination());
+    app.runtime
+        .update(|state, transaction| state.close_folder(&destination, transaction));
+    let config = close(app);
+    let raw = file_of(HalfOf::Raw, 1, cards.in_camera);
+    let second_slot = incoming.join("DCIM/101NCZ_6");
+    std::fs::create_dir(&second_slot).unwrap();
+    std::fs::write(second_slot.join(RAW), raw).unwrap();
+
+    let mut app = reopen(config);
+    assert!(app.state().folder.members.is_empty());
+    wait_for_the_row(&mut app, "1 ingested", None);
+    app.runtime.state.metadata.wait_for_saves();
+
+    let raw = metadata_of(&cards.landed(HalfOf::Raw));
+    assert_eq!(raw.rating, Rating::new(4).unwrap());
 }
