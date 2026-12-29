@@ -915,7 +915,7 @@ fn watch_scene_folder(state: &mut State) -> usize {
         )
         .unwrap(),
         serial,
-        watcher: watch_folder(&card, WatchPace::default(), |_| {}).unwrap(),
+        watcher: watch_folder(&card, Vec::new(), WatchPace::default(), |_| {}).unwrap(),
         card,
         progress,
     });

@@ -276,7 +276,11 @@ impl State {
         let order = prepare_destination(order, &cards)?;
         order.load_metadata_template()?;
         self.ingest.engine()?;
-        self.ingest.start_watching(&order, folders)?;
+        if !folders.is_empty() {
+            create_backup(&order)?;
+        }
+        let watched_order = order.clone().for_watching();
+        self.ingest.start_watching(&watched_order, folders)?;
         self.ingest.remember_session_order(order.clone());
         // What the other halves of its shots are named with when they are auto-sent.
         self.reload_code_tables();
@@ -426,6 +430,13 @@ fn prepare_destination(order: IngestOrder, cards: &[Card]) -> Result<IngestOrder
         destination: canonical(&order.destination),
         ..order
     })
+}
+
+fn create_backup(order: &IngestOrder) -> Result<(), OrderError> {
+    match &order.backup {
+        Some(backup) => std::fs::create_dir_all(backup).map_err(OrderError::CreateBackup),
+        None => Ok(()),
+    }
 }
 
 fn resolved_as_far_as_it_exists(folder: &Path) -> PathBuf {

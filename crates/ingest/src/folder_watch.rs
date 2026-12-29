@@ -42,6 +42,8 @@ pub enum FolderEvent {
     Incomplete(Vec<PathBuf>),
     /// The folder cannot be listed; watching goes on until it can.
     Unavailable(String),
+    /// A file or folder needed to ingest from it is missing; watching goes on once it is back.
+    Missing(PathBuf),
     Available,
 }
 
@@ -76,8 +78,9 @@ impl FileBatch {
 pub struct FolderPoll {
     root: PathBuf,
     pace: WatchPace,
+    needed: Vec<PathBuf>,
     files: WatchedFiles,
-    is_unavailable: bool,
+    waits_for: Option<PathBuf>,
     reported_incomplete: Vec<PathBuf>,
     has_sent_a_batch: bool,
 }
@@ -87,20 +90,36 @@ impl FolderPoll {
         Self {
             root: card.root().to_owned(),
             pace,
+            needed: Vec::new(),
             files: WatchedFiles::default(),
-            is_unavailable: false,
+            waits_for: None,
             reported_incomplete: Vec::new(),
             has_sent_a_batch: false,
         }
     }
 
+    /// Offers no files while any of these files and folders is missing.
+    pub fn needing(self, needed: Vec<PathBuf>) -> Self {
+        Self { needed, ..self }
+    }
+
     pub fn poll(&mut self, now: Instant) -> Vec<FolderEvent> {
+        if let Some(missing) = self.first_missing() {
+            let event = FolderEvent::Missing(missing.clone());
+            return self.wait_for(missing, event).into_iter().collect();
+        }
         let listing = match list_watched_files(&self.root, &self.files) {
             Ok(listing) => listing,
-            Err(failure) => return self.become_unavailable(&failure).into_iter().collect(),
+            Err(failure) => {
+                let event = FolderEvent::Unavailable(failure.to_string());
+                return self
+                    .wait_for(self.root.clone(), event)
+                    .into_iter()
+                    .collect();
+            }
         };
         let mut events = Vec::new();
-        if std::mem::take(&mut self.is_unavailable) {
+        if self.waits_for.take().is_some() {
             events.push(FolderEvent::Available);
         }
         let observed = self.files.observe(now, listing, self.pace, examine);
@@ -122,10 +141,16 @@ impl FolderPoll {
         self.files = WatchedFiles::default();
     }
 
-    fn become_unavailable(&mut self, failure: &IngestError) -> Option<FolderEvent> {
+    fn first_missing(&self) -> Option<PathBuf> {
+        let missing = self.needed.iter().find(|path| fs::metadata(path).is_err());
+        missing.cloned()
+    }
+
+    fn wait_for(&mut self, path: PathBuf, event: FolderEvent) -> Option<FolderEvent> {
         self.offer_everything_again();
-        let was_unavailable = std::mem::replace(&mut self.is_unavailable, true);
-        (!was_unavailable).then(|| FolderEvent::Unavailable(failure.to_string()))
+        let is_news = self.waits_for.as_ref() != Some(&path);
+        self.waits_for = Some(path);
+        is_news.then_some(event)
     }
 }
 
@@ -143,11 +168,12 @@ impl FolderWatcher {
 
 pub fn watch_folder(
     card: &Card,
+    needed: Vec<PathBuf>,
     pace: WatchPace,
     on_event: impl Fn(FolderEvent) + Send + 'static,
 ) -> io::Result<FolderWatcher> {
     let (offers_again, commands) = mpsc::channel::<()>();
-    let mut folder = FolderPoll::new(card, pace);
+    let mut folder = FolderPoll::new(card, pace).needing(needed);
     thread::Builder::new()
         .name("folder-watch".into())
         .spawn(move || {
@@ -576,6 +602,29 @@ mod tests {
         );
     }
 
+    const AT_ONCE: WatchPace = WatchPace {
+        poll_every: Duration::from_secs(1),
+        steady_for: Duration::ZERO,
+        incomplete_after: Duration::from_secs(60),
+    };
+
+    fn poll_in_words(folder: &mut FolderPoll) -> Vec<String> {
+        let in_words = |event| match event {
+            FolderEvent::Ready(batch) => {
+                let names: Vec<String> = batch.file_names().collect();
+                format!("{} {}", names.join(" "), batch.restores_missing)
+            }
+            FolderEvent::Incomplete(files) => format!("incomplete {}", files.len()),
+            FolderEvent::Unavailable(_) => "unavailable".to_owned(),
+            FolderEvent::Missing(path) => {
+                format!("missing {}", path.file_name().unwrap().display())
+            }
+            FolderEvent::Available => "available".to_owned(),
+        };
+        let events = folder.poll(Instant::now());
+        events.into_iter().map(in_words).collect()
+    }
+
     #[test]
     fn a_folder_that_goes_away_is_reported_once_and_offered_again_when_back() {
         let root = tempfile::tempdir().unwrap();
@@ -584,26 +633,8 @@ mod tests {
         fs::write(incoming.join("a.xmp"), "x").unwrap();
         fs::write(incoming.join("b.NEF.part"), "x").unwrap();
         let card = Card::open(&incoming).unwrap();
-        let pace = WatchPace {
-            steady_for: Duration::ZERO,
-            ..WatchPace::default()
-        };
-        let mut folder = FolderPoll::new(&card, pace);
-        let mut poll = || {
-            folder
-                .poll(Instant::now())
-                .into_iter()
-                .map(|event| match event {
-                    FolderEvent::Ready(batch) => {
-                        let names: Vec<String> = batch.file_names().collect();
-                        format!("{} {}", names.join(" "), batch.restores_missing)
-                    }
-                    FolderEvent::Incomplete(files) => format!("incomplete {}", files.len()),
-                    FolderEvent::Unavailable(_) => "unavailable".to_owned(),
-                    FolderEvent::Available => "available".to_owned(),
-                })
-                .collect::<Vec<_>>()
-        };
+        let mut folder = FolderPoll::new(&card, AT_ONCE);
+        let mut poll = || poll_in_words(&mut folder);
 
         assert_eq!(poll(), ["a.xmp true"]);
         fs::rename(&incoming, root.path().join("unplugged")).unwrap();
@@ -612,5 +643,27 @@ mod tests {
         fs::rename(root.path().join("unplugged"), &incoming).unwrap();
         assert_eq!(poll(), ["available", "a.xmp false"]);
         assert!(poll().is_empty());
+    }
+    #[test]
+    fn files_are_offered_only_while_everything_needed_is_there() {
+        let root = tempfile::tempdir().unwrap();
+        let [incoming, destination, codes] =
+            ["incoming", "destination", "codes.txt"].map(|name| root.path().join(name));
+        fs::create_dir(&incoming).unwrap();
+        fs::write(incoming.join("a.xmp"), "x").unwrap();
+        let card = Card::open(&incoming).unwrap();
+        let needed = vec![destination.clone(), codes.clone()];
+        let mut folder = FolderPoll::new(&card, AT_ONCE).needing(needed);
+
+        assert_eq!(poll_in_words(&mut folder), ["missing destination"]);
+        assert!(poll_in_words(&mut folder).is_empty());
+        fs::create_dir(&destination).unwrap();
+        assert_eq!(poll_in_words(&mut folder), ["missing codes.txt"]);
+        fs::write(&codes, "").unwrap();
+        assert_eq!(poll_in_words(&mut folder), ["available", "a.xmp true"]);
+        fs::remove_dir(&destination).unwrap();
+        assert_eq!(poll_in_words(&mut folder), ["missing destination"]);
+        fs::create_dir(&destination).unwrap();
+        assert_eq!(poll_in_words(&mut folder), ["available", "a.xmp false"]);
     }
 }

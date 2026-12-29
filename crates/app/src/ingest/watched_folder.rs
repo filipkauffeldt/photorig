@@ -65,6 +65,12 @@ impl WatchProgress {
         self.next_batch.take()
     }
 
+    // why: whatever has not been copied is offered again once the wait is over.
+    pub(crate) fn wait_for_everything_again(&mut self) {
+        self.is_waiting = true;
+        self.next_batch = None;
+    }
+
     pub(crate) fn abandon_batches(&mut self) {
         self.next_batch = None;
         self.rejection = None;

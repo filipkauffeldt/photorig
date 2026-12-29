@@ -40,6 +40,8 @@ pub(crate) enum OrderError {
     Watch(#[source] std::io::Error),
     #[error("Cannot create the destination")]
     CreateDestination(#[source] std::io::Error),
+    #[error("Cannot create the backup")]
+    CreateBackup(#[source] std::io::Error),
     #[error("Cannot start ingest")]
     Engine(#[source] crate::error::AppError),
 }
@@ -82,6 +84,22 @@ impl IngestOrder {
                 .map(Path::to_owned),
             code_replacement_files: code_replacement_files.to_vec(),
         })
+    }
+
+    pub(crate) fn for_watching(mut self) -> Self {
+        self.filters.skip_ingested = true;
+        // why: one that is missing already is reported by the sheet, and must not hold the watch.
+        self.code_replacement_files.retain(|file| file.exists());
+        self
+    }
+
+    pub(crate) fn needed_paths(&self) -> Vec<PathBuf> {
+        std::iter::once(&self.destination)
+            .chain(&self.backup)
+            .chain(&self.template)
+            .chain(&self.code_replacement_files)
+            .cloned()
+            .collect()
     }
 
     pub(crate) fn load_metadata_template(&self) -> Result<Option<MetadataTemplate>, OrderError> {

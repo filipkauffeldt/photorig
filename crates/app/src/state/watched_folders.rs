@@ -1,12 +1,14 @@
 use std::path::PathBuf;
 
 use photorig_core::CardId;
+use photorig_core::path::display_path;
 use photorig_ingest::{Card, FileBatch, FolderEvent, IngestError, folders_overlap, watch_folder};
 
 use super::State;
 use crate::ingest::{
     FailedFile, IngestMessage, IngestOrder, IngestState, OrderError, WatchProgress, WatchedFolder,
 };
+use crate::library::file_name;
 use crate::problem::Problem;
 
 impl State {
@@ -59,6 +61,16 @@ impl State {
                 let summary = format!("{} unavailable", folder.card.label());
                 self.notices.show_failure(Problem::new(summary, reason));
             }
+            FolderEvent::Missing(path) => {
+                folder.progress.wait_for_everything_again();
+                let summary = format!("{} unavailable", file_name(&path));
+                let reason = format!(
+                    "{} is waiting for {}",
+                    folder.card.label(),
+                    display_path(&path)
+                );
+                self.notices.show_failure(Problem::new(summary, reason));
+            }
             FolderEvent::Available => folder.progress.is_waiting = false,
         }
     }
@@ -104,14 +116,17 @@ impl IngestState {
         order: &IngestOrder,
         folders: Vec<Card>,
     ) -> Result<(), OrderError> {
-        let mut order = order.clone();
-        order.filters.skip_ingested = true;
         for card in folders {
             let serial = self.next_watch_serial();
             let post = self.inbox.post();
-            let watcher = watch_folder(&card, self.watch_pace(), move |event| {
-                post.send(IngestMessage::Folder { serial, event });
-            })
+            let watcher = watch_folder(
+                &card,
+                order.needed_paths(),
+                self.watch_pace(),
+                move |event| {
+                    post.send(IngestMessage::Folder { serial, event });
+                },
+            )
             .map_err(OrderError::Watch)?;
             self.destination_of_card
                 .insert(card.id(), order.destination.clone());
