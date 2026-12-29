@@ -320,7 +320,7 @@ pub fn new_document() -> XmlElement {
         .with_child(description);
     XmlElement::qualified(XMPMETA_NAMESPACE, "xmpmeta", "x")
         .with_attribute("xmlns:x", XMPMETA_NAMESPACE)
-        .with_attribute("x:xmptk", "cull")
+        .with_attribute("x:xmptk", "PhotoRig")
         .with_child(rdf)
 }
 

@@ -2,13 +2,15 @@ use std::path::Path;
 
 use photorig_core::{Orientation, is_picture_path};
 use photorig_meta::{Crop, PhotoMetadata};
-use photorig_preview::{RawFile, RgbaImage, decode_jpeg, encode_jpeg, orient, resize_to_fit};
+use photorig_preview::{
+    RawFile, RgbaImage, decode_jpeg, encode_jpeg, orient, resize_to_fit_lanczos,
+};
 
 use super::crop_pixels::cut_out;
 use super::error::SendError;
 use super::metadata::embed_in_upright_jpeg;
 use super::options::LOWEST_JPEG_QUALITY;
-use super::reduced_decode::decode_no_larger_than_needed;
+use super::reduced_decode::decode_with_detail_to_spare;
 use super::source_facts::{
     SourceFacts, convert_to_srgb, facts_in_jpeg, facts_of_raw, has_grey_profile, is_jpeg_preview,
     largest_embedded_preview, read_source_facts,
@@ -43,14 +45,14 @@ pub(crate) fn render_jpeg(
     render_decoded(source, decoded, spec, metadata)
 }
 
-// As `render_jpeg`, but decoding no more of the source than the resize and the crop need.
+// As `render_jpeg`, but decoding no more of a JPEG or raw than keeps the resized picture sharp.
 pub(crate) fn render_jpeg_from_a_reduced_decode(
     source: &Path,
     spec: &RenderSpec,
     metadata: &PhotoMetadata,
 ) -> Result<Vec<u8>, SendError> {
     let decoded = match spec.long_edge {
-        Some(long_edge) => decode_no_larger_than_needed(source, long_edge, spec.crop)?,
+        Some(long_edge) => decode_with_detail_to_spare(source, long_edge, spec.crop)?,
         None => decode_stored_pixels(source)?,
     };
     render_decoded(source, decoded, spec, metadata)
@@ -128,7 +130,7 @@ fn shrink_to_long_edge(
     source: &Path,
 ) -> Result<RgbaImage, SendError> {
     match long_edge {
-        Some(long_edge) => resize_to_fit(image, long_edge)
+        Some(long_edge) => resize_to_fit_lanczos(image, long_edge)
             .map_err(|failure| SendError::undecodable(source, failure)),
         None => Ok(image),
     }
@@ -224,7 +226,8 @@ fn one_step_smaller(image: RgbaImage, source: &Path, limit: u64) -> Result<RgbaI
             megabytes: limit as f64 / BYTES_PER_MEGABYTE,
         });
     }
-    resize_to_fit(image, smaller_edge).map_err(|failure| SendError::undecodable(source, failure))
+    resize_to_fit_lanczos(image, smaller_edge)
+        .map_err(|failure| SendError::undecodable(source, failure))
 }
 
 fn encode_with_metadata(

@@ -53,7 +53,7 @@ fn stockholm() -> GpsFix {
     }
 }
 
-fn camera_facts(gps: Option<GpsFix>) -> ExifFacts {
+pub(crate) fn camera_facts(gps: Option<GpsFix>) -> ExifFacts {
     ExifFacts {
         camera_make: Some("NIKON CORPORATION".to_owned()),
         camera: CameraInfo {
@@ -261,11 +261,22 @@ fn a_source_without_exif_still_gets_an_upright_orientation_and_its_size() {
 }
 
 fn raw_with_preview(facts: &ExifFacts, preview_jpeg: &[u8]) -> Vec<u8> {
+    raw_with_previews(facts, &[preview_jpeg])
+}
+
+pub(crate) fn raw_with_previews(facts: &ExifFacts, preview_jpegs: &[&[u8]]) -> Vec<u8> {
     let mut tiff = encode_exif_tiff(facts, ExifByteOrder::LittleEndian);
     let entry_count = u16::from_le_bytes([tiff[8], tiff[9]]) as usize;
-    let next_ifd_pointer = 8 + 2 + entry_count * 12;
+    let mut next_ifd_pointer = 8 + 2 + entry_count * 12;
+    for preview_jpeg in preview_jpegs {
+        next_ifd_pointer = append_preview_ifd(&mut tiff, next_ifd_pointer, preview_jpeg);
+    }
+    tiff
+}
+
+fn append_preview_ifd(tiff: &mut Vec<u8>, ifd_pointer: usize, preview_jpeg: &[u8]) -> usize {
     let thumbnail_ifd = tiff.len() as u32;
-    tiff[next_ifd_pointer..next_ifd_pointer + 4].copy_from_slice(&thumbnail_ifd.to_le_bytes());
+    tiff[ifd_pointer..ifd_pointer + 4].copy_from_slice(&thumbnail_ifd.to_le_bytes());
     let jpeg_start = thumbnail_ifd + 2 + 2 * 12 + 4;
     tiff.extend(2u16.to_le_bytes());
     for (tag, value) in [
@@ -277,9 +288,10 @@ fn raw_with_preview(facts: &ExifFacts, preview_jpeg: &[u8]) -> Vec<u8> {
         tiff.extend(1u32.to_le_bytes());
         tiff.extend(value.to_le_bytes());
     }
+    let next_ifd_pointer = tiff.len();
     tiff.extend(0u32.to_le_bytes());
     tiff.extend(preview_jpeg);
-    tiff
+    next_ifd_pointer
 }
 
 fn synthetic_raw(folder: &Path, gps: Option<GpsFix>, profile: Option<&[u8]>) -> PathBuf {

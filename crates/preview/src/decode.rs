@@ -91,14 +91,25 @@ pub fn decode_jpeg(jpeg: &[u8], max_edge: Option<u32>) -> Result<RgbaImage> {
 }
 
 pub fn decode_jpeg_with(backend: Backend, jpeg: &[u8], max_edge: Option<u32>) -> Result<RgbaImage> {
-    let decoded_image = match backend {
-        Backend::Zune => decode_with_zune(jpeg)?,
-        #[cfg(feature = "turbojpeg")]
-        Backend::Turbo => decode_with_turbojpeg(jpeg, max_edge)?,
-        #[cfg(not(feature = "turbojpeg"))]
-        Backend::Turbo => return Err(Error::BackendUnavailable("turbojpeg")),
-    };
+    let decoded_image = decode_covering(backend, jpeg, max_edge)?;
     resize_to_optional_edge(decoded_image, max_edge)
+}
+
+/// Decodes at the smallest size the decoder itself can give whose long edge is no shorter than
+/// `min_long_edge`, or at full size where the picture is smaller than that.
+pub fn decode_jpeg_at_least(jpeg: &[u8], min_long_edge: u32) -> Result<RgbaImage> {
+    decode_covering(Backend::preferred(), jpeg, Some(min_long_edge))
+}
+
+#[cfg_attr(not(feature = "turbojpeg"), expect(unused_variables))]
+fn decode_covering(backend: Backend, jpeg: &[u8], min_long_edge: Option<u32>) -> Result<RgbaImage> {
+    match backend {
+        Backend::Zune => decode_with_zune(jpeg),
+        #[cfg(feature = "turbojpeg")]
+        Backend::Turbo => decode_with_turbojpeg(jpeg, min_long_edge),
+        #[cfg(not(feature = "turbojpeg"))]
+        Backend::Turbo => Err(Error::BackendUnavailable("turbojpeg")),
+    }
 }
 
 /// Decodes the brightness alone at full size, skipping colour.
@@ -186,11 +197,20 @@ pub(crate) fn size_cropped_to_shape(
 }
 
 pub fn resize_to_fit(image: RgbaImage, edge: u32) -> Result<RgbaImage> {
+    resize_to_fit_with(FilterType::Bilinear, image, edge)
+}
+
+/// As [`resize_to_fit`], slower and keeping more of the fine detail.
+pub fn resize_to_fit_lanczos(image: RgbaImage, edge: u32) -> Result<RgbaImage> {
+    resize_to_fit_with(FilterType::Lanczos3, image, edge)
+}
+
+fn resize_to_fit_with(filter: FilterType, image: RgbaImage, edge: u32) -> Result<RgbaImage> {
     let (width, height) = fitted_size(image.width, image.height, edge.max(1));
     if (width, height) == (image.width, image.height) {
         Ok(image)
     } else {
-        resize_bilinear(&image, width, height)
+        resize(filter, &image, width, height)
     }
 }
 
@@ -356,13 +376,13 @@ fn fitted_size(width: u32, height: u32, edge: u32) -> (u32, u32) {
     }
 }
 
-fn resize_bilinear(image: &RgbaImage, width: u32, height: u32) -> Result<RgbaImage> {
+fn resize(filter: FilterType, image: &RgbaImage, width: u32, height: u32) -> Result<RgbaImage> {
     let resize_failure = |failure: &dyn Display| Error::Decode(format!("resize: {failure}"));
     let source = ImageRef::new(image.width, image.height, &image.pixels, PixelType::U8x4)
         .map_err(|failure| resize_failure(&failure))?;
     let mut destination = Image::new(width, height, PixelType::U8x4);
     let options = ResizeOptions::new()
-        .resize_alg(ResizeAlg::Convolution(FilterType::Bilinear))
+        .resize_alg(ResizeAlg::Convolution(filter))
         .use_alpha(false);
     Resizer::new()
         .resize(&source, &mut destination, &options)
@@ -414,6 +434,58 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_decode_of_at_least_a_size_is_never_smaller_nor_enlarged_on_any_backend() {
+        let jpeg = encode_jpeg(&gradient(640, 424), 95).unwrap();
+        for &backend in Backend::available() {
+            for (min_long_edge, reduced_long_edge) in [(200, 240), (320, 320), (4000, 640)] {
+                let decoded = decode_covering(backend, &jpeg, Some(min_long_edge)).unwrap();
+
+                let expected = match backend {
+                    Backend::Zune => 640,
+                    Backend::Turbo => reduced_long_edge,
+                };
+                assert_eq!(decoded.width, expected, "{backend:?} {min_long_edge}");
+            }
+        }
+    }
+
+    fn vertical_stripes(width: u32, height: u32, stripe_width: u32) -> RgbaImage {
+        let pixels = (0..height)
+            .flat_map(|_| 0..width)
+            .flat_map(|column| match (column / stripe_width) % 2 {
+                0 => [40, 40, 40, 255],
+                _ => [210, 210, 210, 255],
+            })
+            .collect();
+        RgbaImage {
+            width,
+            height,
+            pixels,
+        }
+    }
+
+    fn contrast(image: &RgbaImage) -> f64 {
+        let luma = LumaImage::from_rgba(image.width, image.height, &image.pixels);
+        let steps = luma
+            .pixels
+            .chunks_exact(luma.width as usize)
+            .flat_map(|row| row.windows(2))
+            .map(|pair| f64::from(pair[0].abs_diff(pair[1])));
+        steps.sum::<f64>() / luma.pixels.len() as f64
+    }
+
+    #[test]
+    fn a_lanczos_resize_keeps_more_contrast_in_fine_stripes_than_a_bilinear_one() {
+        let stripes = vertical_stripes(640, 64, 3);
+
+        let bilinear = resize_to_fit(stripes.clone(), 320).unwrap();
+        let lanczos = resize_to_fit_lanczos(stripes, 320).unwrap();
+
+        assert_eq!((lanczos.width, lanczos.height), (320, 32));
+        assert!(contrast(&lanczos) > contrast(&bilinear) * 1.1);
     }
 
     fn with_claimed_frame_size(jpeg: &[u8], width: u16, height: u16) -> Vec<u8> {
