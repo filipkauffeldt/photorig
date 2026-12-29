@@ -275,7 +275,9 @@ impl State {
         self.ingest.refuse_overlapping_watches(&order, &folders)?;
         let order = prepare_destination(order, &cards)?;
         order.load_metadata_template()?;
-        self.ingest.engine()?;
+        self.read_joined_halves_as_they_arrive()?;
+        // What the other halves of its shots are named with when they are auto-sent.
+        self.reload_code_tables();
         if !folders.is_empty() {
             create_backup(&order)?;
         }
@@ -284,12 +286,9 @@ impl State {
         self.save_the_watches_of(&folders);
         started?;
         self.ingest.remember_session_order(order.clone());
-        // What the other halves of its shots are named with when they are auto-sent.
-        self.reload_code_tables();
         self.close_overlay();
         self.show_ingest_destination(&order.destination, transaction);
         self.ingest.begin_card_runs(&order, &cards);
-        self.read_joined_halves_as_they_arrive()?;
         if !cards.is_empty() {
             self.ingest.engine()?.ingest(order, cards);
         }
@@ -440,10 +439,11 @@ fn prepare_destination(order: IngestOrder, cards: &[Card]) -> Result<IngestOrder
 }
 
 fn create_backup(order: &IngestOrder) -> Result<(), OrderError> {
-    match &order.backup {
-        Some(backup) => std::fs::create_dir_all(backup).map_err(OrderError::CreateBackup),
-        None => Ok(()),
-    }
+    let Some(backup) = &order.backup else {
+        return Ok(());
+    };
+    std::fs::create_dir_all(backup).map_err(OrderError::CreateBackup)?;
+    Ok(())
 }
 
 fn resolved_as_far_as_it_exists(folder: &Path) -> PathBuf {
