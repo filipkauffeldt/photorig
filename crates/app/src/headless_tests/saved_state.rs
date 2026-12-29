@@ -454,6 +454,7 @@ fn as_the_version_without_saved_uploads_left_it(database: &Path) {
              DROP TABLE destinations;
              DROP TABLE known_hosts;
              DROP TABLE last_crop_shape;
+             DROP TABLE watched_folders;
              PRAGMA user_version = 2;",
         )
         .unwrap();
