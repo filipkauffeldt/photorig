@@ -18,7 +18,7 @@ mod watched_folder;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use photorig_core::CardId;
 use photorig_ingest::{CardWatcher, IngestHistory, WatchPace};
@@ -46,6 +46,12 @@ pub(crate) use runs::{
 };
 pub(crate) use timing_log::TimingLog;
 pub(crate) use watched_folder::{WatchProgress, WatchedFolder};
+
+const UNHURRIED_ENOUGH_FOR_A_TEST: WatchPace = WatchPace {
+    poll_every: Duration::from_millis(5),
+    steady_for: Duration::ZERO,
+    incomplete_after: Duration::ZERO,
+};
 
 pub(crate) struct IngestForm {
     pub(crate) folder_template: TextEdit,
@@ -86,8 +92,6 @@ pub(crate) struct IngestState {
     pub(crate) writer_wrapper_for_tests: Option<WriterWrapper>,
     #[cfg(test)]
     pub(crate) free_space_reading_for_tests: Option<FreeSpaceReading>,
-    #[cfg(test)]
-    pub(crate) watch_pace_for_tests: Option<WatchPace>,
 }
 
 impl IngestState {
@@ -126,11 +130,10 @@ impl IngestState {
     }
 
     pub(crate) fn watch_pace(&self) -> WatchPace {
-        #[cfg(test)]
-        if let Some(pace) = self.watch_pace_for_tests {
-            return pace;
+        match cfg!(test) {
+            true => UNHURRIED_ENOUGH_FOR_A_TEST,
+            false => WatchPace::default(),
         }
-        WatchPace::default()
     }
 
     pub(crate) fn record_free_space(&mut self, folder: PathBuf, available: Option<u64>) {

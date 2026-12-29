@@ -1,14 +1,6 @@
-use photorig_ingest::WatchPace;
-
 use super::*;
 use crate::headless_tests::code_viewer::load_code_files;
 use crate::headless_tests::unplugged_folders::rename_once_released;
-
-const UNHURRIED_ENOUGH_FOR_A_TEST: WatchPace = WatchPace {
-    poll_every: Duration::from_millis(5),
-    steady_for: Duration::ZERO,
-    incomplete_after: Duration::ZERO,
-};
 
 fn app_with_a_watched_folder(folder: PathBuf, destination: PathBuf) -> Harness {
     watch_folder_in(synthetic(5), folder, destination)
@@ -17,7 +9,6 @@ fn app_with_a_watched_folder(folder: PathBuf, destination: PathBuf) -> Harness {
 fn watch_folder_in(mut app: Harness, folder: PathBuf, destination: PathBuf) -> Harness {
     app.runtime.update(|state, _| {
         state.ingest.options.destination = Some(destination);
-        state.ingest.watch_pace_for_tests = Some(UNHURRIED_ENOUGH_FOR_A_TEST);
         state.voice_memos.speaker = Speaker::Silent;
     });
     app.command_key('g');
