@@ -186,11 +186,20 @@ pub(crate) fn size_cropped_to_shape(
 }
 
 pub fn resize_to_fit(image: RgbaImage, edge: u32) -> Result<RgbaImage> {
+    resize_to_fit_with(FilterType::Bilinear, image, edge)
+}
+
+/// As [`resize_to_fit`], slower and keeping more of the fine detail.
+pub fn resize_to_fit_lanczos(image: RgbaImage, edge: u32) -> Result<RgbaImage> {
+    resize_to_fit_with(FilterType::Lanczos3, image, edge)
+}
+
+fn resize_to_fit_with(filter: FilterType, image: RgbaImage, edge: u32) -> Result<RgbaImage> {
     let (width, height) = fitted_size(image.width, image.height, edge.max(1));
     if (width, height) == (image.width, image.height) {
         Ok(image)
     } else {
-        resize_bilinear(&image, width, height)
+        resize(filter, &image, width, height)
     }
 }
 
@@ -356,13 +365,13 @@ fn fitted_size(width: u32, height: u32, edge: u32) -> (u32, u32) {
     }
 }
 
-fn resize_bilinear(image: &RgbaImage, width: u32, height: u32) -> Result<RgbaImage> {
+fn resize(filter: FilterType, image: &RgbaImage, width: u32, height: u32) -> Result<RgbaImage> {
     let resize_failure = |failure: &dyn Display| Error::Decode(format!("resize: {failure}"));
     let source = ImageRef::new(image.width, image.height, &image.pixels, PixelType::U8x4)
         .map_err(|failure| resize_failure(&failure))?;
     let mut destination = Image::new(width, height, PixelType::U8x4);
     let options = ResizeOptions::new()
-        .resize_alg(ResizeAlg::Convolution(FilterType::Bilinear))
+        .resize_alg(ResizeAlg::Convolution(filter))
         .use_alpha(false);
     Resizer::new()
         .resize(&source, &mut destination, &options)
@@ -414,6 +423,42 @@ mod tests {
                 );
             }
         }
+    }
+
+    fn vertical_stripes(width: u32, height: u32, stripe_width: u32) -> RgbaImage {
+        let pixels = (0..height)
+            .flat_map(|_| 0..width)
+            .flat_map(|column| match (column / stripe_width) % 2 {
+                0 => [40, 40, 40, 255],
+                _ => [210, 210, 210, 255],
+            })
+            .collect();
+        RgbaImage {
+            width,
+            height,
+            pixels,
+        }
+    }
+
+    fn contrast(image: &RgbaImage) -> f64 {
+        let luma = LumaImage::from_rgba(image.width, image.height, &image.pixels);
+        let steps = luma
+            .pixels
+            .chunks_exact(luma.width as usize)
+            .flat_map(|row| row.windows(2))
+            .map(|pair| f64::from(pair[0].abs_diff(pair[1])));
+        steps.sum::<f64>() / luma.pixels.len() as f64
+    }
+
+    #[test]
+    fn a_lanczos_resize_keeps_more_contrast_in_fine_stripes_than_a_bilinear_one() {
+        let stripes = vertical_stripes(640, 64, 3);
+
+        let bilinear = resize_to_fit(stripes.clone(), 320).unwrap();
+        let lanczos = resize_to_fit_lanczos(stripes, 320).unwrap();
+
+        assert_eq!((lanczos.width, lanczos.height), (320, 32));
+        assert!(contrast(&lanczos) > contrast(&bilinear) * 1.1);
     }
 
     fn with_claimed_frame_size(jpeg: &[u8], width: u16, height: u16) -> Vec<u8> {
