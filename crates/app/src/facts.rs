@@ -7,7 +7,7 @@ use photorig_core::{
     CameraInfo, ImageRecord, Orientation, ShootingData, is_picture_path, is_video_path,
 };
 use photorig_meta::{Crop, camera_crop};
-use photorig_preview::{MovieInfo, RawInfo};
+use photorig_preview::{CaptureHeader, MovieInfo, RawInfo};
 
 use crate::picture_file;
 
@@ -127,11 +127,20 @@ pub(crate) fn read_camera_crop(path: &Path) -> Option<Crop> {
 
 fn read_raw_facts(path: &Path) -> Option<CaptureFacts> {
     let mut file = BufReader::new(File::open(path).ok()?);
-    let info = RawInfo::from_reader(&mut file).ok()?;
-    let camera_crop = camera_crop(path, &mut file, &info);
+    let header = CaptureHeader::from_reader(&mut file).ok()?;
+    let camera_crop = header
+        .may_be_framed
+        .then(|| {
+            let info = RawInfo::from_reader(&mut file).ok()?;
+            camera_crop(path, &mut file, &info)
+        })
+        .flatten();
     Some(CaptureFacts {
+        capture_time: header.capture_time,
+        camera: header.camera,
+        orientation: header.orientation,
+        shooting: header.shooting,
         camera_crop,
-        ..facts_from(info)
     })
 }
 
