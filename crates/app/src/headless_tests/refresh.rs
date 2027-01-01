@@ -1,11 +1,10 @@
-use std::fs::File;
-use std::time::{Duration, SystemTime};
-
-use photorig_core::Rating;
+use photorig_core::{ImageId, Rating};
 use photorig_meta::{PhotoMetadata, read_photo_metadata, write_photo_metadata};
 
 use super::*;
+use crate::facts::read_capture_facts;
 use crate::headless_tests::unplugged_folders::rename_once_released;
+use crate::metadata::ReadPhoto;
 use crate::state::Filter;
 
 const PHOTOS: &[(&str, &str, &str)] = &[
@@ -66,36 +65,46 @@ impl Harness {
 #[test]
 fn capture_facts_read_before_a_refresh_found_the_file_changed_are_not_shown() {
     let folder = photo_folder(&PHOTOS[..2]);
-    let [changed, unchanged] = ["a.jpg", "b.jpg"].map(|name| folder.path().join(name));
-    let an_hour_ago = SystemTime::now() - Duration::from_secs(3600);
-    let unchanged_file = File::options().write(true).open(unchanged).unwrap();
-    unchanged_file.set_modified(an_hour_ago).unwrap();
-    let elsewhere = photo_folder(&PHOTOS[2..]);
-    let mut app = open(&elsewhere);
-    let scanned_before = app.state().facts_gate.arrivals();
-    app.runtime.update(|state, transaction| {
-        state.facts_gate.hold_after(1);
-        state.open_folder(folder.path(), transaction);
-    });
-    app.wait_until("one file read and the next one held", |state| {
-        state.facts_gate.arrivals() == scanned_before + 2
-    });
+    let changed = folder.path().join("a.jpg");
+    let mut app = open(&folder);
+    let read_before = ReadPhoto {
+        photo: ImageId(0),
+        file_size: 1,
+        facts: Some(read_capture_facts(&changed)),
+        found: None,
+    };
 
     let saved_over = jpeg_taken_with("NIKON D750", "2026:12:02 11:00:00", 1);
     std::fs::write(&changed, &saved_over).unwrap();
-    app.press(Key::Function(5));
-    app.wait_until("the refresh", |state| !state.refresh.is_running());
-    app.runtime.update(|state, _| state.facts_gate.release());
-    app.wait_until("every capture fact", |state| {
-        state.photos.has_read_every_capture_fact()
+    app.refresh_with_f5();
+    app.runtime.update(|state, transaction| {
+        state.show_read_photos(vec![read_before], transaction);
     });
 
-    let records = app.state().photos.records();
-    assert_eq!(records[0].camera.model.as_deref(), Some("NIKON D750"));
-    let taken = records[0].capture_time.map(|time| time.to_string());
+    let refreshed = &app.state().photos.records()[0];
+    assert_eq!(refreshed.camera.model.as_deref(), Some("NIKON D750"));
+    let taken = refreshed.capture_time.map(|time| time.to_string());
     assert_eq!(taken.as_deref(), Some("2026-12-02 11:00:00"));
-    assert_eq!(records[0].file_size, saved_over.len() as u64);
-    assert!(records[1].capture_time.is_some());
+    assert_eq!(refreshed.file_size, saved_over.len() as u64);
+}
+
+#[test]
+fn a_photo_whose_reading_panicked_is_shown_as_unreadable() {
+    let folder = photo_folder(&PHOTOS[..2]);
+    let mut app = open(&folder);
+    let panicked = ReadPhoto {
+        photo: ImageId(1),
+        file_size: 0,
+        facts: None,
+        found: None,
+    };
+
+    app.runtime.update(|state, transaction| {
+        state.show_read_photos(vec![panicked], transaction);
+    });
+
+    let loader = &app.state().loader;
+    assert!(!loader.is_unreadable(0) && loader.is_unreadable(1));
 }
 
 #[test]

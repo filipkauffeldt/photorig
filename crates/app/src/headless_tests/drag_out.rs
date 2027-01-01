@@ -40,7 +40,7 @@ fn open_once_the_order_has_settled(folder: &TempDir) -> Harness {
         ..Options::default()
     });
     app.wait_until("every photo listed in its final order", |state| {
-        state.photos.image_count() == 4 && state.photos.has_read_every_capture_fact()
+        state.photos.image_count() == 4 && state.photos.has_read_every_photo()
     });
     app
 }

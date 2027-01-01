@@ -1,8 +1,11 @@
+use photorig_core::ImageId;
 use tempfile::TempDir;
 
 use super::held_photos::switch_to;
 use super::*;
+use crate::facts::read_capture_facts;
 use crate::facts::tests::nef_rated_in_camera;
+use crate::metadata::ReadPhoto;
 use crate::state::Overlay;
 
 const SHIFTED_TIME: &str = "2026-12-01 17:00:30";
@@ -169,37 +172,26 @@ fn select_by_name(app: &mut Harness, name: &str) {
 }
 
 #[test]
-fn a_shift_made_while_capture_times_are_still_being_read_keeps_the_shifted_time() {
-    let elsewhere = three_nefs_ten_seconds_apart();
+fn capture_facts_read_before_a_shift_keep_the_shifted_time() {
     let folder = three_nefs_ten_seconds_apart();
-    let mut app = open(&elsewhere);
-    let scanned_before = app.state().facts_gate.arrivals();
+    let mut app = open(&folder);
+    let read_before = ReadPhoto {
+        photo: ImageId(0),
+        file_size: 1234,
+        facts: Some(read_capture_facts(&folder.path().join("a.NEF"))),
+        found: None,
+    };
+
+    shift_the_first_photo_by_half_a_minute(&mut app);
     app.runtime.update(|state, transaction| {
-        state.facts_gate.hold_after(1);
-        state.open_folder(folder.path(), transaction);
-    });
-    app.wait_until("one file read and the next one held", |state| {
-        state.facts_gate.arrivals() == scanned_before + 2
-    });
-    select_by_name(&mut app, "a.NEF");
-
-    open_the_shift_dialog_for_half_a_minute(&mut app);
-    app.click("confirm-shift");
-    wait_for_the_shift(&mut app);
-    app.runtime.update(|state, _| state.facts_gate.release());
-    app.wait_until("every capture fact", |state| {
-        state.photos.has_read_every_capture_fact()
+        state.show_read_photos(vec![read_before], transaction);
     });
 
-    let records = app.state().photos.records();
-    let shifted = records[0].capture_time.map(|time| time.to_string());
-    assert_eq!(shifted.as_deref(), Some(SHIFTED_TIME));
-    assert_eq!(records[0].camera.model.as_deref(), Some("NIKON Z 6"));
-    let size = std::fs::metadata(folder.path().join("a.NEF"))
-        .unwrap()
-        .len();
-    assert_eq!(records[0].file_size, size);
-    assert!(records[1].capture_time.is_some());
+    let shifted = &app.state().photos.records()[0];
+    let taken = shifted.capture_time.map(|time| time.to_string());
+    assert_eq!(taken.as_deref(), Some(SHIFTED_TIME));
+    assert_eq!(shifted.camera.model.as_deref(), Some("NIKON Z 6"));
+    assert_eq!(shifted.file_size, 1234);
 }
 
 #[test]

@@ -17,9 +17,9 @@ mod history;
 mod in_camera_rating;
 mod keywords;
 mod known_words;
-mod mark_scan;
 #[cfg(test)]
 mod pair_tests;
+mod photo_scan;
 #[cfg(test)]
 mod save_tests;
 mod store;
@@ -53,7 +53,7 @@ pub(crate) use halves::{HalvesRead, JoinReader};
 pub(crate) use history::{KEPT_UNDO_STEPS, NextStep, OutsideStep, Step, StepId};
 pub(crate) use in_camera_rating::in_camera_rating_for_a_new_sidecar;
 pub(crate) use keywords::{add_keyword, count_keywords, suggest_keywords};
-pub(crate) use mark_scan::{MarkScan, ScanBatch, ScannedPhoto, scan_sidecar};
+pub(crate) use photo_scan::{PhotoScan, ReadPhoto, ScannedPhoto, scan_sidecar};
 #[cfg(test)]
 pub(crate) use store::MetadataStore;
 #[cfg(test)]

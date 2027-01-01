@@ -16,7 +16,7 @@ use super::{Overlay, Photos, State};
 use crate::error::AppError;
 use crate::folder_identity::{FolderSet, ViewedFolders, same_folder};
 use crate::library::{self, FilesNotShown, Item};
-use crate::loader::{Loader, indices_of_files};
+use crate::loader::Loader;
 use crate::settings::MultipleFolders;
 
 #[derive(Debug, Clone)]
@@ -445,6 +445,7 @@ impl State {
         self.check_what_changed_while_away(items, known, saves_flushed);
         self.show_arrivals_of_the_open_folder(transaction);
         self.apply_loader_events(transaction);
+        self.apply_metadata_events(transaction);
         transaction.scroll_to_instant("grid", 0.0, 0.0);
         self.restore_view_of_the_open_folder(transaction);
         self.folder_list.show_the_open_folder_row();
@@ -457,10 +458,10 @@ impl State {
     }
 
     pub(crate) fn reveal_the_open_folder_in_the_sidebar_once(&mut self, transaction: &mut Tx) {
-        let every_capture_fact_read = self.photos.has_read_every_capture_fact();
+        let every_photo_is_read = self.photos.has_read_every_photo();
         if !self
             .folder_list
-            .try_reveal_the_open_folder_row(every_capture_fact_read)
+            .try_reveal_the_open_folder_row(every_photo_is_read)
         {
             return;
         }
@@ -493,11 +494,11 @@ impl State {
         &mut self,
         known: &mut KnownReadings,
     ) -> crate::metadata::SaveFence {
-        let photos_to_scan = (self.photos.records().iter().enumerate())
-            .filter(|(index, _)| !known.knows_marks_of(*index))
+        let unread = (self.photos.records().iter().enumerate())
+            .filter(|(index, _)| !known.knows(*index))
             .map(|(_, record)| (record.id, record.path.clone()))
             .collect();
-        let saves_flushed = self.read_metadata_from_files_of(photos_to_scan);
+        let saves_flushed = self.read_metadata_from_files_of(unread);
         self.show_known_fields(known);
         if let Some(waker) = self.waker.clone() {
             self.connect_metadata_waker(waker);
@@ -508,23 +509,14 @@ impl State {
     }
 
     fn replace_photos(&mut self, items: &Arc<[Item]>, known: &mut KnownReadings) {
-        let facts_to_read: Vec<usize> = (indices_of_files(items).into_iter())
-            .filter(|&index| !known.knows_facts_of(index))
-            .collect();
-        let facts_awaited = facts_to_read.len();
-        let loader = Loader::reading_facts_of(
-            items.clone(),
-            self.loader.decodes_inline(),
-            facts_to_read,
-            &self.facts_gate,
-        );
+        let loader = Loader::new(items.clone(), self.loader.decodes_inline());
         if let Some(waker) = &self.waker {
             loader.set_waker(waker.clone());
         }
         self.loader = Arc::new(loader);
         self.refresh.cancel();
         self.away_check.cancel();
-        self.photos.replace_with(items, facts_awaited);
+        self.photos.replace_with(items);
         self.thumbnails = Default::default();
         self.loupe.images.clear();
         self.ingest.unbind_arrivals();

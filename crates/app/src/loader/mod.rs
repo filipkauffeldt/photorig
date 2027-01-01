@@ -1,4 +1,3 @@
-mod facts_scan;
 mod folder_covers;
 mod forgettings;
 mod histograms;
@@ -18,7 +17,6 @@ use rune::Waker;
 use crate::contained_panic::StoppedUnexpectedly;
 use crate::detail_region::PixelBounds;
 use crate::error::{AppError, CannotShow, describe};
-use crate::facts::CaptureFacts;
 use crate::histogram::{Histogram, PictureKind};
 use crate::library::Item;
 use crate::work_gate::WorkGate;
@@ -47,7 +45,6 @@ pub(crate) enum LoaderEvent {
     UnreadableChanged,
     VideoRead,
     MarksMade,
-    FactsRead(Vec<ReadFacts>),
     PictureShapeChanged,
     HistogramComputed {
         index: usize,
@@ -65,17 +62,9 @@ impl LoaderEvent {
             LoaderEvent::UnreadableChanged
             | LoaderEvent::VideoRead
             | LoaderEvent::MarksMade
-            | LoaderEvent::FactsRead(_)
             | LoaderEvent::PictureShapeChanged => false,
         }
     }
-}
-
-#[derive(Debug)]
-pub(crate) struct ReadFacts {
-    pub(crate) index: usize,
-    pub(crate) facts: CaptureFacts,
-    pub(crate) file_size: u64,
 }
 
 pub(crate) struct ThumbnailStats {
@@ -101,8 +90,6 @@ struct Shared {
     loupe: loupe::Queue,
     histograms: histograms::Queue,
     events: Mutex<QueuedEvents>,
-    facts_to_read: Vec<usize>,
-    facts_gate: WorkGate,
     thumbnail_gate: WorkGate,
     loupe_render_gate: WorkGate,
     histogram_gate: WorkGate,
@@ -245,16 +232,6 @@ pub(crate) struct Loader {
 
 impl Loader {
     pub(crate) fn new(items: Arc<[Item]>, decode_inline: bool) -> Self {
-        let every_file = indices_of_files(&items);
-        Self::reading_facts_of(items, decode_inline, every_file, &WorkGate::default())
-    }
-
-    pub(crate) fn reading_facts_of(
-        items: Arc<[Item]>,
-        decode_inline: bool,
-        facts_to_read: Vec<usize>,
-        facts_gate: &WorkGate,
-    ) -> Self {
         let shared = Arc::new(Shared {
             items: RwLock::new(items.to_vec()),
             previews: Mutex::default(),
@@ -266,8 +243,6 @@ impl Loader {
             loupe: loupe::Queue::default(),
             histograms: histograms::Queue::default(),
             events: Mutex::default(),
-            facts_to_read,
-            facts_gate: facts_gate.clone(),
             thumbnail_gate: WorkGate::default(),
             loupe_render_gate: WorkGate::default(),
             histogram_gate: WorkGate::default(),
@@ -278,9 +253,6 @@ impl Loader {
             failed: AtomicUsize::new(0),
         });
         let decode_inline = decode_inline || !started_workers(&shared);
-        if decode_inline {
-            facts_scan::scan(&shared);
-        }
         Self {
             shared,
             decode_inline,
@@ -293,6 +265,11 @@ impl Loader {
 
     pub(crate) fn is_unreadable(&self, index: usize) -> bool {
         lock(&self.shared.unreadable).contains(&index)
+    }
+
+    pub(crate) fn show_as_unreadable(&self, index: usize) {
+        self.shared
+            .show_as_unreadable(self.shared.forgettings.asked_now(index));
     }
 
     pub(crate) fn cannot_show(&self, index: usize) -> Option<CannotShow> {
@@ -454,13 +431,6 @@ impl Drop for Loader {
     }
 }
 
-pub(crate) fn indices_of_files(items: &[Item]) -> Vec<usize> {
-    (items.iter().enumerate())
-        .filter(|(_, item)| matches!(item, Item::File { .. }))
-        .map(|(index, _)| index)
-        .collect()
-}
-
 fn started_workers(shared: &Arc<Shared>) -> bool {
     match start_workers(shared) {
         Ok(()) => true,
@@ -488,8 +458,7 @@ fn start_workers(shared: &Arc<Shared>) -> Result<(), AppError> {
     spawn_worker("large-loupe".into(), shared, loupe::work_on_large_pictures)?;
     // One, so that only one full-size picture is in memory for marking at a time.
     spawn_worker("focus-peaking".into(), shared, peaking::work)?;
-    spawn_worker("histogram".into(), shared, histograms::work)?;
-    spawn_worker("capture-facts".into(), shared, facts_scan::scan)
+    spawn_worker("histogram".into(), shared, histograms::work)
 }
 
 fn spawn_worker(name: String, shared: &Arc<Shared>, work: fn(&Shared)) -> Result<(), AppError> {

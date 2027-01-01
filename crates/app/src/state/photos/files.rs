@@ -7,11 +7,10 @@ use super::{PathIndex, Photos, Placeholders, unculled_records};
 use crate::file_ops::MovedFile;
 use crate::held_crop::HeldCrop;
 use crate::library::Item;
-use crate::loader::indices_of_files;
 
 impl Photos {
-    pub(in crate::state) fn replace_with(&mut self, items: &[Item], facts_awaited: usize) {
-        self.list_afresh(items, facts_awaited);
+    pub(in crate::state) fn replace_with(&mut self, items: &[Item]) {
+        self.list_afresh(items);
         self.orientations.clear();
         self.crops.clear();
         self.shows_sample_content = false;
@@ -20,7 +19,7 @@ impl Photos {
     pub(in crate::state) fn relist(&mut self, items: &[Item]) {
         let orientations = self.orientations_by_path();
         let crops = self.crops_by_path();
-        self.list_afresh(items, indices_of_files(items).len());
+        self.list_afresh(items);
         self.orientations = self.orientations_of_relisted_photos(orientations);
         self.crops = self.crops_of_relisted_photos(crops);
     }
@@ -79,12 +78,11 @@ impl Photos {
             })
     }
 
-    fn list_afresh(&mut self, items: &[Item], facts_awaited: usize) {
+    fn list_afresh(&mut self, items: &[Item]) {
         self.records = unculled_records(items);
         self.placeholders = Placeholders::default();
         self.index_every_path();
         self.forget_all_shooting_info();
-        self.facts_awaited = facts_awaited;
         self.reread_since_listed.clear();
         self.shifted_since_listed.clear();
     }

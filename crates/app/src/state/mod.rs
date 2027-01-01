@@ -122,13 +122,12 @@ use crate::config_files::ConfigFiles;
 use crate::ingest::IngestState;
 use crate::keys::Keys;
 use crate::library::Item;
-use crate::loader::{Loader, LoaderEvent, ReadFacts, ThumbnailCache};
-use crate::metadata::{EditedPhotos, MemoryStore};
+use crate::loader::{Loader, LoaderEvent, ThumbnailCache};
+use crate::metadata::{EditedPhotos, MemoryStore, ReadPhoto};
 use crate::saved_state::StateWriter;
 use crate::settings::Settings;
 use crate::sidebar_layout::SidebarLayout;
 use crate::voice_memo::VoiceMemos;
-use crate::work_gate::WorkGate;
 
 use browsing::Travel;
 pub(crate) use browsing::{
@@ -226,7 +225,6 @@ pub(crate) struct State {
     pub(crate) loupe: Loupe,
     pub(crate) window: WindowLayout,
     pub(crate) loader: Arc<Loader>,
-    pub(crate) facts_gate: WorkGate,
     pub(crate) thumbnails: ThumbnailCache,
     pub(crate) keys: Keys,
     keymap_file_watch: keymap::KeymapFileWatch,
@@ -274,7 +272,6 @@ impl State {
             loupe: Loupe::default(),
             window: WindowLayout::new(window_width),
             loader,
-            facts_gate: WorkGate::default(),
             thumbnails: ThumbnailCache::default(),
             notices: Notices::new(keys.problems.clone()),
             keymap_file_watch: keymap::KeymapFileWatch::default(),
@@ -452,10 +449,6 @@ impl State {
                 | LoaderEvent::MarksMade => {
                     view_changed = true;
                 }
-                LoaderEvent::FactsRead(facts) => {
-                    self.record_capture_facts(facts, transaction);
-                    view_changed = true;
-                }
                 LoaderEvent::PictureShapeChanged => {
                     view_changed = true;
                     a_picture_arrived = true;
@@ -479,12 +472,14 @@ impl State {
         view_changed
     }
 
-    fn record_capture_facts(&mut self, facts: Vec<ReadFacts>, transaction: &mut Tx) {
+    pub(crate) fn show_read_photos(&mut self, read: Vec<ReadPhoto>, transaction: &mut Tx) {
         let untouched = self.browsing.rests_untouched_on_the_first_photo();
         let place = (!self.browsing.shows_the_untouched_top())
             .then(|| self.place_to_keep_while_refreshing())
             .flatten();
-        self.photos.record_capture_facts(facts);
+        for photo in read {
+            self.show_read_photo(photo);
+        }
         self.reorder(transaction);
         if let Some(place) = place {
             self.keep_place_in_grid(place, transaction);
@@ -571,12 +566,13 @@ pub(crate) mod tests {
     }
 
     fn learn_that_the_first_photo_was_taken_last(state: &mut State) {
-        let read = ReadFacts {
-            index: 0,
-            facts: synthetic_capture_facts(100),
+        let read = ReadPhoto {
+            photo: state.photos.records()[0].id,
             file_size: 0,
+            facts: Some(synthetic_capture_facts(100)),
+            found: None,
         };
-        state.record_capture_facts(vec![read], &mut Tx::default());
+        state.show_read_photos(vec![read], &mut Tx::default());
     }
 
     #[test]

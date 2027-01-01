@@ -54,12 +54,7 @@ impl Photos {
     }
 
     #[cfg(test)]
-    pub(in crate::state) fn stage_awaited_readings(
-        &mut self,
-        facts_awaited: usize,
-        marks_loaded: bool,
-    ) {
-        self.facts_awaited = facts_awaited;
-        self.marks_loaded = marks_loaded;
+    pub(in crate::state) fn stage_photos_still_being_read(&mut self) {
+        self.every_photo_is_read = false;
     }
 }

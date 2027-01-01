@@ -5,7 +5,6 @@ impl Photos {
         self.check_placeholders_point_at_listed_photos();
         self.check_the_path_index_holds_exactly_the_listed_photos();
         self.check_orientations_point_at_listed_photos();
-        self.check_awaited_capture_facts_stay_within_the_photos();
         self.check_library_counts_stay_within_the_photo_count(saved_filter_count);
     }
 
@@ -48,13 +47,6 @@ impl Photos {
                 "every rotated photo index is a listed photo"
             );
         }
-    }
-
-    fn check_awaited_capture_facts_stay_within_the_photos(&self) {
-        debug_assert!(
-            self.facts_awaited <= self.records.len(),
-            "awaited capture facts never outnumber the photos"
-        );
     }
 
     fn check_library_counts_stay_within_the_photo_count(&self, saved_filter_count: usize) {
@@ -123,15 +115,6 @@ mod tests {
     fn check_invariants_rejects_a_rotation_pointing_at_an_unlisted_photo() {
         let mut state = five_column_state(3);
         state.photos.orientations.insert(9, Orientation::Rotate90);
-
-        state.check_invariants();
-    }
-
-    #[test]
-    #[should_panic(expected = "awaited capture facts never outnumber the photos")]
-    fn check_invariants_rejects_more_awaited_capture_facts_than_photos() {
-        let mut state = five_column_state(3);
-        state.photos.facts_awaited = 99;
 
         state.check_invariants();
     }

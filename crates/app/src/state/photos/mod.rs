@@ -29,7 +29,7 @@ use crate::held_crop::HeldCrop;
 use crate::inbox::Inbox;
 use crate::latest_request_worker::LatestRequestWorker;
 use crate::library::{self, Item};
-use crate::metadata::MarkScan;
+use crate::metadata::PhotoScan;
 use crate::shooting_info::{
     ShootingInfo, ShootingInfoRead, ShootingInfoRequest, shooting_info_worker,
 };
@@ -48,12 +48,11 @@ pub(crate) struct Photos {
     shooting_info_generation: u64,
     shooting_info_reads: Inbox<ShootingInfoRead>,
     shooting_info_worker: LatestRequestWorker<ShootingInfoRequest>,
-    facts_awaited: usize,
     reread_since_listed: HashSet<usize>,
     shifted_since_listed: HashSet<ImageId>,
-    mark_scan: Option<MarkScan>,
-    mark_scan_gate: WorkGate,
-    marks_loaded: bool,
+    scan: Option<PhotoScan>,
+    pub(crate) scan_gate: WorkGate,
+    every_photo_is_read: bool,
     shows_sample_content: bool,
     preview_sizes: PreviewSizes,
 }
@@ -74,12 +73,11 @@ impl Photos {
             shooting_info_generation: 0,
             shooting_info_worker: shooting_info_worker(shooting_info_reads.post()),
             shooting_info_reads,
-            facts_awaited: 0,
             reread_since_listed: HashSet::new(),
             shifted_since_listed: HashSet::new(),
-            mark_scan: None,
-            mark_scan_gate: WorkGate::default(),
-            marks_loaded: true,
+            scan: None,
+            scan_gate: WorkGate::default(),
+            every_photo_is_read: true,
             shows_sample_content: false,
             preview_sizes: PreviewSizes::default(),
         };

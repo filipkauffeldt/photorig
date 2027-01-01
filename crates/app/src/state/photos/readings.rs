@@ -8,8 +8,7 @@ use rune::Waker;
 use super::Photos;
 use crate::facts::CaptureFacts;
 use crate::focus_geometry::focus_center_in_picture;
-use crate::loader::ReadFacts;
-use crate::metadata::{MarkScan, SaveFence, ScanBatch, UnsavedChanges};
+use crate::metadata::{PhotoScan, ReadPhoto, SaveFence, UnsavedChanges};
 use crate::sample;
 use crate::shooting_info::{
     ShootingInfo, ShootingInfoRead, ShootingInfoRequest, read_shooting_info,
@@ -25,31 +24,31 @@ impl Photos {
         self.shows_sample_content = true;
     }
 
-    pub(crate) fn has_read_every_capture_fact(&self) -> bool {
-        self.facts_awaited == 0
-    }
-
     pub(crate) fn has_read_every_photo(&self) -> bool {
-        self.has_read_every_capture_fact() && self.marks_loaded
+        self.every_photo_is_read
     }
 
-    pub(in crate::state) fn record_capture_facts(&mut self, facts: Vec<ReadFacts>) {
-        self.facts_awaited = self.facts_awaited.saturating_sub(facts.len());
-        for read in facts {
-            if self.reread_since_listed.contains(&read.index) {
-                continue;
-            }
-            if let Some(record) = self.records.get_mut(read.index) {
-                let mut facts = read.facts;
-                if self.shifted_since_listed.contains(&record.id) {
-                    facts.capture_time = record.capture_time;
-                }
-                let (photo, camera) = (record.id, facts.camera_crop);
-                facts.apply_to(record);
-                record.file_size = read.file_size;
-                self.adopt_camera_crop(photo, camera);
-            }
+    pub(in crate::state) fn was_reread_since_listed(&self, photo: ImageId) -> bool {
+        self.reread_since_listed.contains(&(photo.0 as usize))
+    }
+
+    pub(in crate::state) fn show_capture_facts_read_from_disk(
+        &mut self,
+        photo: ImageId,
+        mut facts: CaptureFacts,
+        file_size: u64,
+    ) {
+        let was_shifted = self.shifted_since_listed.contains(&photo);
+        let Some(record) = self.record_with_id_mut(photo) else {
+            return;
+        };
+        if was_shifted {
+            facts.capture_time = record.capture_time;
         }
+        let camera = facts.camera_crop;
+        facts.apply_to(record);
+        record.file_size = file_size;
+        self.adopt_camera_crop(photo, camera);
     }
 
     pub(in crate::state) fn show_known_facts_and_marks(&mut self, known: &mut KnownReadings) {
@@ -60,66 +59,56 @@ impl Photos {
             std::mem::take(&mut reading.facts).apply_to(record);
             record.file_size = reading.file_size;
             self.counts_stale = true;
-            if let Some(marks) = &reading.marks {
-                record.rating = marks.rating;
-                record.label = marks.label;
-                record.tagged = marks.tagged;
-                if let Some(orientation) = marks.orientation {
-                    self.orientations.insert(index, orientation);
-                }
+            let marks = reading.marks;
+            record.rating = marks.rating;
+            record.label = marks.label;
+            record.tagged = marks.tagged;
+            if let Some(orientation) = marks.orientation {
+                self.orientations.insert(index, orientation);
             }
             let photo = record.id;
             self.hold_crop(photo, reading.crop);
         }
     }
 
-    pub(in crate::state) fn start_reading_marks(
+    pub(in crate::state) fn start_reading(
         &mut self,
-        photos_to_scan: Vec<(ImageId, PathBuf)>,
+        unread: Vec<(ImageId, PathBuf)>,
         saves_flushed: SaveFence,
         unsaved: UnsavedChanges,
-    ) -> std::io::Result<()> {
-        self.mark_scan = None;
-        self.marks_loaded = photos_to_scan.is_empty();
-        if self.marks_loaded {
-            return Ok(());
+    ) {
+        self.every_photo_is_read = unread.is_empty();
+        self.scan = (!unread.is_empty())
+            .then(|| PhotoScan::of(unread, saves_flushed, unsaved, self.scan_gate.clone()));
+    }
+
+    pub(in crate::state) fn wait_until_read(&mut self) {
+        if let Some(scan) = &mut self.scan {
+            scan.wait_until_finished();
         }
-        let gate = self.mark_scan_gate.clone();
-        let scan = MarkScan::of(photos_to_scan, saves_flushed, unsaved, gate)
-            .inspect_err(|_| self.marks_loaded = true)?;
-        self.mark_scan = Some(scan);
-        Ok(())
     }
 
-    #[cfg(test)]
-    pub(crate) fn hold_the_mark_scans(&self) {
-        self.mark_scan_gate.hold();
-    }
-
-    #[cfg(test)]
-    pub(crate) fn release_the_mark_scans(&self) {
-        self.mark_scan_gate.release();
-    }
-
-    pub(in crate::state) fn wake_mark_scan_through(&self, waker: &Waker) {
-        if let Some(scan) = &self.mark_scan {
+    pub(in crate::state) fn wake_scan_through(&self, waker: &Waker) {
+        if let Some(scan) = &self.scan {
             scan.wake_through(waker.clone());
         }
     }
 
-    pub(in crate::state) fn take_scanned_marks(&self) -> ScanBatch {
-        self.mark_scan
+    pub(in crate::state) fn take_read_photos(&self) -> Vec<ReadPhoto> {
+        self.scan
             .as_ref()
-            .map(MarkScan::take_scanned)
+            .map(PhotoScan::take_read)
             .unwrap_or_default()
     }
 
-    pub(in crate::state) fn has_scanned_every_sidecar(&self) -> bool {
-        (self.mark_scan.as_ref()).is_some_and(MarkScan::has_found_everything)
+    pub(in crate::state) fn scan_has_finished(&self) -> bool {
+        self.scan
+            .as_ref()
+            .is_some_and(PhotoScan::has_read_everything)
     }
 
-    pub(in crate::state) fn finish_reading_marks(&mut self, scan_had_finished: bool) {
-        self.marks_loaded |= scan_had_finished;
+    pub(in crate::state) fn finish_reading(&mut self, scan_had_finished: bool) {
+        self.every_photo_is_read |= scan_had_finished;
     }
 
     pub(in crate::state) fn show_capture_time_of(&mut self, photo: ImageId, time: NaiveDateTime) {
