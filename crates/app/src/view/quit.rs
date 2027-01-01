@@ -87,7 +87,7 @@ fn answer_button(
 
 fn what_is_running(state: &State) -> Option<&'static str> {
     let ingest = !state.ingest.is_idle();
-    let operations = !state.batch_jobs.is_idle();
+    let operations = state.batch_jobs.would_lose_work_when_stopped();
     let uploads = state.uploads.preparations.is_preparing();
     match (ingest, operations, uploads) {
         (true, true, true) => Some("Ingest, operations and upload preparation are running"),

@@ -70,7 +70,7 @@ impl State {
 
     fn no_work_is_running(&self) -> bool {
         self.ingest.is_idle()
-            && self.batch_jobs.is_idle()
+            && !self.batch_jobs.would_lose_work_when_stopped()
             && !self.uploads.preparations.is_preparing()
     }
 }

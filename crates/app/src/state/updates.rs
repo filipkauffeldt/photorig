@@ -219,7 +219,7 @@ impl State {
         let waits_for_ingest = !self.ingest.is_idle();
         let waits_for_uploads =
             self.uploads.unfinished_count() > 0 || self.uploads.preparations.is_preparing();
-        let waits_for_work = !self.batch_jobs.is_idle();
+        let waits_for_work = self.batch_jobs.would_lose_work_when_stopped();
         match (waits_for_ingest, waits_for_uploads, waits_for_work) {
             (false, false, false) => RestartWait::Nothing,
             (true, false, false) => RestartWait::Ingest,

@@ -120,6 +120,7 @@ impl Drop for BatchJobHandle {
 
 struct BatchJobEntry {
     view: BatchJobView,
+    loses_work_when_stopped: bool,
     cancelled: Arc<AtomicBool>,
 }
 
@@ -141,20 +142,44 @@ impl BatchJobs {
         progress: JobProgress,
         cancellable: bool,
     ) -> BatchJobHandle {
+        let behind_earlier_work =
+            (self.active.iter()).position(|entry| !entry.loses_work_when_stopped);
+        let position = behind_earlier_work.unwrap_or(self.active.len());
+        self.start_at(position, label.into(), progress, cancellable, true)
+    }
+
+    pub(crate) fn start_behind_the_work(
+        &mut self,
+        label: impl Into<String>,
+        progress: JobProgress,
+    ) -> BatchJobHandle {
+        self.start_at(self.active.len(), label.into(), progress, false, false)
+    }
+
+    fn start_at(
+        &mut self,
+        position: usize,
+        label: String,
+        progress: JobProgress,
+        cancellable: bool,
+        loses_work_when_stopped: bool,
+    ) -> BatchJobHandle {
         let id = BatchJobId(self.next_id);
         self.next_id += 1;
         let cancelled = Arc::new(AtomicBool::new(false));
-        self.active.push(BatchJobEntry {
+        let entry = BatchJobEntry {
             view: BatchJobView {
                 id,
-                label: label.into(),
+                label,
                 detail: None,
                 progress,
                 cancellable,
                 cancelling: false,
             },
+            loses_work_when_stopped,
             cancelled: cancelled.clone(),
-        });
+        };
+        self.active.insert(position, entry);
         BatchJobHandle {
             id,
             cancelled,
@@ -204,6 +229,10 @@ impl BatchJobs {
 
     pub(crate) fn is_idle(&self) -> bool {
         self.active.is_empty()
+    }
+
+    pub(crate) fn would_lose_work_when_stopped(&self) -> bool {
+        (self.active.iter()).any(|entry| entry.loses_work_when_stopped)
     }
 
     pub(crate) fn active(&self) -> impl ExactSizeIterator<Item = &BatchJobView> {
@@ -417,6 +446,20 @@ mod tests {
 
         assert_eq!(only_job(&jobs).label, "Deleting");
         assert_eq!(jobs.extra_count(), 0);
+    }
+
+    #[test]
+    fn work_started_later_goes_before_a_job_that_loses_nothing() {
+        let mut jobs = BatchJobs::default();
+        let _reading = jobs.start_behind_the_work("Reading", determinate(9));
+        assert!(!jobs.is_idle() && !jobs.would_lose_work_when_stopped());
+
+        let _export = jobs.start("Exporting", determinate(5), true);
+        let _delete = jobs.start("Deleting", JobProgress::Indeterminate, false);
+
+        let labels: Vec<&str> = jobs.active().map(|job| job.label.as_str()).collect();
+        assert_eq!(labels, ["Exporting", "Deleting", "Reading"]);
+        assert!(jobs.would_lose_work_when_stopped());
     }
 
     #[test]
