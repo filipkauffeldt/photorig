@@ -4,7 +4,7 @@ use std::path::Path;
 
 use chrono::{NaiveDate, NaiveDateTime, TimeDelta};
 use photorig_core::{
-    CameraInfo, ImageRecord, Orientation, ShootingData, is_picture_path, is_video_path,
+    CameraInfo, ImageRecord, Orientation, Rating, ShootingData, is_picture_path, is_video_path,
 };
 use photorig_meta::{Crop, camera_crop};
 use photorig_preview::{CaptureHeader, MovieInfo, RawInfo};
@@ -50,19 +50,39 @@ impl CaptureFacts {
     }
 }
 
+#[derive(Default)]
+pub(crate) struct CaptureFactsAndRating {
+    pub(crate) facts: CaptureFacts,
+    pub(crate) in_camera_rating: Option<Rating>,
+}
+
+impl From<CaptureFacts> for CaptureFactsAndRating {
+    fn from(facts: CaptureFacts) -> Self {
+        Self {
+            facts,
+            in_camera_rating: None,
+        }
+    }
+}
+
 pub(crate) fn read_capture_facts(path: &Path) -> CaptureFacts {
-    let mut facts = match (is_jpeg(path), is_video_path(path), is_picture_path(path)) {
-        (true, ..) => read_jpeg_exif(path).map(facts_from),
-        (_, true, _) => read_movie_info(path).map(facts_from_movie),
-        (_, _, true) => read_picture_exif(path).map(facts_from),
+    read_capture_facts_and_rating(path).facts
+}
+
+pub(crate) fn read_capture_facts_and_rating(path: &Path) -> CaptureFactsAndRating {
+    let mut read = match (is_jpeg(path), is_video_path(path), is_picture_path(path)) {
+        (true, ..) => read_jpeg_exif(path).map(|exif| facts_from(exif).into()),
+        (_, true, _) => read_movie_info(path).map(|movie| facts_from_movie(movie).into()),
+        (_, _, true) => read_picture_exif(path).map(|exif| facts_from(exif).into()),
         (false, false, false) => read_raw_facts(path),
     }
     .unwrap_or_default();
     if !is_jpeg(path) {
         let stated = photorig_meta::xmp_capture_time(path);
-        facts.capture_time = photorig_meta::stated_or_camera_time(stated, facts.capture_time);
+        let of_the_camera = read.facts.capture_time;
+        read.facts.capture_time = photorig_meta::stated_or_camera_time(stated, of_the_camera);
     }
-    facts
+    read
 }
 
 pub(crate) fn read_movie_info(video: &Path) -> Option<MovieInfo> {
@@ -122,10 +142,10 @@ pub(crate) fn read_camera_crop(path: &Path) -> Option<Crop> {
     is_raw
         .then(|| read_raw_facts(path))
         .flatten()
-        .and_then(|facts| facts.camera_crop)
+        .and_then(|read| read.facts.camera_crop)
 }
 
-fn read_raw_facts(path: &Path) -> Option<CaptureFacts> {
+fn read_raw_facts(path: &Path) -> Option<CaptureFactsAndRating> {
     let mut file = BufReader::new(File::open(path).ok()?);
     let header = CaptureHeader::from_reader(&mut file).ok()?;
     let camera_crop = header
@@ -135,12 +155,15 @@ fn read_raw_facts(path: &Path) -> Option<CaptureFacts> {
             camera_crop(path, &mut file, &info)
         })
         .flatten();
-    Some(CaptureFacts {
-        capture_time: header.capture_time,
-        camera: header.camera,
-        orientation: header.orientation,
-        shooting: header.shooting,
-        camera_crop,
+    Some(CaptureFactsAndRating {
+        facts: CaptureFacts {
+            capture_time: header.capture_time,
+            camera: header.camera,
+            orientation: header.orientation,
+            shooting: header.shooting,
+            camera_crop,
+        },
+        in_camera_rating: header.in_camera_rating,
     })
 }
 

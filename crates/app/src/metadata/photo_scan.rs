@@ -5,16 +5,18 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use photorig_core::{ImageId, MetadataFields};
-use photorig_meta::CropStatement;
+use photorig_meta::{CropStatement, PhotoMetadata};
 use rune::Waker;
 
 use super::edited_photos::Marks;
 use super::field::search_text_of;
-use super::in_camera_rating::read_photo_metadata_showing_the_in_camera_rating;
+use super::in_camera_rating::{
+    read_photo_metadata_showing, read_photo_metadata_showing_the_in_camera_rating,
+};
 use super::store::SaveFence;
 use super::unsaved::UnsavedChanges;
 use crate::contained_panic::contain_a_panic;
-use crate::facts::{CaptureFacts, read_capture_facts};
+use crate::facts::{CaptureFacts, read_capture_facts_and_rating};
 use crate::work_gate::WorkGate;
 
 // why: a hard drive serves one read at a time, and more threads than this gain an SSD little
@@ -223,11 +225,13 @@ fn read_every_photo(shared: &Shared, read: &(impl Fn(ImageId, &Path) -> ReadPhot
 }
 
 fn read_photo(photo: ImageId, path: &Path, unsaved: &UnsavedChanges) -> ReadPhoto {
+    let read = read_capture_facts_and_rating(path);
+    let read_metadata = |path: &Path| read_photo_metadata_showing(path, |_| read.in_camera_rating);
     ReadPhoto {
         photo,
         file_size: std::fs::metadata(path).map_or(0, |metadata| metadata.len()),
-        facts: Some(read_capture_facts(path)),
-        found: contain_a_panic(|| scan_sidecar(photo, path, unsaved))
+        facts: Some(read.facts),
+        found: contain_a_panic(|| scan_metadata(photo, path, unsaved, read_metadata))
             .ok()
             .flatten(),
     }
@@ -238,9 +242,17 @@ pub(crate) fn scan_sidecar(
     path: &Path,
     unsaved: &UnsavedChanges,
 ) -> Option<ScannedPhoto> {
-    let metadata = unsaved
-        .applied_to(path, read_photo_metadata_showing_the_in_camera_rating)
-        .ok()?;
+    let read = read_photo_metadata_showing_the_in_camera_rating;
+    scan_metadata(photo, path, unsaved, read)
+}
+
+fn scan_metadata(
+    photo: ImageId,
+    path: &Path,
+    unsaved: &UnsavedChanges,
+    read: impl FnOnce(&Path) -> photorig_meta::Result<PhotoMetadata>,
+) -> Option<ScannedPhoto> {
+    let metadata = unsaved.applied_to(path, read).ok()?;
     let marks = Marks::of(&metadata);
     let has_search_text = !search_text_of(&metadata.fields).trim().is_empty();
     let crop = metadata.crop;
@@ -260,7 +272,7 @@ mod tests {
     use std::sync::mpsc;
 
     use photorig_core::Rating;
-    use photorig_meta::{MetadataChange, PhotoMetadata, write_photo_metadata};
+    use photorig_meta::{MetadataChange, write_photo_metadata};
 
     use super::*;
     use crate::facts::tests::jpeg_taken_with;
