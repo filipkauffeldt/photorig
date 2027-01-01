@@ -7,7 +7,7 @@ use photorig_meta::{
     MetadataChange, MetadataPart, PhotoMetadata, dng_states_a_rating, existing_sidecar_of,
     is_raw_path, read_photo_metadata, write_metadata_change,
 };
-use photorig_preview::RawInfo;
+use photorig_preview::{CameraRating, read_camera_rating};
 
 pub(crate) fn read_photo_metadata_showing_the_in_camera_rating(
     path: &Path,
@@ -49,5 +49,8 @@ fn is_raw_without_a_sidecar(path: &Path) -> bool {
 
 fn read_in_camera_rating(path: &Path) -> Option<Rating> {
     let mut file = BufReader::new(File::open(path).ok()?);
-    RawInfo::from_reader(&mut file).ok()?.in_camera_rating
+    match read_camera_rating(&mut file).ok()? {
+        CameraRating::Marked(rating) => Some(rating),
+        CameraRating::Unrated | CameraRating::NotStated => None,
+    }
 }
