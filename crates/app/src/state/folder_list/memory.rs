@@ -136,7 +136,14 @@ impl State {
     pub(in crate::state) fn restore_view_of_the_open_folder(&mut self, transaction: &mut Tx) {
         let remembered = self.remembered_view_of_the_open_folder();
         self.browsing.wait_to_restore(remembered);
-        self.apply_pending_view_once_loaded(transaction);
+        if self.can_scroll_the_grid() {
+            self.apply_pending_view_once_loaded(transaction);
+        }
+    }
+
+    // why: Rune has no transaction before the first frame, so a scroll made while starting is lost
+    fn can_scroll_the_grid(&self) -> bool {
+        self.waker.is_some() || self.loader.decodes_inline()
     }
 
     pub(crate) fn apply_pending_view_once_loaded(&mut self, transaction: &mut Tx) -> bool {
