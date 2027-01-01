@@ -135,3 +135,18 @@ fn closing_while_photos_are_read_does_not_ask() {
     ));
     app.read_the_rest();
 }
+
+#[test]
+fn a_filter_without_matches_says_so_only_for_now_while_photos_are_read() {
+    let folder = folder_of(PHOTO_COUNT);
+    let mut app = app_that_has_read(5, &folder);
+
+    app.runtime.update(|state, transaction| {
+        state.change_mark_filter(|marks| marks.toggle_at_least(3), transaction);
+    });
+    app.settle();
+
+    assert!(app.shows_text("No matches yet"));
+    app.read_the_rest();
+    assert!(app.shows_text("No images"));
+}
