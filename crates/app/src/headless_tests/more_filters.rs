@@ -148,7 +148,7 @@ fn a_bound_shows_as_wrong_only_once_its_field_is_left() {
 fn a_photo_not_read_yet_appears_under_a_bound_once_it_is_read() {
     let folder = shot_folder();
     let mut app = launch(Options::default());
-    app.runtime.update(|state, _| state.facts_gate.hold());
+    app.runtime.update(|state, _| state.photos.scan_gate.hold());
     app.command_key('o');
     app.answer_folder_dialog(Some(folder.path()), false);
     app.wait_until("the photos are listed", |state| {
@@ -158,7 +158,8 @@ fn a_photo_not_read_yet_appears_under_a_bound_once_it_is_read() {
     type_bound(&mut app, "filter-iso-from", "1000");
     assert!(app.visible_names().is_empty());
 
-    app.runtime.update(|state, _| state.facts_gate.release());
+    app.runtime
+        .update(|state, _| state.photos.scan_gate.release());
 
     app.wait_until("the photos are read", |state| {
         state.browsing.order().len() == 2

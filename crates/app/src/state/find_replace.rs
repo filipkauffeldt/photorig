@@ -360,7 +360,7 @@ impl State {
     }
 
     fn read_unknown_photos_in_background(&mut self) {
-        if self.photos.has_scanned_every_sidecar() {
+        if self.photos.scan_has_finished() {
             return;
         }
         let photos = self

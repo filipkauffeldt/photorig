@@ -71,11 +71,13 @@ impl Harness {
     }
 
     fn hold_the_capture_facts(&mut self) {
-        self.runtime.update(|state, _| state.facts_gate.hold());
+        self.runtime
+            .update(|state, _| state.photos.scan_gate.hold());
     }
 
     fn release_the_capture_facts(&mut self) {
-        self.runtime.update(|state, _| state.facts_gate.release());
+        self.runtime
+            .update(|state, _| state.photos.scan_gate.release());
     }
 
     fn wait_until_settled(&mut self) {
@@ -466,25 +468,18 @@ fn thumbnails_of_photos_moved_out_of_view_as_capture_times_arrive_are_let_go() {
 }
 
 impl Harness {
-    fn hold_the_marks(&mut self) {
+    fn switch_to_and_read_only(&mut self, folder: &TempDir, photo_count: usize) {
         self.runtime
-            .update(|state, _| state.photos.hold_the_mark_scans());
-    }
-
-    fn switch_to_and_read_the_facts(&mut self, folder: &TempDir) {
+            .update(|state, _| state.photos.scan_gate.hold_after(photo_count));
         self.switch_to(folder);
-        self.wait_for_the_capture_facts();
+        self.wait_until("the first photos", |state| {
+            state.photos.image_count() > photo_count && dated_photos(state) == photo_count
+        });
     }
 
-    fn switch_to_and_leave_the_marks_unread(&mut self, folder: &TempDir) {
-        self.switch_to(folder);
-        self.wait_for_the_capture_facts();
-        assert!(!self.state().photos.has_read_every_photo());
-    }
-
-    fn release_the_marks(&mut self) {
+    fn release_the_scan_and_wait(&mut self) {
         self.runtime
-            .update(|state, _| state.photos.release_the_mark_scans());
+            .update(|state, _| state.photos.scan_gate.release());
         self.wait_until("every photo read", |state| {
             state.photos.has_read_every_photo()
         });
@@ -496,25 +491,52 @@ impl Harness {
     }
 }
 
+fn dated_photos(state: &State) -> usize {
+    (state.photos.records().iter())
+        .filter(|record| record.capture_time.is_some())
+        .count()
+}
+
 #[test]
-fn returning_before_the_marks_were_read_shows_the_capture_time_order_from_the_first_frame() {
+fn returning_before_every_photo_was_read_shows_those_that_were_from_the_first_frame() {
     let folder = photos_taken_in_reverse_name_order(40);
     let other = small_folder();
     let mut app = open(&other);
-    app.hold_the_marks();
-    app.switch_to_and_leave_the_marks_unread(&folder);
-    let settled = app.visible_names();
+    app.switch_to_and_read_only(&folder, 5);
+    app.switch_to(&other);
+    app.settle();
 
-    for visit in ["second", "third"] {
-        app.switch_to_and_read_the_facts(&other);
-        app.hold_the_capture_facts();
-        app.switch_to(&folder);
-        app.settle();
-        let first_frame = app.visible_names();
-        app.release_the_capture_facts();
-        assert_eq!(first_frame, settled, "{visit} visit");
-    }
-    app.release_the_marks();
+    app.switch_to(&folder);
+    app.settle();
+
+    assert_eq!(dated_photos(app.state()), 5);
+    app.release_the_scan_and_wait();
+    assert_eq!(dated_photos(app.state()), 40);
+}
+
+#[test]
+fn a_photo_refreshed_before_the_scan_reached_it_is_known_after_returning() {
+    let folder = photos_taken_in_reverse_name_order(3);
+    let other = small_folder();
+    let mut app = open(&other);
+    app.hold_the_capture_facts();
+    app.switch_to(&folder);
+    app.settle();
+    let saved_over = jpeg_taken_with("NIKON D750", "2026:12:02 11:00:00", 2);
+    std::fs::write(folder.path().join(photo_name(1)), saved_over).unwrap();
+    app.press(Key::Function(5));
+    app.wait_until("the refresh", |state| {
+        !state.refresh.is_running() && state.photos.records()[1].capture_time.is_some()
+    });
+    app.switch_to(&other);
+    app.settle();
+
+    app.switch_to(&folder);
+    app.settle();
+
+    let refreshed = &app.state().photos.records()[1];
+    assert_eq!(refreshed.camera.model.as_deref(), Some("NIKON D750"));
+    app.release_the_scan_and_wait();
 }
 
 #[test]
@@ -525,15 +547,16 @@ fn marks_set_or_still_unread_when_leaving_are_all_shown_after_returning() {
     let other = small_folder();
     let mut app = open(&other);
     app.choose_sort("sort-rating");
-    app.hold_the_marks();
-    app.switch_to_and_leave_the_marks_unread(&folder);
+    app.switch_to_and_read_only(&folder, 3);
     let rated = index_of_named_photo(&app, &photo_name(5));
     app.click(&format!("c{rated}"));
     app.type_text("4");
 
-    app.switch_to_and_read_the_facts(&other);
-    app.switch_to_and_leave_the_marks_unread(&folder);
-    app.release_the_marks();
+    app.switch_to(&other);
+    app.settle();
+    app.switch_to(&folder);
+    app.settle();
+    app.release_the_scan_and_wait();
 
     assert_eq!([app.stars_of(5), app.stars_of(7)], [4, 3]);
     assert_eq!(app.visible_names()[..2], [photo_name(5), photo_name(7)]);
@@ -543,33 +566,36 @@ fn marks_set_or_still_unread_when_leaving_are_all_shown_after_returning() {
 }
 
 #[test]
-fn a_mark_scan_left_behind_delivers_nothing_to_the_folder_shown_next() {
+fn a_scan_left_behind_delivers_nothing_to_the_folder_shown_next() {
     let folder = photos_taken_in_reverse_name_order(12);
     rate_on_disk(folder.path(), 0, 5);
     let other = small_folder();
     let mut app = open(&other);
-    app.hold_the_marks();
-    app.switch_to_and_leave_the_marks_unread(&folder);
-    app.switch_to_and_read_the_facts(&other);
+    app.hold_the_capture_facts();
+    app.switch_to(&folder);
+    app.settle();
+    app.switch_to(&other);
+    app.settle();
 
-    app.release_the_marks();
+    app.release_the_scan_and_wait();
     app.wait_until_settled();
 
     assert_eq!(app.state().photos.records()[0].rating.stars(), 0);
 }
 
 #[test]
-fn a_photo_changed_while_away_before_its_marks_were_read_is_read_again_and_moves() {
+fn a_photo_changed_while_away_before_every_photo_was_read_is_read_again_and_moves() {
     let folder = photos_taken_in_reverse_name_order(40);
     let other = small_folder();
     let mut app = open(&other);
-    app.hold_the_marks();
-    app.switch_to_and_leave_the_marks_unread(&folder);
-    app.switch_to_and_read_the_facts(&other);
-    write_photo_taken_at(folder.path(), 20, 0);
+    app.switch_to_and_read_only(&folder, 5);
+    app.switch_to(&other);
+    app.settle();
+    write_photo_taken_at(folder.path(), 2, 0);
 
-    app.switch_to_and_leave_the_marks_unread(&folder);
-    app.release_the_marks();
+    app.switch_to(&folder);
+    app.settle();
+    app.release_the_scan_and_wait();
 
     app.wait_until("the changed photo to move first", |state| {
         state
@@ -577,6 +603,6 @@ fn a_photo_changed_while_away_before_its_marks_were_read_is_read_again_and_moves
             .order()
             .first()
             .map(|index| state.photos.image_name(index))
-            == Some(photo_name(20))
+            == Some(photo_name(2))
     });
 }

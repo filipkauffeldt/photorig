@@ -724,12 +724,13 @@ fn returning_to_a_set_of_folders_shows_its_final_order_from_the_first_frame() {
     let settled = app.visible_paths();
     app.click_folder(&elsewhere, Mods::default());
 
-    app.runtime.update(|state, _| state.facts_gate.hold());
+    app.runtime.update(|state, _| state.photos.scan_gate.hold());
     app.runtime
         .update(|state, transaction| state.open_view(&set, transaction));
     app.settle();
     let first_frame = app.visible_paths();
-    app.runtime.update(|state, _| state.facts_gate.release());
+    app.runtime
+        .update(|state, _| state.photos.scan_gate.release());
 
     assert_eq!(first_frame, settled);
 }

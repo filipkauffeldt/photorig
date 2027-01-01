@@ -300,6 +300,7 @@ impl State {
         let Some(photo) = self.photos.show_reread(index, reread.facts, marks, stated) else {
             return;
         };
+        self.metadata.note_scanned(&[photo]);
         if let Some(scanned) = reread.scanned {
             self.metadata.note_scanned_fields(photo, scanned.fields);
         }

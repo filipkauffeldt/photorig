@@ -18,7 +18,7 @@ fn canon_framing([width, height, left, top]: [u32; 4]) -> Option<Framing> {
     let aspect_info = TagValue::Long(vec![0, width, height, left, top]);
     let ifd = writer.append_ifd(vec![(CANON_ASPECT_INFO, aspect_info)], 0);
     let cr3 = SyntheticCr3::with_maker_note(writer.finish(ifd)).build();
-    RawInfo::from_bytes(&cr3).unwrap().framing
+    framing_that_the_capture_header_expects(&cr3)
 }
 
 fn dng_framing(top_left_bottom_right: [(u32, u32); 4]) -> Option<Framing> {
@@ -41,9 +41,14 @@ fn dng_framing(top_left_bottom_right: [(u32, u32); 4]) -> Option<Framing> {
         ],
         0,
     );
-    RawInfo::from_bytes(&writer.finish(main_ifd))
-        .unwrap()
-        .framing
+    framing_that_the_capture_header_expects(&writer.finish(main_ifd))
+}
+
+fn framing_that_the_capture_header_expects(raw: &[u8]) -> Option<Framing> {
+    let framing = RawInfo::from_bytes(raw).unwrap().framing;
+    let header = CaptureHeader::from_reader(&mut Cursor::new(raw)).unwrap();
+    assert!(header.may_be_framed || framing.is_none());
+    framing
 }
 
 #[test]

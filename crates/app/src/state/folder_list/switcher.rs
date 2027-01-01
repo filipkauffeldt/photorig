@@ -274,7 +274,7 @@ fn capture_times_read_in_the_open_folder(
     photos: &Photos,
     covered: &Path,
 ) -> Option<KnownCaptureTimes> {
-    if !open_folder.holds(covered) || !photos.has_read_every_capture_fact() {
+    if !open_folder.holds(covered) || !photos.has_read_every_photo() {
         return None;
     }
     let capture_times = (photos.records().iter())
@@ -343,7 +343,8 @@ mod tests {
     fn the_open_folder_hands_over_the_capture_times_it_has_read() {
         let folder = folder_of_one_photo();
         let mut state = state_over(folder.path(), true);
-        state.apply_loader_events(&mut Tx::default());
+        state.read_metadata_from_files();
+        state.apply_metadata_events(&mut Tx::default());
 
         let open = state.folder.path.as_deref().unwrap();
         let known = capture_times_read_in_the_open_folder(&state.folder, &state.photos, open)
@@ -369,7 +370,7 @@ mod tests {
     fn the_open_folder_hands_over_nothing_while_its_capture_times_are_still_being_read() {
         let folder = folder_of_one_photo();
         let mut state = state_over(folder.path(), true);
-        state.photos.stage_awaited_readings(1, true);
+        state.photos.stage_photos_still_being_read();
 
         let open = state.folder.path.as_deref().unwrap();
         let known = capture_times_read_in_the_open_folder(&state.folder, &state.photos, open);

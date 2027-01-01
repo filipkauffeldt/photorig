@@ -113,7 +113,7 @@ fn a_pair_the_camera_cut_is_copied_as_its_raw_and_cut_once_only_when_resized() {
     let mut app = open_listed_folder(&folder, 1);
     app.wait_for_the_current_fields();
     app.wait_until("the camera's framing", |state| {
-        state.photos.has_read_every_capture_fact()
+        state.photos.has_read_every_photo()
     });
     app.runtime.update(|state, transaction| {
         state.apply(Action::SelectAll, transaction);

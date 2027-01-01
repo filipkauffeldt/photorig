@@ -21,7 +21,7 @@ fn opened(folder: &TempDir) -> Harness {
     let mut app = open(folder);
     app.wait_for_the_current_fields();
     app.wait_until("the camera's framing", |state| {
-        state.photos.has_read_every_capture_fact()
+        state.photos.has_read_every_photo()
     });
     app
 }

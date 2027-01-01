@@ -6,7 +6,8 @@ use rune::{Tx, Waker};
 
 use super::{BackgroundOpens, State, ViewMode};
 use crate::metadata::{
-    EditedPhotos, MarkEdit, Marks, MemoryStore, SaveFence, ScannedPhoto, StepId, TurnedFile,
+    EditedPhotos, MarkEdit, Marks, MemoryStore, ReadPhoto, SaveFence, ScannedPhoto, StepId,
+    TurnedFile,
 };
 use crate::sample;
 
@@ -28,7 +29,7 @@ impl State {
 
     pub(super) fn read_metadata_from_files_of(
         &mut self,
-        photos_to_scan: Vec<(ImageId, PathBuf)>,
+        unread: Vec<(ImageId, PathBuf)>,
     ) -> SaveFence {
         let saves_flushed = self.metadata.fence_saves();
         let mut reread = self.metadata.starting_afresh_after(saves_flushed.clone());
@@ -38,14 +39,12 @@ impl State {
         self.file_history.forget_capture_time_shifts();
         self.notices.dismiss_capture_time_undo_toast();
         self.stop_the_batch_waiting_for_opens_of_the_old_listing();
-        let awaited: Vec<ImageId> = photos_to_scan.iter().map(|(photo, _)| *photo).collect();
-        match self.photos.start_reading_marks(
-            photos_to_scan,
-            saves_flushed.clone(),
-            self.metadata.unsaved(),
-        ) {
-            Ok(()) => self.metadata.expect_a_scan_of(awaited),
-            Err(error) => eprintln!("metadata: {error}; marks show as photos are visited"),
+        self.metadata
+            .expect_a_scan_of(unread.iter().map(|(photo, _)| *photo));
+        self.photos
+            .start_reading(unread, saves_flushed.clone(), self.metadata.unsaved());
+        if self.loader.decodes_inline() {
+            self.photos.wait_until_read();
         }
         saves_flushed
     }
@@ -79,7 +78,7 @@ impl State {
     }
 
     pub(crate) fn connect_metadata_waker(&mut self, waker: Waker) {
-        self.photos.wake_mark_scan_through(&waker);
+        self.photos.wake_scan_through(&waker);
         self.photos.wake_shooting_info_through(waker.clone());
         self.photos.wake_preview_sizes_through(waker.clone());
         self.cropping.wake_reads_through(waker.clone());
@@ -91,9 +90,10 @@ impl State {
         let unsaved_changed = self.metadata.take_unsaved_news();
         let turned = self.metadata.take_turned_files();
         let turned_photos_shown = self.show_turned_files(turned);
-        let scan_had_finished = self.photos.has_scanned_every_sidecar();
-        let scanned = self.photos.take_scanned_marks();
-        self.metadata.note_scanned(&scanned.read);
+        let scan_had_finished = self.photos.scan_has_finished();
+        let read = self.photos.take_read_photos();
+        let photos_read: Vec<ImageId> = read.iter().map(|read| read.photo).collect();
+        self.metadata.note_scanned(&photos_read);
         let fields_read = self.metadata.take_background_reads();
         let shooting_info_read = self.photos.take_shooting_info_reads();
         let preview_sizes_read = self.read_preview_sizes_for_the_open_dialog();
@@ -101,11 +101,9 @@ impl State {
         let crop_clipboard_read = self.take_crop_clipboard_reads(transaction);
         let opens = self.metadata.take_background_opens();
         let photos_opened = !opens.opened.is_empty();
-        let captions_read = !scanned.read.is_empty() && self.browsing.filter().details.no_caption;
         let mut changed = unsaved_changed
             || turned_photos_shown
-            || !scanned.found.is_empty()
-            || captions_read
+            || !read.is_empty()
             || fields_read
             || shooting_info_read
             || preview_sizes_read
@@ -120,19 +118,13 @@ impl State {
             self.show_opened_photo(photo);
         }
         changed |= self.advance_the_batch_waiting_for_opens(&opens.arrived, transaction);
-        let marks_arrived = !scanned.found.is_empty() || photos_opened;
-        let saved_filter_asks_for_captions = !scanned.read.is_empty()
-            && (self.settings.saved_filters.iter()).any(|saved| saved.details.no_caption);
-        for found in scanned.found {
-            self.show_scanned_photo(found);
-        }
         let saved_filter_reads_fields = (self.settings.saved_filters.iter())
             .any(|saved| !saved.search_text.is_empty() || saved.details.no_caption);
-        if marks_arrived
-            || saved_filter_asks_for_captions
-            || (fields_read && saved_filter_reads_fields)
-        {
+        if photos_opened || (fields_read && saved_filter_reads_fields) {
             self.photos.invalidate_counts();
+        }
+        if !read.is_empty() {
+            self.show_read_photos(read, transaction);
         }
         let marks_changed = self.photos.counts_are_stale();
         if marks_changed {
@@ -143,14 +135,10 @@ impl State {
         let moves_by_marks = marks_changed && self.settings.general.sort.orders_by_marks();
         let text_arrived = fields_read
             && (self.browsing.filter().searches() || self.browsing.filter().details.no_caption);
-        if (marks_arrived && hides_by_marks_or_text)
-            || moves_by_marks
-            || text_arrived
-            || captions_read
-        {
+        if (photos_opened && hides_by_marks_or_text) || moves_by_marks || text_arrived {
             self.reorder(transaction);
         }
-        self.photos.finish_reading_marks(scan_had_finished);
+        self.photos.finish_reading(scan_had_finished);
         changed | self.show_caption_edits(transaction)
     }
 
@@ -163,6 +151,20 @@ impl State {
             false => self.refresh_counts(),
         }
         true
+    }
+
+    pub(super) fn show_read_photo(&mut self, read: ReadPhoto) {
+        if self.photos.was_reread_since_listed(read.photo) {
+            return;
+        }
+        if read.facts.is_none() {
+            self.loader.show_as_unreadable(read.photo.0 as usize);
+        }
+        let facts = read.facts.unwrap_or_default();
+        (self.photos).show_capture_facts_read_from_disk(read.photo, facts, read.file_size);
+        if let Some(found) = read.found {
+            self.show_scanned_photo(found);
+        }
     }
 
     pub(super) fn show_scanned_photo(&mut self, found: ScannedPhoto) {

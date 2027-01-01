@@ -450,6 +450,38 @@ fn a_restart_brings_back_the_grid_scroll_with_the_current_photo_where_it_was() {
 }
 
 #[test]
+fn a_folder_read_before_the_first_frame_comes_back_with_its_scroll() {
+    let folder = numbered_photo_folder(200);
+    let other = lettered_photo_folder("abc");
+    let mut app = open(&folder);
+    scroll_the_grid(&mut app, -1200.0);
+    app.runtime.frame(1.0);
+    app.settle();
+    let visible_cell = a_cell_fully_inside_the_grid(&app);
+    app.click(&format!("c{visible_cell}"));
+    let cursor_top = rect_of(&app, &format!("c{visible_cell}"))[1];
+    app.runtime
+        .update(|state, transaction| state.open_folder(other.path(), transaction));
+    app.wait_until("the other folder", |state| state.photos.image_count() == 3);
+    app.wait_until_the_folder_is_shown();
+
+    app.runtime.update(|state, _| {
+        let waker = state.waker.take();
+        state.open_folder(folder.path(), &mut rune::Tx::default());
+        state.finish_listing_folders(&mut rune::Tx::default());
+        assert!(state.photos.has_read_every_photo());
+        state.waker = waker;
+    });
+    app.wait_until_the_folder_is_shown();
+
+    let restored_top = rect_of(&app, &format!("c{visible_cell}"))[1];
+    assert!(
+        (restored_top - cursor_top).abs() < 1.0,
+        "{restored_top} {cursor_top}"
+    );
+}
+
+#[test]
 fn a_folder_given_on_the_command_line_comes_back_with_its_cursor_and_scroll() {
     let folder = numbered_photo_folder(200);
     let mut app = open(&folder);

@@ -44,6 +44,13 @@ pub(super) fn read_framing(
     read_canon_aspect_crop(source, directories, previews)
 }
 
+pub(super) fn may_be_framed(source: &mut impl Source, directories: &Directories) -> Result<bool> {
+    if directories.main_ifd.entry(tag::DNG_VERSION).is_some() {
+        return Ok(read_default_user_crop(source, directories)?.is_some());
+    }
+    Ok(read_canon_aspect_frame(source, directories)?.is_some())
+}
+
 fn read_default_user_crop(
     source: &mut impl Source,
     directories: &Directories,
@@ -66,6 +73,16 @@ fn read_canon_aspect_crop(
     directories: &Directories,
     previews: &[Preview],
 ) -> Result<Option<Framing>> {
+    let frame = read_canon_aspect_frame(source, directories)?;
+    Ok(frame
+        .filter(|frame| frame.has_the_shape_of_the_largest(previews))
+        .map(|frame| frame.framing))
+}
+
+fn read_canon_aspect_frame(
+    source: &mut impl Source,
+    directories: &Directories,
+) -> Result<Option<CentredFrame>> {
     let Some(VendorNote::Canon(note)) = &directories.vendor_note else {
         return Ok(None);
     };
@@ -73,39 +90,45 @@ fn read_canon_aspect_crop(
         return Ok(None);
     };
     let values = none_if_damaged(note.tiff.read_unsigned_values(source, entry))?;
-    let framing = match values.as_deref() {
-        Some(&[_ratio, width, height, left, top]) => {
-            centred_framing((width, height), (left, top), previews)
-        }
+    Ok(match values.as_deref() {
+        Some(&[_ratio, width, height, left, top]) => CentredFrame::of((width, height), (left, top)),
         _ => None,
-    };
-    Ok(framing)
+    })
 }
 
 // why: the sizes are in the raw's own pixels, which for a reduced-size raw are not the picture's,
 // so the frame is what the framing is centred in
-fn centred_framing(
-    (width, height): (u32, u32),
-    (left, top): (u32, u32),
-    previews: &[Preview],
-) -> Option<Framing> {
-    let frame_side =
-        |length: u32, margin: u32| Some(f64::from(length.checked_add(margin.checked_mul(2)?)?));
-    let (across, down) = (frame_side(width, left)?, frame_side(height, top)?);
-    let (preview_width, preview_height) =
-        pixel_size::plausible(pixel_size::largest_jpeg_size(previews))?;
-    let shapes = (f64::from(preview_width) / f64::from(preview_height)) / (across / down);
-    // why: a preview of another shape is already cut, or is not of this frame
-    if (shapes - 1.0).abs() > SAME_SHAPE_WITHIN {
-        return None;
+struct CentredFrame {
+    framing: Framing,
+    width_to_height: f64,
+}
+
+impl CentredFrame {
+    fn of((width, height): (u32, u32), (left, top): (u32, u32)) -> Option<Self> {
+        let frame_side =
+            |length: u32, margin: u32| Some(f64::from(length.checked_add(margin.checked_mul(2)?)?));
+        let (across, down) = (frame_side(width, left)?, frame_side(height, top)?);
+        let (left, top) = (f64::from(left), f64::from(top));
+        let framing = Framing::checked([
+            left / across,
+            top / down,
+            (left + f64::from(width)) / across,
+            (top + f64::from(height)) / down,
+        ])?;
+        Some(Self {
+            framing,
+            width_to_height: across / down,
+        })
     }
-    let (left, top) = (f64::from(left), f64::from(top));
-    Framing::checked([
-        left / across,
-        top / down,
-        (left + f64::from(width)) / across,
-        (top + f64::from(height)) / down,
-    ])
+
+    fn has_the_shape_of_the_largest(&self, previews: &[Preview]) -> bool {
+        pixel_size::plausible(pixel_size::largest_jpeg_size(previews)).is_some_and(
+            |(width, height)| {
+                let shapes = f64::from(width) / f64::from(height) / self.width_to_height;
+                (shapes - 1.0).abs() <= SAME_SHAPE_WITHIN
+            },
+        )
+    }
 }
 
 #[cfg(test)]
@@ -124,6 +147,8 @@ mod tests {
             height: 0,
         };
 
-        assert_eq!(centred_framing((4000, 4000), (1000, 0), &[sizeless]), None);
+        let framed = CentredFrame::of((4000, 4000), (1000, 0)).unwrap();
+
+        assert!(!framed.has_the_shape_of_the_largest(&[sizeless]));
     }
 }
