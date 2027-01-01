@@ -41,6 +41,7 @@ impl State {
         self.stop_the_batch_waiting_for_opens_of_the_old_listing();
         self.metadata
             .expect_a_scan_of(unread.iter().map(|(photo, _)| *photo));
+        self.reading_photos.start_over();
         self.photos
             .start_reading(unread, saves_flushed.clone(), self.metadata.unsaved());
         if self.loader.decodes_inline() {

@@ -102,7 +102,9 @@ fn an_empty_grid_lists_the_files_not_shown_unless_a_filter_hides_photos() {
     app.runtime.update(|state, transaction| {
         state.open_folder(filtered.path(), transaction);
     });
-    app.settle();
+    app.wait_until("the only photo", |state| {
+        state.photos.image_count() == 1 && state.photos.has_read_every_photo()
+    });
     app.click("filter-tagged");
 
     assert!(app.shows_text("No images"));

@@ -56,8 +56,8 @@ pub(crate) use keywords::{add_keyword, count_keywords, suggest_keywords};
 pub(crate) use photo_scan::{PhotoScan, ReadPhoto, ScannedPhoto, scan_sidecar};
 #[cfg(test)]
 pub(crate) use store::MetadataStore;
+pub(crate) use store::{MemoryStore, SaveFence, TurnedFile};
 #[cfg(test)]
-pub(crate) use store::SidecarStore;
-pub(crate) use store::{MemoryStore, SaveFence, SaveWave, TurnedFile};
+pub(crate) use store::{SaveWave, SidecarStore};
 pub(crate) use summary::{Shared, shared, shared_keywords};
 pub(crate) use unsaved::{SaveCheck, UnsavedChanges, one_file_per_photo};

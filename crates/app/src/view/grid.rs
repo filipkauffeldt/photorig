@@ -138,6 +138,10 @@ fn empty_library() -> El {
 }
 
 fn empty_grid(folder: &Folder, photos: &Photos) -> El {
+    let message = match photos.has_photos() && !photos.has_read_every_photo() {
+        true => "No matches yet",
+        false => "No images",
+    };
     let files_not_shown = (!photos.has_photos())
         .then(|| empty_grid_details(&folder.files_not_shown))
         .flatten();
@@ -149,7 +153,7 @@ fn empty_grid(folder: &Folder, photos: &Photos) -> El {
         .px(size::SHEET_PAD)
         .center()
         .gap(space::S)
-        .child(text("No images").font(type_::CRUMB).color(colors().muted))
+        .child(text(message).font(type_::CRUMB).color(colors().muted))
         .children(files_not_shown)
 }
 

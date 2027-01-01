@@ -60,7 +60,6 @@ mod mark_filter;
 mod marking;
 mod menus;
 mod metadata_commands;
-mod metadata_save_progress;
 mod metadata_sources;
 mod metadata_tools;
 mod mouse_buttons;
@@ -92,6 +91,7 @@ mod send_option_choices;
 mod send_options_draft;
 mod settings_keys;
 mod settings_writer;
+mod slow_job;
 mod small_previews;
 mod state_saving;
 mod subfolder_scan;
@@ -134,7 +134,6 @@ pub(crate) use browsing::{
     Browsing, GridSection, Order, RangeInputs, Selection, ViewMode, compare_in_sort_order,
 };
 pub(crate) use menus::Menus;
-use metadata_save_progress::SavingMetadata;
 pub(crate) use notices::Notices;
 pub(crate) use overlay_stack::OverlayStack;
 pub(crate) use uploads_ui::UploadsUi;
@@ -197,6 +196,7 @@ pub(crate) use settings_keys::{
     CLOSE_SETTINGS, SETTINGS_PAGE, SWITCHER_LIMIT_BOX, SWITCHER_LIMIT_SLIDER, typing_key,
 };
 use settings_writer::SettingsWriter;
+use slow_job::SlowJob;
 #[cfg(test)]
 pub(crate) use subfolder_scan::folders_with_photos_below;
 pub(crate) use unsaved_metadata::DiscardQuestion;
@@ -247,7 +247,8 @@ pub(crate) struct State {
     pub(crate) voice_memos: VoiceMemos,
     pub(crate) waker: Option<Waker>,
     pub(crate) metadata: EditedPhotos,
-    saving_metadata: SavingMetadata,
+    saving_metadata: SlowJob,
+    reading_photos: SlowJob,
     background_opens: BackgroundOpens,
     pub(crate) cropping: crop_tool::Cropping,
     pub(crate) inspector: Inspector,
@@ -295,7 +296,8 @@ impl State {
             voice_memos: VoiceMemos::default(),
             waker: None,
             metadata: EditedPhotos::new(MemoryStore::default()),
-            saving_metadata: SavingMetadata::default(),
+            saving_metadata: SlowJob::saving_metadata(),
+            reading_photos: SlowJob::reading_photos(),
             background_opens: BackgroundOpens::default(),
             cropping: crop_tool::Cropping::new(),
             inspector: Inspector::default(),

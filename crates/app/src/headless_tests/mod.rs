@@ -63,6 +63,7 @@ mod picture_files;
 mod preview_zoom;
 mod problem_details;
 mod raw_formats;
+mod reading_progress;
 mod refresh;
 mod rejecting;
 mod rename;
