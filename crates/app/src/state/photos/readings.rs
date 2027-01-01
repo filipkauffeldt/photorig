@@ -14,6 +14,7 @@ use crate::shooting_info::{
     ShootingInfo, ShootingInfoRead, ShootingInfoRequest, read_shooting_info,
 };
 use crate::state::folder_list::KnownReadings;
+use crate::state::slow_job::WorkCounts;
 
 impl Photos {
     pub(crate) fn shows_sample_content(&self) -> bool {
@@ -78,6 +79,7 @@ impl Photos {
         unsaved: UnsavedChanges,
     ) {
         self.every_photo_is_read = unread.is_empty();
+        self.unread_count = unread.len();
         self.scan = (!unread.is_empty())
             .then(|| PhotoScan::of(unread, saves_flushed, unsaved, self.scan_gate.clone()));
     }
@@ -94,11 +96,22 @@ impl Photos {
         }
     }
 
-    pub(in crate::state) fn take_read_photos(&self) -> Vec<ReadPhoto> {
-        self.scan
+    pub(in crate::state) fn take_read_photos(&mut self) -> Vec<ReadPhoto> {
+        let read = self
+            .scan
             .as_ref()
             .map(PhotoScan::take_read)
-            .unwrap_or_default()
+            .unwrap_or_default();
+        self.unread_count -= read.len();
+        read
+    }
+
+    pub(in crate::state) fn reading_progress(&self) -> Option<WorkCounts> {
+        let total = self.photo_count();
+        (!self.every_photo_is_read).then(|| WorkCounts {
+            done: total.saturating_sub(self.unread_count),
+            total,
+        })
     }
 
     pub(in crate::state) fn scan_has_finished(&self) -> bool {

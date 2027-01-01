@@ -96,6 +96,7 @@ pub(crate) const SCENES: &[Scene] = &[
     ("quit", show_quit_question),
     ("batch-progress", show_batch_progress),
     ("batch-jobs", show_batch_jobs_popover),
+    ("reading", show_photos_being_read),
     ("switcher", show_folder_switcher),
     ("resized", show_resized_panels),
     ("menu", show_photo_menu_on_several),
@@ -1044,6 +1045,15 @@ fn show_batch_progress(state: &mut State) {
     mark_the_first_photos(state);
     state.select(2);
     start_a_scene_export(state);
+}
+
+fn show_photos_being_read(state: &mut State) {
+    let progress = JobProgress::Determinate {
+        done: 12_000,
+        total: 30_000,
+    };
+    let reading = state.batch_jobs.start_behind_the_work("Reading", progress);
+    keep_running_through_the_snapshot(reading);
 }
 
 fn show_batch_jobs_popover(state: &mut State) {

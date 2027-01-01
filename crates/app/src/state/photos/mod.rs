@@ -53,6 +53,7 @@ pub(crate) struct Photos {
     scan: Option<PhotoScan>,
     pub(crate) scan_gate: WorkGate,
     every_photo_is_read: bool,
+    unread_count: usize,
     shows_sample_content: bool,
     preview_sizes: PreviewSizes,
 }
@@ -78,6 +79,7 @@ impl Photos {
             scan: None,
             scan_gate: WorkGate::default(),
             every_photo_is_read: true,
+            unread_count: 0,
             shows_sample_content: false,
             preview_sizes: PreviewSizes::default(),
         };
