@@ -115,7 +115,7 @@ fn read_vendor_note_previews(
     }
 }
 
-fn read_jpg_from_raw_tag(
+pub(super) fn read_jpg_from_raw_tag(
     source: &mut impl Source,
     directories: &Directories,
 ) -> Result<Option<Preview>> {

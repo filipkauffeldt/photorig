@@ -1,8 +1,9 @@
+use std::fs::File;
 use std::path::{Path, PathBuf};
 
 use photorig_core::Rating;
 use photorig_preview::{
-    CameraColorSpace, PreviewFormat, RawFile, RawInfo, SCREEN_EDGE, THUMBNAIL_EDGE,
+    CameraColorSpace, CaptureHeader, PreviewFormat, RawFile, RawInfo, SCREEN_EDGE, THUMBNAIL_EDGE,
 };
 
 fn sample_directory() -> Option<PathBuf> {
@@ -40,6 +41,13 @@ fn reads_header_facts_and_previews_from_every_sample() {
         assert!(info.camera.model.is_some(), "{name}");
         assert!(info.camera.serial.is_some(), "{name}");
         assert!(info.lens.is_some(), "{name}");
+
+        let capture = CaptureHeader::from_reader(&mut File::open(&path).unwrap()).unwrap();
+        assert_eq!(capture.capture_time, info.capture_time, "{name}");
+        assert_eq!(capture.camera, info.camera, "{name}");
+        assert_eq!(capture.orientation, info.orientation, "{name}");
+        assert_eq!(capture.shooting, info.shooting, "{name}");
+        assert_eq!(capture.in_camera_rating, info.in_camera_rating, "{name}");
 
         let full_jpeg = info.full_jpeg().unwrap();
         assert!(full_jpeg.long_edge() > 4000, "{name}: {full_jpeg:?}");

@@ -17,8 +17,8 @@ pub use orient::orient;
 pub use peaking::sharp_edges;
 pub use picture::{Picture, PictureHeader, decode_picture, read_picture_header};
 pub use raw::{
-    CameraColorSpace, CameraRating, FocusArea, FocusPoints, Framing, HevcPicture, MovieInfo,
-    Preview, PreviewFormat, PreviewKind, RawFile, RawInfo, data_end, is_readable_raw,
+    CameraColorSpace, CameraRating, CaptureHeader, FocusArea, FocusPoints, Framing, HevcPicture,
+    MovieInfo, Preview, PreviewFormat, PreviewKind, RawFile, RawInfo, data_end, is_readable_raw,
     jpeg_embedded_preview, jpeg_frame_size, read_camera_rating, render_from_bytes,
 };
 

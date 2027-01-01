@@ -1,6 +1,9 @@
+use std::fs::File;
 use std::path::PathBuf;
 
-use photorig_preview::{PreviewFormat, PreviewKind, RawFile, RawInfo, SCREEN_EDGE, THUMBNAIL_EDGE};
+use photorig_preview::{
+    CaptureHeader, PreviewFormat, PreviewKind, RawFile, RawInfo, SCREEN_EDGE, THUMBNAIL_EDGE,
+};
 
 struct KnownSample {
     path: &'static str,
@@ -271,6 +274,30 @@ fn reads_capture_time_camera_and_pixel_size_from_every_raw_sample() {
         assert_eq!(info.pixel_size, Some(known.pixel_size), "{}", known.path);
         assert!(info.shooting.shutter_seconds.is_some(), "{}", known.path);
         assert!(info.shooting.f_number.is_some(), "{}", known.path);
+    }
+}
+
+#[test]
+fn the_capture_header_of_every_raw_sample_agrees_with_its_whole_header() {
+    for (path, known) in present_samples() {
+        let whole = RawFile::open(&path).unwrap().info;
+
+        let capture = CaptureHeader::from_reader(&mut File::open(&path).unwrap()).unwrap();
+
+        let agreeing = CaptureHeader {
+            capture_time: whole.capture_time,
+            camera: whole.camera,
+            orientation: whole.orientation,
+            shooting: whole.shooting,
+            in_camera_rating: whole.in_camera_rating,
+            may_be_framed: capture.may_be_framed,
+        };
+        assert_eq!(capture, agreeing, "{}", known.path);
+        assert!(
+            capture.may_be_framed || whole.framing.is_none(),
+            "{}",
+            known.path
+        );
     }
 }
 

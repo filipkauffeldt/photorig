@@ -98,6 +98,13 @@ fn find_hevc_picture(
     Ok((kind.to_be_bytes() == *HEVC_BOX_KIND).then_some(HevcPicture { stamp: None }))
 }
 
+pub(super) fn read_cr3_directories(source: &mut impl Source) -> Result<Directories> {
+    let top_level = read_children(source, 0..source.byte_length())?;
+    let movie = read_movie(source, &top_level)?;
+    let tiffs = tiff_boxes_in(&read_canon_metadata(source, &movie)?)?;
+    read_metadata_directories(source, &tiffs)
+}
+
 pub(super) fn read_canon_movie(
     source: &mut impl Source,
     movie: &[IsoBox],
@@ -133,16 +140,24 @@ pub(super) fn locate_xmp_box(source: &mut impl Source) -> Result<Option<Range<u6
 
 fn locate_canon_boxes(source: &mut impl Source) -> Result<CanonBoxes> {
     let top_level = read_children(source, 0..source.byte_length())?;
-    let movie_box = require(&top_level, MOVIE_BOX)?;
-    let movie = read_children(source, movie_box.body.clone())?;
-    let metadata_box = require_uuid(source, &movie, CANON_METADATA_UUID, "Canon metadata")?;
-    let metadata = read_children(source, metadata_box.body)?;
+    let movie = read_movie(source, &top_level)?;
+    let metadata = read_canon_metadata(source, &movie)?;
     Ok(CanonBoxes {
         tiffs: tiff_boxes_in(&metadata)?,
         thumbnail: find(&metadata, THUMBNAIL_BOX).cloned(),
         preview: none_if_damaged(locate_preview(source, &top_level))?.flatten(),
         first_track_sample: none_if_damaged(locate_first_track_sample(source, &movie))?.flatten(),
     })
+}
+
+fn read_movie(source: &mut impl Source, top_level: &[IsoBox]) -> Result<Vec<IsoBox>> {
+    let movie_box = require(top_level, MOVIE_BOX)?;
+    read_children(source, movie_box.body.clone())
+}
+
+fn read_canon_metadata(source: &mut impl Source, movie: &[IsoBox]) -> Result<Vec<IsoBox>> {
+    let metadata_box = require_uuid(source, movie, CANON_METADATA_UUID, "Canon metadata")?;
+    read_children(source, metadata_box.body)
 }
 
 fn tiff_boxes_in(metadata: &[IsoBox]) -> Result<TiffBoxes> {

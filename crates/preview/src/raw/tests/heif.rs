@@ -142,6 +142,24 @@ fn a_heif_gives_its_exif_its_rating_and_its_own_rotation() {
 }
 
 #[test]
+fn the_capture_header_of_a_heif_agrees_with_its_whole_header() {
+    let file_bytes = SyntheticHeif::default().build();
+    let info = RawInfo::from_bytes(&file_bytes).unwrap();
+
+    let capture = CaptureHeader::from_reader(&mut Cursor::new(&file_bytes)).unwrap();
+
+    let agreeing = CaptureHeader {
+        capture_time: info.capture_time,
+        camera: info.camera,
+        orientation: info.orientation,
+        shooting: info.shooting,
+        in_camera_rating: info.in_camera_rating,
+        may_be_framed: false,
+    };
+    assert_eq!(capture, agreeing);
+}
+
+#[test]
 fn only_the_stamp_of_a_heif_can_be_rendered_trimmed_of_its_bars_and_upright() {
     let file_bytes = SyntheticHeif::default().build();
     let folder = tempfile::tempdir().unwrap();

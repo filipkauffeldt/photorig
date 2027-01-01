@@ -28,6 +28,7 @@ use pixel_size::{largest_jpeg_size, read_pixel_size};
 use previews::read_previews;
 use shooting::read_shooting_data;
 
+pub use capture_header::CaptureHeader;
 pub use color_space::CameraColorSpace;
 pub use data_end::data_end;
 pub use focus::{FocusArea, FocusPoints};
@@ -37,6 +38,7 @@ pub use movie::MovieInfo;
 
 mod canon;
 mod canon_cr3;
+mod capture_header;
 mod capture_time;
 mod color_space;
 mod data_end;
@@ -508,6 +510,22 @@ fn describe(
     directories: &Directories,
     previews: Vec<Preview>,
 ) -> Result<RawInfo> {
+    let capture = describe_capture(source, directories)?;
+    Ok(RawInfo {
+        focus: read_focus_points(
+            source,
+            directories.vendor_note.as_ref(),
+            capture.camera.model.as_deref(),
+            largest_jpeg_size(&previews),
+        )?,
+        pixel_size: read_pixel_size(source, directories, &previews)?,
+        framing: read_framing(source, directories, &previews)?,
+        previews,
+        ..capture
+    })
+}
+
+fn describe_capture(source: &mut impl Source, directories: &Directories) -> Result<RawInfo> {
     let camera_make = read_camera_make(source, directories)?;
     let camera = read_camera(source, directories)?;
     let lens = read_lens(source, directories, camera.model.as_deref())?;
@@ -519,20 +537,10 @@ fn describe(
         color_space: read_color_space(source, directories)?,
         orientation: read_orientation(source, directories)?,
         shooting: read_shooting_data(source, directories, lens.clone())?,
-        focus: read_focus_points(
-            source,
-            directories.vendor_note.as_ref(),
-            camera.model.as_deref(),
-            largest_jpeg_size(&previews),
-        )?,
-        in_camera_rating: None,
-        pixel_size: read_pixel_size(source, directories, &previews)?,
-        framing: read_framing(source, directories, &previews)?,
         camera_make,
         camera,
         lens,
-        previews,
-        hevc_picture: None,
+        ..RawInfo::default()
     })
 }
 
