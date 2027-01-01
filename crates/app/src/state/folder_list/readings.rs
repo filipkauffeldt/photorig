@@ -161,7 +161,7 @@ impl FolderList {
 
 impl State {
     pub(in crate::state) fn move_the_open_folder_readings_into_the_session(&mut self) {
-        if self.listed_open_folders().is_none() || !self.photos.has_read_every_photo() {
+        if self.listed_open_folders().is_none() {
             return;
         }
         let read_at = self.folder.read_at;

@@ -498,6 +498,48 @@ fn dated_photos(state: &State) -> usize {
 }
 
 #[test]
+fn returning_before_every_photo_was_read_shows_those_that_were_from_the_first_frame() {
+    let folder = photos_taken_in_reverse_name_order(40);
+    let other = small_folder();
+    let mut app = open(&other);
+    app.switch_to_and_read_only(&folder, 5);
+    app.switch_to(&other);
+    app.settle();
+
+    app.switch_to(&folder);
+    app.settle();
+
+    assert_eq!(dated_photos(app.state()), 5);
+    app.release_the_scan_and_wait();
+    assert_eq!(dated_photos(app.state()), 40);
+}
+
+#[test]
+fn a_photo_refreshed_before_the_scan_reached_it_is_known_after_returning() {
+    let folder = photos_taken_in_reverse_name_order(3);
+    let other = small_folder();
+    let mut app = open(&other);
+    app.hold_the_capture_facts();
+    app.switch_to(&folder);
+    app.settle();
+    let saved_over = jpeg_taken_with("NIKON D750", "2026:12:02 11:00:00", 2);
+    std::fs::write(folder.path().join(photo_name(1)), saved_over).unwrap();
+    app.press(Key::Function(5));
+    app.wait_until("the refresh", |state| {
+        !state.refresh.is_running() && state.photos.records()[1].capture_time.is_some()
+    });
+    app.switch_to(&other);
+    app.settle();
+
+    app.switch_to(&folder);
+    app.settle();
+
+    let refreshed = &app.state().photos.records()[1];
+    assert_eq!(refreshed.camera.model.as_deref(), Some("NIKON D750"));
+    app.release_the_scan_and_wait();
+}
+
+#[test]
 fn marks_set_or_still_unread_when_leaving_are_all_shown_after_returning() {
     let folder = photos_taken_in_reverse_name_order(12);
     rate_on_disk(folder.path(), 5, 2);
@@ -539,4 +581,28 @@ fn a_scan_left_behind_delivers_nothing_to_the_folder_shown_next() {
     app.wait_until_settled();
 
     assert_eq!(app.state().photos.records()[0].rating.stars(), 0);
+}
+
+#[test]
+fn a_photo_changed_while_away_before_every_photo_was_read_is_read_again_and_moves() {
+    let folder = photos_taken_in_reverse_name_order(40);
+    let other = small_folder();
+    let mut app = open(&other);
+    app.switch_to_and_read_only(&folder, 5);
+    app.switch_to(&other);
+    app.settle();
+    write_photo_taken_at(folder.path(), 2, 0);
+
+    app.switch_to(&folder);
+    app.settle();
+    app.release_the_scan_and_wait();
+
+    app.wait_until("the changed photo to move first", |state| {
+        state
+            .browsing
+            .order()
+            .first()
+            .map(|index| state.photos.image_name(index))
+            == Some(photo_name(2))
+    });
 }

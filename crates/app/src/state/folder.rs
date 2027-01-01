@@ -500,6 +500,7 @@ impl State {
             .collect();
         let saves_flushed = self.read_metadata_from_files_of(unread);
         self.show_known_fields(known);
+        self.photos.invalidate_counts();
         if let Some(waker) = self.waker.clone() {
             self.connect_metadata_waker(waker);
         }
